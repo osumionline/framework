@@ -60,7 +60,7 @@ class OCore {
 	 * @return OProfiler Current profiler instance.
 	 */
 	public function getProfiler(): OProfiler {
-	    return $this->profiler;
+		return $this->profiler;
 	}
 
 	/**
@@ -97,7 +97,7 @@ class OCore {
 	public function load(bool $from_cli = false): void {
 		$this->config = new OConfig($this->getBaseDir());
 		$this->profiler = new OProfiler(
-		    $this->config->getProfilerEnabled()
+			$this->config->getProfilerEnabled()
 		);
 
 		$this->profiler->start('core.bootstrap.after_config');
@@ -214,7 +214,7 @@ class OCore {
 					require_once $route_file;
 				}
 			} finally {
-    		$this->profiler->stop('core.routes.load');
+				$this->profiler->stop('core.routes.load');
 			}
 
 			// Load global middlewares (project-level)
@@ -276,289 +276,387 @@ class OCore {
 			);
 		}
 
-		if ($this->config->getAllowCrossOrigin()) {
-			header('Access-Control-Allow-Origin: *');
-			header('Access-Control-Allow-Headers: Origin, X-Requested-With, Content-Type, Accept, Authorization');
-			header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-		}
-
-		$url = new OUrl(
-			$_SERVER['REQUEST_METHOD']
-		);
-		$url->setCheckUrl(
-			$_SERVER['REQUEST_URI'],
-			$_GET,
-			$_POST,
-			$_FILES
-		);
-
-		$url_result = $url->process();
-
-		if (!$url_result['res']) {
-			$this->setHttpStatus(
-				404
-			);
-			$this->closeDbConnections();
-
-			OTools::showErrorPage(
-				$url_result,
-				'404'
-			);
-
-			return;
-		}
-
-		if ($url_result['method'] === 'OPTIONS') {
-			if (!headers_sent()) {
-				http_response_code(
-					200
-				);
+		$this->profiler->start('request.total');
+		try {
+			if ($this->config->getAllowCrossOrigin()) {
+				header('Access-Control-Allow-Origin: *');
+				header('Access-Control-Allow-Headers: Origin, X-Requested-With, Content-Type, Accept, Authorization');
+				header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 			}
 
-			$this->closeDbConnections();
+			$this->profiler->start('request.routing');
 
-			return;
-		}
-
-		if ($url_result['method'] !== $url_result['component_method']) {
-			$url_result['message'] = OTools::getMessage(
-				'ERROR_405_MESSAGE',
-				[
-					$url_result['component_method'],
-					$url_result['method']
-				]
-			);
-
-			$this->setHttpStatus(
-				405
-			);
-			$this->closeDbConnections();
-
-			OTools::showErrorPage(
-				$url_result,
-				'405'
-			);
-
-			return;
-		}
-
-		OMiddleware::reset();
-		OMiddleware::setRoute(
-			$url_result['middlewares']
-		);
-
-		$expected_type = $this->getExpectedResponseType(
-			$url_result
-		);
-
-		$this->prepareMiddlewareResponseHeaders(
-			$expected_type
-		);
-
-		/** @var array<string, mixed> $middleware_data */
-		$middleware_data = [
-			'route' => $url_result,
-			'params' => $url_result['params'],
-			'headers' => $url_result['headers'],
-			'expected_type' => $expected_type,
-			'response_type' => $expected_type
-		];
-
-		$before_result = OMiddleware::runPhase(
-			OMiddleware::PHASE_BEFORE,
-			$middleware_data
-		);
-
-		if ($before_result['stop']) {
-			OMiddleware::setFinalBody(
-				$this->buildMiddlewareErrorBody(
-					$expected_type,
-					$before_result['status_code'],
-					$before_result['message']
-				)
-			);
-
-			$this->runAfterResponsePhase(
-				$middleware_data,
-				$expected_type
-			);
-
-			$this->emitMiddlewareResponse();
-			$this->closeDbConnections();
-
-			return;
-		}
-
-		$body = '';
-		$return_type = $expected_type;
-
-		if (!$url_result['is_view']) {
-			$component = $url_result['component'];
-
-			if (
-				!is_string($component) ||
-				$component === '' ||
-				!class_exists($component)
-			) {
-				throw new \RuntimeException(
-					'Matched route does not contain a valid component class.'
+			try {
+				$url = new OUrl(
+					$_SERVER['REQUEST_METHOD']
 				);
+
+				$url->setCheckUrl(
+					$_SERVER['REQUEST_URI'],
+					$_GET,
+					$_POST,
+					$_FILES
+				);
+
+				$url_result = $url->process();
+			} finally {
+				$this->profiler->stop('request.routing');
 			}
 
-			$component_instance = new $component();
-			$reflection = new ReflectionClass(
-				$component_instance
-			);
-
-			if (!$reflection->hasMethod('run')) {
-				$body = $component_instance->render();
-			} else {
-				$run_method = $reflection->getMethod(
-					'run'
-				);
-				$run_parameters = $run_method->getParameters();
-				$run_parameter_count = count(
-					$run_parameters
-				);
-
-				if ($run_parameter_count === 0) {
-					$body = $component_instance->render();
-				} elseif ($run_parameter_count === 1) {
-					$reflection_param_type = $run_parameters[0]->getType();
-
-					if (
-						!$reflection_param_type instanceof ReflectionNamedType ||
-						$reflection_param_type->allowsNull()
-					) {
-						throw new Exception(
-							"The run method of component '{$component}' must receive an ORequest or a class extending ODTO."
-						);
-					}
-
-					$param_class = $reflection_param_type->getName();
-					$request = new ORequest($url_result);
-
-					if ($param_class === ORequest::class) {
-						$body = $component_instance->render(
-							$request
-						);
-					} elseif (
-						class_exists($param_class) &&
-						is_subclass_of(
-							$param_class,
-							ODTO::class
-						)
-					) {
-						/** @var ODTO $dto */
-						$dto = new $param_class(
-							$request
-						);
-
-						$body = $component_instance->render(
-							$dto
-						);
-					} else {
-						throw new Exception(
-							"The run method of component '{$component}' must receive an ORequest or a class extending ODTO. Received: '{$param_class}'."
-						);
-					}
-				} else {
-					throw new Exception(
-						"The run method of component '{$component}' can receive at most one parameter."
-					);
-				}
-			}
-
-			$return_type = $this->normalizeResponseType(
-				(string) $component_instance->component_info['template_type']
-			);
-		} else {
-			$view = $url_result['component'];
-
-			if (
-				!is_string($view) ||
-				$view === ''
-			) {
-				throw new \RuntimeException(
-					'Matched view route does not contain a valid view path.'
-				);
-			}
-
-			$view_file = $this->config->getDir('app')
-				. $view;
-
-			if (
-				!is_file($view_file) ||
-				!is_readable($view_file)
-			) {
-				$url_result['message'] = OTools::getMessage(
-					'ERROR_VIEW_MESSAGE',
-					[
-						$view
-					]
-				);
-
+			if (!$url_result['res']) {
 				$this->setHttpStatus(
-					500
+					404
 				);
 				$this->closeDbConnections();
 
 				OTools::showErrorPage(
 					$url_result,
-					'view'
+					'404'
 				);
 
 				return;
 			}
 
-			$view_content = file_get_contents(
-				$view_file
-			);
+			if ($url_result['method'] === 'OPTIONS') {
+				if (!headers_sent()) {
+					http_response_code(
+						200
+					);
+				}
 
-			if ($view_content === false) {
-				throw new \RuntimeException(
-					"Unable to read view file '{$view_file}'."
-				);
+				$this->closeDbConnections();
+
+				return;
 			}
 
-			$body = $view_content;
-			$return_type = $this->normalizeResponseType(
-				pathinfo(
-					$view_file,
-					PATHINFO_EXTENSION
-				)
+			if ($url_result['method'] !== $url_result['component_method']) {
+				$url_result['message'] = OTools::getMessage(
+					'ERROR_405_MESSAGE',
+					[
+						$url_result['component_method'],
+						$url_result['method']
+					]
+				);
+
+				$this->setHttpStatus(
+					405
+				);
+				$this->closeDbConnections();
+
+				OTools::showErrorPage(
+					$url_result,
+					'405'
+				);
+
+				return;
+			}
+
+			OMiddleware::reset();
+			OMiddleware::setRoute(
+				$url_result['middlewares']
 			);
-		}
 
-		if ($body instanceof OStreamResponse) {
-			$this->processStreamResponse(
-				$body,
-				$middleware_data,
-				$return_type
+			$expected_type = $this->getExpectedResponseType(
+				$url_result
 			);
 
-			return;
-		}
+			$this->prepareMiddlewareResponseHeaders(
+				$expected_type
+			);
 
-		OMiddleware::setComponentBody(
-			$body
-		);
+			/** @var array<string, mixed> $middleware_data */
+			$middleware_data = [
+				'route' => $url_result,
+				'params' => $url_result['params'],
+				'headers' => $url_result['headers'],
+				'expected_type' => $expected_type,
+				'response_type' => $expected_type
+			];
 
-		$middleware_data['response_type'] = $return_type;
+			$before_result = $this->runProfiledMiddlewarePhase(
+				OMiddleware::PHASE_BEFORE,
+				$middleware_data
+			);
 
-		$after_render_result = OMiddleware::runPhase(
-			OMiddleware::PHASE_AFTER_RENDER,
-			$middleware_data
-		);
+			if ($before_result['stop']) {
+				OMiddleware::setFinalBody(
+					$this->buildMiddlewareErrorBody(
+						$expected_type,
+						$before_result['status_code'],
+						$before_result['message']
+					)
+				);
 
-		if ($after_render_result['stop']) {
+				$this->runAfterResponsePhase(
+					$middleware_data,
+					$expected_type
+				);
+
+				$this->emitMiddlewareResponse();
+				$this->closeDbConnections();
+
+				return;
+			}
+
+			$body = '';
+			$return_type = $expected_type;
+
+			if (!$url_result['is_view']) {
+				$component = $url_result['component'];
+
+				if (
+					!is_string($component) ||
+					$component === '' ||
+					!class_exists($component)
+				) {
+					throw new \RuntimeException(
+						'Matched route does not contain a valid component class.'
+					);
+				}
+
+				$component_instance = $this->profiler->measure(
+					'request.component.construct',
+					static fn() => new $component()
+				);
+				$reflection = new ReflectionClass(
+					$component_instance
+				);
+
+				if (!$reflection->hasMethod('run')) {
+					$body = $this->profiler->measure(
+						'request.component.render',
+						static fn() => $component_instance->render()
+					);
+				} else {
+					$run_method = $reflection->getMethod(
+						'run'
+					);
+					$run_parameters = $run_method->getParameters();
+					$run_parameter_count = count(
+						$run_parameters
+					);
+
+					if ($run_parameter_count === 0) {
+						$body = $this->profiler->measure(
+							'request.component.render',
+							static fn() => $component_instance->render()
+						);
+					} elseif ($run_parameter_count === 1) {
+						$reflection_param_type = $run_parameters[0]->getType();
+
+						if (
+							!$reflection_param_type instanceof ReflectionNamedType ||
+							$reflection_param_type->allowsNull()
+						) {
+							throw new Exception(
+								"The run method of component '{$component}' must receive an ORequest or a class extending ODTO."
+							);
+						}
+
+						$param_class = $reflection_param_type->getName();
+						$request = new ORequest($url_result);
+
+						if ($param_class === ORequest::class) {
+							$body = $this->profiler->measure(
+								'request.component.render',
+								static fn() => $component_instance->render(
+									$request
+								)
+							);
+						} elseif (
+							class_exists($param_class) &&
+							is_subclass_of(
+								$param_class,
+								ODTO::class
+							)
+						) {
+							/** @var ODTO $dto */
+							$dto = $this->profiler->measure(
+								'request.dto',
+								static fn() => new $param_class(
+									$request
+								)
+							);
+
+							$body = $this->profiler->measure(
+								'request.component.render',
+								static fn() => $component_instance->render(
+									$dto
+								)
+							);
+						} else {
+							throw new Exception(
+								"The run method of component '{$component}' must receive an ORequest or a class extending ODTO. Received: '{$param_class}'."
+							);
+						}
+					} else {
+						throw new Exception(
+							"The run method of component '{$component}' can receive at most one parameter."
+						);
+					}
+				}
+
+				$return_type = $this->normalizeResponseType(
+					(string) $component_instance->component_info['template_type']
+				);
+			} else {
+				$this->profiler->start('request.view.render');
+
+				try {
+					$view = $url_result['component'];
+
+					if (
+						!is_string($view) ||
+						$view === ''
+					) {
+						throw new \RuntimeException(
+							'Matched view route does not contain a valid view path.'
+						);
+					}
+
+					$view_file = $this->config->getDir('app')
+						. $view;
+
+					if (
+						!is_file($view_file) ||
+						!is_readable($view_file)
+					) {
+						$url_result['message'] = OTools::getMessage(
+							'ERROR_VIEW_MESSAGE',
+							[
+								$view
+							]
+						);
+
+						$this->setHttpStatus(
+							500
+						);
+						$this->closeDbConnections();
+
+						OTools::showErrorPage(
+							$url_result,
+							'view'
+						);
+
+						return;
+					}
+
+					$view_content = file_get_contents(
+						$view_file
+					);
+
+					if ($view_content === false) {
+						throw new \RuntimeException(
+							"Unable to read view file '{$view_file}'."
+						);
+					}
+
+					$body = $view_content;
+					$return_type = $this->normalizeResponseType(
+						pathinfo(
+							$view_file,
+							PATHINFO_EXTENSION
+						)
+					);
+				} finally {
+					$this->profiler->stop('request.view.render');
+				}
+			}
+
+			if ($body instanceof OStreamResponse) {
+				$this->processStreamResponse(
+					$body,
+					$middleware_data,
+					$return_type
+				);
+
+				return;
+			}
+
+			OMiddleware::setComponentBody(
+				$body
+			);
+
+			$middleware_data['response_type'] = $return_type;
+
+			$after_render_result = $this->runProfiledMiddlewarePhase(
+				OMiddleware::PHASE_AFTER_RENDER,
+				$middleware_data
+			);
+
+			if ($after_render_result['stop']) {
+				OMiddleware::setFinalBody(
+					$this->buildMiddlewareErrorBody(
+						$return_type,
+						$after_render_result['status_code'],
+						$after_render_result['message']
+					)
+				);
+
+				$this->runAfterResponsePhase(
+					$middleware_data,
+					$return_type
+				);
+
+				$this->emitMiddlewareResponse();
+				$this->closeDbConnections();
+
+				return;
+			}
+
+			$body = OMiddleware::getComponentBody();
+
+			if ($url_result['layout'] !== null) {
+				$this->profiler->start('request.layout');
+
+				try {
+					$layout = $url_result['layout'];
+
+					if (
+						!is_string($layout) ||
+						$layout === '' ||
+						!class_exists($layout)
+					) {
+						throw new \RuntimeException(
+							'Matched route does not contain a valid layout class.'
+						);
+					}
+
+					$layout_instance = new $layout();
+					$layout_instance->title = $this->config->getDefaultTitle();
+					$layout_instance->body = $body;
+
+					$layout_body = $layout_instance->render();
+
+					if (
+						stripos(
+							$layout_body,
+							'</head>'
+						) !== false
+					) {
+						$layout_body = str_ireplace(
+							'</head>',
+							$this->renderInline() . '</head>',
+							$layout_body
+						);
+						$layout_body = str_ireplace(
+							'</head>',
+							$this->renderExternal() . '</head>',
+							$layout_body
+						);
+					}
+
+					$body = $layout_body;
+				} finally {
+					$this->profiler->stop('request.layout');
+				}
+			}
+
 			OMiddleware::setFinalBody(
-				$this->buildMiddlewareErrorBody(
-					$return_type,
-					$after_render_result['status_code'],
-					$after_render_result['message']
-				)
+				$body
 			);
+
+			$middleware_data['final_body'] = $body;
 
 			$this->runAfterResponsePhase(
 				$middleware_data,
@@ -567,65 +665,9 @@ class OCore {
 
 			$this->emitMiddlewareResponse();
 			$this->closeDbConnections();
-
-			return;
+		} finally {
+			$this->profiler->stop('request.total');
 		}
-
-		$body = OMiddleware::getComponentBody();
-
-		if ($url_result['layout'] !== null) {
-			$layout = $url_result['layout'];
-
-			if (
-				!is_string($layout) ||
-				$layout === '' ||
-				!class_exists($layout)
-			) {
-				throw new \RuntimeException(
-					'Matched route does not contain a valid layout class.'
-				);
-			}
-
-			$layout_instance = new $layout();
-			$layout_instance->title = $this->config->getDefaultTitle();
-			$layout_instance->body = $body;
-
-			$layout_body = $layout_instance->render();
-
-			if (
-				stripos(
-					$layout_body,
-					'</head>'
-				) !== false
-			) {
-				$layout_body = str_ireplace(
-					'</head>',
-					$this->renderInline() . '</head>',
-					$layout_body
-				);
-				$layout_body = str_ireplace(
-					'</head>',
-					$this->renderExternal() . '</head>',
-					$layout_body
-				);
-			}
-
-			$body = $layout_body;
-		}
-
-		OMiddleware::setFinalBody(
-			$body
-		);
-
-		$middleware_data['final_body'] = $body;
-
-		$this->runAfterResponsePhase(
-			$middleware_data,
-			$return_type
-		);
-
-		$this->emitMiddlewareResponse();
-		$this->closeDbConnections();
 	}
 
 	/**
@@ -676,7 +718,7 @@ class OCore {
 
 			$middleware_data['response_type'] = $response_type;
 
-			$after_render_result = OMiddleware::runPhase(
+			$after_render_result = $this->runProfiledMiddlewarePhase(
 				OMiddleware::PHASE_AFTER_RENDER,
 				$middleware_data
 			);
@@ -706,7 +748,7 @@ class OCore {
 				return;
 			}
 
-			$after_response_result = OMiddleware::runPhase(
+			$after_response_result = $this->runProfiledMiddlewarePhase(
 				OMiddleware::PHASE_AFTER_RESPONSE,
 				$middleware_data
 			);
@@ -1027,6 +1069,37 @@ class OCore {
 	}
 
 	/**
+	 * Execute a middleware phase while recording its elapsed time.
+	 *
+	 * The same profiling path is used for ordinary and streamed responses.
+	 * When profiling is disabled, the middleware pipeline remains unchanged.
+	 *
+	 * @param string $phase Middleware phase to execute.
+	 * @param array<string, mixed> $data Initial middleware data.
+	 *
+	 * @return array{
+	 *     stop: bool,
+	 *     status_code?: int,
+	 *     message?: string
+	 * } Middleware phase result.
+	 *
+	 * @throws \InvalidArgumentException If the middleware phase or result is invalid.
+	 * @throws \UnexpectedValueException If a middleware returns an invalid result.
+	 */
+	private function runProfiledMiddlewarePhase(
+		string $phase,
+		array $data
+	): array {
+		return $this->profiler->measure(
+			'request.middleware.' . $phase,
+			static fn(): array => OMiddleware::runPhase(
+				$phase,
+				$data
+			)
+		);
+	}
+
+	/**
 	 * Execute the final middleware phase and handle a stop produced there.
 	 *
 	 * Stops raised during afterResponse cannot trigger another afterResponse pass.
@@ -1048,7 +1121,7 @@ class OCore {
 		array $middleware_data,
 		string $response_type
 	): void {
-		$after_response_result = OMiddleware::runPhase(
+		$after_response_result = $this->runProfiledMiddlewarePhase(
 			OMiddleware::PHASE_AFTER_RESPONSE,
 			$middleware_data
 		);
