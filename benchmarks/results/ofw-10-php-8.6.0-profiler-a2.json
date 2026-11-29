@@ -1,0 +1,102 @@
+{
+    "format_version": 2,
+    "scenario_version": "profiler-a2-v1",
+    "php_version": "8.6.0",
+    "php_sapi": "cli",
+    "os": "Windows",
+    "opcache_cli_enabled": false,
+    "iterations_per_sample": 50,
+    "sample_count": 15,
+    "warmup_batches": 2,
+    "includes_core_construction": true,
+    "includes_bootstrap": false,
+    "includes_php_process_startup": false,
+    "file_bytes_after": 1945963,
+    "comparison": {
+        "enabled_vs_disabled_percent": 1.4929430128207688,
+        "file_vs_enabled_percent": 1030.0210198268096
+    },
+    "results": {
+        "request.disabled": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                934464,
+                971236,
+                1112872,
+                1081026,
+                986864,
+                983416,
+                938488,
+                964098,
+                962818,
+                1001044,
+                976402,
+                902612,
+                917826,
+                968476,
+                1079568
+            ],
+            "median_ns_per_op": 971236,
+            "p95_ns_per_op": 1112872,
+            "min_ns_per_op": 902612,
+            "max_ns_per_op": 1112872,
+            "operations_per_second": 1029.6158709108806
+        },
+        "request.enabled": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                1214936,
+                984528,
+                963044,
+                978072,
+                1177512,
+                1264170,
+                1561300,
+                1639188,
+                1031672,
+                933494,
+                961380,
+                949732,
+                962562,
+                985736,
+                1199926
+            ],
+            "median_ns_per_op": 985736,
+            "p95_ns_per_op": 1639188,
+            "min_ns_per_op": 933494,
+            "max_ns_per_op": 1639188,
+            "operations_per_second": 1014.47040586932
+        },
+        "request.file": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                12531348,
+                11463992,
+                12797642,
+                11113004,
+                11067670,
+                11173612,
+                11427642,
+                11089068,
+                11139024,
+                11005524,
+                11253928,
+                11048456,
+                11028966,
+                11176816,
+                11110576
+            ],
+            "median_ns_per_op": 11139024,
+            "p95_ns_per_op": 12797642,
+            "min_ns_per_op": 11005524,
+            "max_ns_per_op": 12797642,
+            "operations_per_second": 89.77447216201348
+        }
+    }
+}
