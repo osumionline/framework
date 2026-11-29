@@ -6,6 +6,7 @@ namespace Osumi\OsumiFramework\Core;
 
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\Debug\OProfiler;
+use Osumi\OsumiFramework\Debug\OProfilerFileWriter;
 use Osumi\OsumiFramework\ORM\ODBContainer;
 use Osumi\OsumiFramework\Cache\OCacheContainer;
 use Osumi\OsumiFramework\Web\OSession;
@@ -667,6 +668,7 @@ class OCore {
 			$this->closeDbConnections();
 		} finally {
 			$this->profiler->stop('request.total');
+			$this->persistProfilerReport();
 		}
 	}
 
@@ -1224,6 +1226,42 @@ class OCore {
 		$this->emitResponseHeaders();
 
 		echo OMiddleware::getFinalBody();
+	}
+
+	/**
+	 * Persist an optional profiler report without changing the HTTP response.
+	 *
+	 * Diagnostic output must never replace an application exception or response.
+	 * Failures are reported to the PHP error log on a best-effort basis.
+	 *
+	 * @return void
+	 */
+	private function persistProfilerReport(): void {
+		if (
+			!$this->profiler->isEnabled() ||
+			$this->config?->getProfilerOutput() !== 'file'
+		) {
+			return;
+		}
+
+		try {
+			if (OProfilerFileWriter::append(
+				$this->profiler,
+				$this->config->getDir('ofw_logs')
+			)) {
+				return;
+			}
+		} catch (Throwable) {
+			// Diagnostic output must not affect the application response.
+		}
+
+		try {
+			@error_log(
+				'Osumi Framework: could not persist profiler report.'
+			);
+		} catch (Throwable) {
+			// Preserve the original request result.
+		}
 	}
 
 	/**

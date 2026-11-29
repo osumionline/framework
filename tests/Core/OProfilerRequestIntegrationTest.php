@@ -415,4 +415,88 @@ final class OProfilerRequestIntegrationTest extends TestCase {
         ], $this->names());
         self::assertFalse(OMiddleware::isStreamingResponse());
     }
+
+    /**
+     * Verify enabled file output preserves the HTTP body and writes a report.
+     *
+     * @return void
+     *
+     * @throws \JsonException If the report is not valid JSON.
+     */
+    public function testFileOutputPreservesResponseAndWritesReport(): void {
+        $this->core->config->setProfilerOutput('file');
+        ORoute::get('/profile', BasicComponent::class);
+
+        $body = $this->captureResponse();
+
+        self::assertStringContainsString('Default', $body);
+
+        $path = $this->project->getPath('ofw/logs/profiler.jsonl');
+        self::assertFileExists($path);
+
+        $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::assertIsArray($lines);
+        self::assertCount(1, $lines);
+
+        $record = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame(1, $record['record_format_version']);
+        self::assertTrue($record['report']['complete']);
+        self::assertSame(
+            'request.total',
+            $record['report']['measurements'][count($record['report']['measurements']) - 1]['name']
+        );
+    }
+
+    /**
+     * Verify file output remains disabled when profiling is disabled.
+     *
+     * @return void
+     */
+    public function testDisabledProfilerDoesNotWriteFile(): void {
+        $this->setProfilerEnabled(false);
+        $this->core->config->setProfilerOutput('file');
+
+        ORoute::get('/profile', BasicComponent::class);
+
+        self::assertStringContainsString('Default', $this->captureResponse());
+
+        self::assertFileDoesNotExist(
+            $this->project->getPath('ofw/logs/profiler.jsonl')
+        );
+    }
+
+    /**
+     * Verify application exceptions propagate even when file output is enabled.
+     *
+     * @return void
+     *
+     * @throws \JsonException If the report is not valid JSON.
+     */
+    public function testExceptionStillWritesCompletedProfilerReport(): void {
+        $this->core->config->setProfilerOutput('file');
+        ORoute::get('/profile', ThrowingPhpComponent::class);
+
+        try {
+            $this->captureResponse();
+            self::fail('Expected a template exception.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Template exploded.', $exception->getMessage());
+        }
+
+        $path = $this->project->getPath('ofw/logs/profiler.jsonl');
+        self::assertFileExists($path);
+
+        $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::assertIsArray($lines);
+        self::assertCount(1, $lines);
+
+        $record = json_decode($lines[0], true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertTrue($record['report']['complete']);
+        self::assertContains(
+            'request.total',
+            array_column($record['report']['measurements'], 'name')
+        );
+    }
 }

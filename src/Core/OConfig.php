@@ -18,6 +18,7 @@ class OConfig {
 	];
 	private bool $use_session = false;
 	private bool $profiler_enabled = false;
+	private string $profiler_output = 'none';
 	private bool $allow_cross_origin = true;
 
 	private array $dirs = [];
@@ -330,20 +331,30 @@ class OConfig {
 		}
 
 		if (array_key_exists('profiler', $config)) {
-		    $profiler = $this->getConfigArray(
-		        $config,
-		        'profiler'
-		    );
+			$profiler = $this->getConfigArray(
+				$config,
+				'profiler'
+			);
 
-		    if (array_key_exists('enabled', $profiler)) {
-		        $this->setProfilerEnabled(
-		            $this->getConfigBool(
-		                $profiler,
-		                'enabled',
-		                'profiler.enabled'
-		            )
-		        );
-		    }
+			if (array_key_exists('enabled', $profiler)) {
+				$this->setProfilerEnabled(
+					$this->getConfigBool(
+						$profiler,
+						'enabled',
+						'profiler.enabled'
+					)
+				);
+			}
+
+			if (array_key_exists('output', $profiler)) {
+				$this->setProfilerOutput(
+					$this->getConfigString(
+						$profiler,
+						'output',
+						'profiler.output'
+					)
+				);
+			}
 		}
 
 		if (array_key_exists('use-session', $config)) {
@@ -716,7 +727,7 @@ class OConfig {
 	 * @return void
 	 */
 	public function setProfilerEnabled(bool $enabled): void {
-	    $this->profiler_enabled = $enabled;
+		$this->profiler_enabled = $enabled;
 	}
 
 	/**
@@ -725,7 +736,35 @@ class OConfig {
 	 * @return bool True when profiling is enabled.
 	 */
 	public function getProfilerEnabled(): bool {
-	    return $this->profiler_enabled;
+		return $this->profiler_enabled;
+	}
+
+	/**
+	 * Set the profiler report destination.
+	 *
+	 * @param string $output Destination: none or file.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the destination is unsupported.
+	 */
+	public function setProfilerOutput(string $output): void {
+		if (!in_array($output, ['none', 'file'], true)) {
+			throw new \InvalidArgumentException(
+				"Profiler output must be 'none' or 'file'."
+			);
+		}
+
+		$this->profiler_output = $output;
+	}
+
+	/**
+	 * Get the configured profiler report destination.
+	 *
+	 * @return string Profiler output destination.
+	 */
+	public function getProfilerOutput(): string {
+		return $this->profiler_output;
 	}
 
 	/**

@@ -139,4 +139,69 @@ final class OProfilerConfigurationTest extends TestCase {
             $core->getProfiler()->getMeasurements()
         );
     }
+
+    /**
+     * Verify the profiler does not write reports by default.
+     *
+     * @return void
+     */
+    public function testProfilerOutputDefaultsToNone(): void {
+        $config = new OConfig($this->project->getBasePath());
+
+        self::assertSame('none', $config->getProfilerOutput());
+    }
+
+    /**
+     * Verify environment configuration can override the report destination.
+     *
+     * @return void
+     */
+    public function testEnvironmentCanOverrideProfilerOutput(): void {
+        $this->project->writeConfig([
+            'environment' => 'dev',
+            'profiler' => [
+                'enabled' => true,
+                'output' => 'none'
+            ]
+        ]);
+
+        $this->project->writeConfig([
+            'profiler' => ['output' => 'file']
+        ], 'dev');
+
+        $config = new OConfig($this->project->getBasePath());
+
+        self::assertTrue($config->getProfilerEnabled());
+        self::assertSame('file', $config->getProfilerOutput());
+    }
+
+    /**
+     * Reject unsupported profiler output destinations.
+     *
+     * @return void
+     */
+    public function testRejectsUnsupportedProfilerOutput(): void {
+        $this->project->writeConfig([
+            'profiler' => ['output' => 'stdout']
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+
+        new OConfig($this->project->getBasePath());
+    }
+
+    /**
+     * Reject non-string profiler output configuration.
+     *
+     * @return void
+     */
+    public function testRejectsNonStringProfilerOutput(): void {
+        $this->project->writeConfig([
+            'profiler' => ['output' => true]
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+
+        new OConfig($this->project->getBasePath());
+    }
 }
