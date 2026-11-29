@@ -17,6 +17,7 @@ class OConfig {
 		'max_num_files' => 3
 	];
 	private bool $use_session = false;
+	private bool $profiler_enabled = false;
 	private bool $allow_cross_origin = true;
 
 	private array $dirs = [];
@@ -326,6 +327,23 @@ class OConfig {
 	private function loadConfig(array $config): void {
 		if (array_key_exists('name', $config)) {
 			$this->setName($this->getConfigString($config, 'name'));
+		}
+
+		if (array_key_exists('profiler', $config)) {
+		    $profiler = $this->getConfigArray(
+		        $config,
+		        'profiler'
+		    );
+
+		    if (array_key_exists('enabled', $profiler)) {
+		        $this->setProfilerEnabled(
+		            $this->getConfigBool(
+		                $profiler,
+		                'enabled',
+		                'profiler.enabled'
+		            )
+		        );
+		    }
 		}
 
 		if (array_key_exists('use-session', $config)) {
@@ -688,6 +706,26 @@ class OConfig {
 	 */
 	public function getUseSession(): bool {
 		return $this->use_session;
+	}
+
+	/**
+	 * Enable or disable internal framework profiling.
+	 *
+	 * @param bool $enabled Whether profiling should be enabled.
+	 *
+	 * @return void
+	 */
+	public function setProfilerEnabled(bool $enabled): void {
+	    $this->profiler_enabled = $enabled;
+	}
+
+	/**
+	 * Check whether internal framework profiling is enabled.
+	 *
+	 * @return bool True when profiling is enabled.
+	 */
+	public function getProfilerEnabled(): bool {
+	    return $this->profiler_enabled;
 	}
 
 	/**

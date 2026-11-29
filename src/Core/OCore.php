@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\Core;
 
 use Osumi\OsumiFramework\Core\OConfig;
+use Osumi\OsumiFramework\Debug\OProfiler;
 use Osumi\OsumiFramework\ORM\ODBContainer;
 use Osumi\OsumiFramework\Cache\OCacheContainer;
 use Osumi\OsumiFramework\Web\OSession;
@@ -43,12 +44,23 @@ class OCore {
 		'xml'  => 'text/xml'
 	];
 	private int $http_status = 200;
+	private OProfiler $profiler;
 
 	/**
 	 * Get the start time in milliseconds to use in benchmarks
 	 */
 	public function __construct() {
 		$this->start_time = microtime(true);
+		$this->profiler = new OProfiler();
+	}
+
+	/**
+	 * Get the profiler associated with this framework core.
+	 *
+	 * @return OProfiler Current profiler instance.
+	 */
+	public function getProfiler(): OProfiler {
+	    return $this->profiler;
 	}
 
 	/**
@@ -84,141 +96,155 @@ class OCore {
 	 */
 	public function load(bool $from_cli = false): void {
 		$this->config = new OConfig($this->getBaseDir());
-
-		if (!date_default_timezone_set($this->config->getTimezone())) {
-			throw new \RuntimeException(
-				"Could not configure application timezone '{$this->config->getTimezone()}'."
-			);
-		}
-
-		// Check locale file
-		$locale_file = $this->config->getDir('ofw_locale')
-			. $this->config->getLang()
-			. '.po';
-
-		if (!is_file($locale_file)) {
-			throw new \RuntimeException(
-				"Locale file '{$locale_file}' was not found."
-			);
-		}
-
-		// Due to a circular dependancy, check name of the log file after core loading
-		if (is_null($this->config->getLog('name'))) {
-			$this->config->setLog('name', OTools::slugify($this->config->getName()));
-		}
-
-		// Load framework translations
-		$translate = new OTranslate();
-		$translate->load(
-			$locale_file
+		$this->profiler = new OProfiler(
+		    $this->config->getProfilerEnabled()
 		);
 
-		$this->translate = $translate;
+		$this->profiler->start('core.bootstrap.after_config');
 
-		// If there is a DB connection configured, check drivers and load required classes
-		if ($this->config->getDB('user') !== '' || $this->config->getDB('pass') !== '' || $this->config->getDB('host') !== '' || $this->config->getDB('name') !== '') {
-			$pdo_drivers = PDO::getAvailableDrivers();
-			$db_driver = $this->config->getDB('driver');
-
-			if (
-				!in_array(
-					$db_driver,
-					$pdo_drivers,
-					true
-				)
-			) {
+		try {
+			if (!date_default_timezone_set($this->config->getTimezone())) {
 				throw new \RuntimeException(
-					"PDO driver '{$db_driver}' is not available."
+					"Could not configure application timezone '{$this->config->getTimezone()}'."
 				);
 			}
 
-			$this->db_container = new ODBContainer();
-		}
+			// Check locale file
+			$locale_file = $this->config->getDir('ofw_locale')
+				. $this->config->getLang()
+				. '.po';
 
-		if (!$from_cli && $this->config->getUseSession()) {
-			$this->startSession();
-		}
+			if (!is_file($locale_file)) {
+				throw new \RuntimeException(
+					"Locale file '{$locale_file}' was not found."
+				);
+			}
 
-		// Set up an empty cache container
-		$this->cache_container = new OCacheContainer();
+			// Due to a circular dependancy, check name of the log file after core loading
+			if (is_null($this->config->getLog('name'))) {
+				$this->config->setLog('name', OTools::slugify($this->config->getName()));
+			}
 
-		// Load routes
-		$routes_path = rtrim(
-			$this->config->getDir('app_routes'),
-			'/\\'
-		);
-
-		if (!is_dir($routes_path)) {
-			throw new \RuntimeException(
-				"Routes directory '{$routes_path}' does not exist."
+			// Load framework translations
+			$translate = new OTranslate();
+			$translate->load(
+				$locale_file
 			);
-		}
 
-		if (!is_readable($routes_path)) {
-			throw new \RuntimeException(
-				"Routes directory '{$routes_path}' is not readable."
-			);
-		}
+			$this->translate = $translate;
 
-		$files = scandir($routes_path);
+			// If there is a DB connection configured, check drivers and load required classes
+			if ($this->config->getDB('user') !== '' || $this->config->getDB('pass') !== '' || $this->config->getDB('host') !== '' || $this->config->getDB('name') !== '') {
+				$pdo_drivers = PDO::getAvailableDrivers();
+				$db_driver = $this->config->getDB('driver');
 
-		if ($files === false) {
-			throw new \RuntimeException(
-				"Could not scan routes directory '{$routes_path}'."
-			);
-		}
-
-		foreach ($files as $file) {
-			$route_file = $routes_path
-				. DIRECTORY_SEPARATOR
-				. $file;
-
-			if (
-				!is_file($route_file) ||
-				strtolower(
-					pathinfo(
-						$route_file,
-						PATHINFO_EXTENSION
+				if (
+					!in_array(
+						$db_driver,
+						$pdo_drivers,
+						true
 					)
-				) !== 'php'
-			) {
-				continue;
+				) {
+					throw new \RuntimeException(
+						"PDO driver '{$db_driver}' is not available."
+					);
+				}
+
+				$this->db_container = new ODBContainer();
 			}
 
-			if (!is_readable($route_file)) {
-				throw new \RuntimeException(
-					"Route file '{$route_file}' is not readable."
+			if (!$from_cli && $this->config->getUseSession()) {
+				$this->startSession();
+			}
+
+			// Set up an empty cache container
+			$this->cache_container = new OCacheContainer();
+
+			// Load routes
+			$this->profiler->start('core.routes.load');
+			try {
+				$routes_path = rtrim(
+					$this->config->getDir('app_routes'),
+					'/\\'
 				);
+
+				if (!is_dir($routes_path)) {
+					throw new \RuntimeException(
+						"Routes directory '{$routes_path}' does not exist."
+					);
+				}
+
+				if (!is_readable($routes_path)) {
+					throw new \RuntimeException(
+						"Routes directory '{$routes_path}' is not readable."
+					);
+				}
+
+				$files = scandir($routes_path);
+
+				if ($files === false) {
+					throw new \RuntimeException(
+						"Could not scan routes directory '{$routes_path}'."
+					);
+				}
+
+				foreach ($files as $file) {
+					$route_file = $routes_path
+						. DIRECTORY_SEPARATOR
+						. $file;
+
+					if (
+						!is_file($route_file) ||
+						strtolower(
+							pathinfo(
+								$route_file,
+								PATHINFO_EXTENSION
+							)
+						) !== 'php'
+					) {
+						continue;
+					}
+
+					if (!is_readable($route_file)) {
+						throw new \RuntimeException(
+							"Route file '{$route_file}' is not readable."
+						);
+					}
+
+					require_once $route_file;
+				}
+			} finally {
+    		$this->profiler->stop('core.routes.load');
 			}
 
-			require_once $route_file;
-		}
+			// Load global middlewares (project-level)
+			OMiddleware::setGlobal([]);
 
-		// Load global middlewares (project-level)
-		OMiddleware::setGlobal([]);
+			$middlewares_file = rtrim(
+				$this->config->getDir('app_middleware'),
+				'/\\'
+			)
+				. DIRECTORY_SEPARATOR
+				. 'Middlewares.php';
 
-		$middlewares_file = rtrim(
-			$this->config->getDir('app_middleware'),
-			'/\\'
-		)
-			. DIRECTORY_SEPARATOR
-			. 'Middlewares.php';
+			if (file_exists($middlewares_file)) {
+				if (
+					!is_file($middlewares_file) ||
+					!is_readable($middlewares_file)
+				) {
+					throw new \RuntimeException(
+						"Middleware configuration file '{$middlewares_file}' is not readable."
+					);
+				}
 
-		if (file_exists($middlewares_file)) {
-			if (
-				!is_file($middlewares_file) ||
-				!is_readable($middlewares_file)
-			) {
-				throw new \RuntimeException(
-					"Middleware configuration file '{$middlewares_file}' is not readable."
-				);
+				require $middlewares_file;
 			}
 
-			require $middlewares_file;
+			// Load global functions
+			require_once $this->config->getDir('ofw_tools') . 'functions.php';
+		} finally {
+			$this->profiler->stop('core.bootstrap.after_config');
 		}
-
-		// Load global functions
-		require_once $this->config->getDir('ofw_tools') . 'functions.php';
 	}
 
 	/**
