@@ -1,0 +1,102 @@
+{
+    "format_version": 2,
+    "scenario_version": "profiler-a2-v1",
+    "php_version": "8.6.0",
+    "php_sapi": "cli",
+    "os": "Linux",
+    "opcache_cli_enabled": false,
+    "iterations_per_sample": 50,
+    "sample_count": 15,
+    "warmup_batches": 2,
+    "includes_core_construction": true,
+    "includes_bootstrap": false,
+    "includes_php_process_startup": false,
+    "file_bytes_after": 1910903,
+    "comparison": {
+        "enabled_vs_disabled_percent": 28.645940689297976,
+        "file_vs_enabled_percent": 59.21260008309124
+    },
+    "results": {
+        "request.disabled": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                83106.84,
+                67606.64,
+                57334.04,
+                56300.12,
+                55620.04,
+                58486.98,
+                73856.34,
+                73313.72,
+                66862.06,
+                76193.32,
+                65199.56,
+                55585.96,
+                57286.36,
+                56494.68,
+                60546.24
+            ],
+            "median_ns_per_op": 60546.24,
+            "p95_ns_per_op": 83106.84,
+            "min_ns_per_op": 55585.96,
+            "max_ns_per_op": 83106.84,
+            "operations_per_second": 16516.3022509738
+        },
+        "request.enabled": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                63536.24,
+                65701.5,
+                104413.88,
+                92448.9,
+                84018.14,
+                73947.52,
+                78583.38,
+                75093.24,
+                77848.2,
+                75159.98,
+                77890.28,
+                79508.12,
+                62963.36,
+                103922.78,
+                98856.48
+            ],
+            "median_ns_per_op": 77890.28,
+            "p95_ns_per_op": 104413.88,
+            "min_ns_per_op": 62963.36,
+            "max_ns_per_op": 104413.88,
+            "operations_per_second": 12838.572412372892
+        },
+        "request.file": {
+            "iterations_per_sample": 50,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                136484.88,
+                125164.7,
+                120835.02,
+                110392.68,
+                110201.12,
+                108761.02,
+                112899.56,
+                128264.1,
+                124011.14,
+                132728.66,
+                120728.02,
+                111327.62,
+                125476.7,
+                143831.62,
+                134344.88
+            ],
+            "median_ns_per_op": 124011.14,
+            "p95_ns_per_op": 143831.62,
+            "min_ns_per_op": 108761.02,
+            "max_ns_per_op": 143831.62,
+            "operations_per_second": 8063.791688391865
+        }
+    }
+}
