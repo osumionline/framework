@@ -46,6 +46,8 @@ class OCore {
 	];
 	private int $http_status = 200;
 	private OProfiler $profiler;
+	private bool $profiler_shutdown_registered = false;
+	private int $profiler_last_persisted_measurement_count = -1;
 
 	/**
 	 * Get the start time in milliseconds to use in benchmarks
@@ -100,6 +102,19 @@ class OCore {
 		$this->profiler = new OProfiler(
 			$this->config->getProfilerEnabled()
 		);
+		$this->profiler_last_persisted_measurement_count = -1;
+
+		if (
+			$this->profiler->isEnabled() &&
+			$this->config->getProfilerOutput() === 'file' &&
+			!$this->profiler_shutdown_registered
+		) {
+			$this->profiler_shutdown_registered = true;
+
+			register_shutdown_function(function (): void {
+				$this->persistProfilerAtShutdown();
+			});
+		}
 
 		$this->profiler->start('core.bootstrap.after_config');
 
@@ -1244,6 +1259,20 @@ class OCore {
 			return;
 		}
 
+		$measurement_count = count(
+			$this->profiler->getMeasurements()
+		);
+
+		if (
+			$measurement_count ===
+			$this->profiler_last_persisted_measurement_count
+		) {
+			return;
+		}
+
+		$this->profiler_last_persisted_measurement_count =
+			$measurement_count;
+
 		try {
 			if (OProfilerFileWriter::append(
 				$this->profiler,
@@ -1261,6 +1290,48 @@ class OCore {
 			);
 		} catch (Throwable) {
 			// Preserve the original request result.
+		}
+	}
+
+	/**
+	 * Finalize profiler diagnostics during PHP shutdown.
+	 *
+	 * PHP does not execute pending finally blocks when exit is called.
+	 * If only request.total remains active, it can safely be closed.
+	 *
+	 * Other unfinished spans are deliberately left incomplete rather than
+	 * manufacturing a successful measurement.
+	 *
+	 * @return void
+	 */
+	private function persistProfilerAtShutdown(): void {
+		if (
+			!$this->profiler->isEnabled() ||
+			$this->config?->getProfilerOutput() !== 'file'
+		) {
+			return;
+		}
+
+		try {
+			$report = $this->profiler->getReport();
+
+			if (
+				!$report['complete'] &&
+				$report['active_count'] === 1
+			) {
+				try {
+					$this->profiler->stop('request.total');
+				} catch (\LogicException) {
+					// The remaining span is not request.total.
+					// Do not close an unrelated measurement.
+				}
+			}
+
+			if ($this->profiler->getReport()['complete']) {
+				$this->persistProfilerReport();
+			}
+		} catch (Throwable) {
+			// Shutdown diagnostics must not alter application termination.
 		}
 	}
 
