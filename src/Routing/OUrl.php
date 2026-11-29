@@ -272,11 +272,8 @@ class OUrl {
 		$method_match = null;
 
 		foreach ($this->urls as $route) {
-			$route_check = new ORouteCheck(
-				$route['url']
-			);
-
-			$params = $route_check->matchesUrl(
+			$params = ORouteMatcherCache::matchesUrl(
+				$route['url'],
 				$this->check_url
 			);
 
