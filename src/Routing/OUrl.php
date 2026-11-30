@@ -25,6 +25,9 @@ class OUrl {
 	 * }>
 	 */
 	private array $urls = [];
+	
+	/** Indexed candidates for the current route-table snapshot. */
+	private ORouteCandidateIndex $candidate_index;
 
 	private string $check_url = '';
 
@@ -43,6 +46,9 @@ class OUrl {
 	public function __construct(string $method) {
 		$this->method = strtoupper($method);
 		$this->urls = ORoute::$routes;
+		$this->candidate_index = new ORouteCandidateIndex(
+    		$this->urls
+		);
 	}
 
 	/**
@@ -271,11 +277,17 @@ class OUrl {
 		$first_url_match = null;
 		$method_match = null;
 
-		foreach ($this->urls as $route) {
-			$params = ORouteMatcherCache::matchesUrl(
-				$route['url'],
-				$this->check_url
-			);
+		foreach (
+    		$this->candidate_index->getCandidateKeys(
+        		$this->check_url
+    		) as $route_key
+		) {
+    		$route = $this->urls[$route_key];
+
+    		$params = ORouteMatcherCache::matchesUrl(
+        		$route['url'],
+        		$this->check_url
+    		);
 
 			if ($params === null) {
 				continue;
