@@ -1,0 +1,71 @@
+{
+    "format_version": 2,
+    "scenario_version": "dto-cache-b2.1c-v1",
+    "php_version": "8.6.0",
+    "php_sapi": "cli",
+    "os": "Linux",
+    "opcache_cli_enabled": false,
+    "iterations_per_sample": 200,
+    "sample_count": 15,
+    "warmup_batches": 2,
+    "cold_cache_reset_outside_timing": true,
+    "warm_cache_primed_before_timing": true,
+    "per_operation_timer_overhead_included": true,
+    "process_peak_memory_bytes": 4194304,
+    "results": {
+        "dto.construct.cold": {
+            "iterations_per_sample": 200,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                9107.9,
+                7728.62,
+                8990.955,
+                8292.285,
+                9221.97,
+                9159.525,
+                8501.63,
+                7360.39,
+                7620.48,
+                8527.555,
+                8038.315,
+                8604.105,
+                8700.095,
+                8950.76,
+                9469.965
+            ],
+            "median_ns_per_op": 8604.105,
+            "p95_ns_per_op": 9469.965,
+            "min_ns_per_op": 7360.39,
+            "max_ns_per_op": 9469.965,
+            "operations_per_second": 116223.59327321088
+        },
+        "dto.construct.warm": {
+            "iterations_per_sample": 200,
+            "sample_count": 15,
+            "warmup_batches": 2,
+            "samples_ns_per_op": [
+                2733.395,
+                2180.78,
+                2207.875,
+                2242.98,
+                2191.84,
+                2238.25,
+                2224.94,
+                2315.595,
+                2145.465,
+                2233.1,
+                2153.93,
+                1892.785,
+                2121.08,
+                2154.465,
+                2210.24
+            ],
+            "median_ns_per_op": 2207.875,
+            "p95_ns_per_op": 2733.395,
+            "min_ns_per_op": 1892.785,
+            "max_ns_per_op": 2733.395,
+            "operations_per_second": 452924.19181339524
+        }
+    }
+}
