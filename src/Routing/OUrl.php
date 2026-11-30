@@ -25,7 +25,7 @@ class OUrl {
 	 * }>
 	 */
 	private array $urls = [];
-	
+
 	/** Indexed candidates for the current route-table snapshot. */
 	private ORouteCandidateIndex $candidate_index;
 
@@ -47,7 +47,7 @@ class OUrl {
 		$this->method = strtoupper($method);
 		$this->urls = ORoute::$routes;
 		$this->candidate_index = new ORouteCandidateIndex(
-    		$this->urls
+			$this->urls
 		);
 	}
 
@@ -278,16 +278,16 @@ class OUrl {
 		$method_match = null;
 
 		foreach (
-    		$this->candidate_index->getCandidateKeys(
-        		$this->check_url
-    		) as $route_key
+			$this->candidate_index->iterateCandidateKeys(
+				$this->check_url
+			) as $route_key
 		) {
-    		$route = $this->urls[$route_key];
+			$route = $this->urls[$route_key];
 
-    		$params = ORouteMatcherCache::matchesUrl(
-        		$route['url'],
-        		$this->check_url
-    		);
+			$params = ORouteMatcherCache::matchesUrl(
+				$route['url'],
+				$this->check_url
+			);
 
 			if ($params === null) {
 				continue;

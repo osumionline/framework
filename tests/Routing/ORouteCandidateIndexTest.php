@@ -223,4 +223,147 @@ final class ORouteCandidateIndexTest extends TestCase {
         self::assertFalse($missing['res']);
         self::assertNull($missing['component']);
     }
+
+    /**
+     * Skip unrelated dynamic routes using their mandatory literal prefixes.
+     *
+     * @return void
+     */
+    public function testDynamicLiteralPrefixesFilterUnrelatedRoutes(): void {
+        $index = new ORouteCandidateIndex([
+            ['url' => '/api/users/:id'],
+            ['url' => '/api/books/:id'],
+            ['url' => '/api/users/:id/edit'],
+            ['url' => '/api/orders/:id'],
+            ['url' => '/:slug']
+        ]);
+
+        self::assertSame(
+            [0, 2, 4],
+            $index->getCandidateKeys('/api/users/42')
+        );
+        self::assertSame(
+            [4],
+            $index->getCandidateKeys('/unrelated')
+        );
+    }
+
+    /**
+     * Preserve wildcard and unusual syntax as candidates rather than guessing.
+     *
+     * @return void
+     */
+    public function testUnusualVariablePrefixesAreConservative(): void {
+        $index = new ORouteCandidateIndex([
+            ['url' => '/files/*/:id'],
+            ['url' => '/file.:extension'],
+            ['url' => '/items%20old/:id'],
+            ['url' => '/safe/:id'],
+            ['url' => '/safe/:id.json']
+        ]);
+
+        self::assertSame(
+            [0, 1, 2],
+            $index->getCandidateKeys('/unrelated')
+        );
+        self::assertSame(
+            [0, 1, 2, 3, 4],
+            $index->getCandidateKeys('/safe/42.json')
+        );
+    }
+
+    /**
+     * Ensure lazily iterated keys agree with materialized candidates.
+     *
+     * @return void
+     */
+    public function testLazyIteratorMatchesMaterializedCandidates(): void {
+        $index = new ORouteCandidateIndex([
+            8 => ['url' => '/users/42'],
+            2 => ['url' => '/users/:id'],
+            14 => ['url' => '/books/:id'],
+            3 => ['url' => '/:slug'],
+            1 => ['url' => '/users/42']
+        ]);
+
+        self::assertSame(
+            [8, 2, 3, 1],
+            iterator_to_array(
+                $index->iterateCandidateKeys('/users/42'),
+                false
+            )
+        );
+        self::assertSame(
+            [8, 2, 3, 1],
+            $index->getCandidateKeys('/users/42')
+        );
+    }
+
+    /**
+     * Check that conservative filtering never drops a real legacy match.
+     *
+     * @return void
+     */
+    public function testCandidateFilterNeverDropsMatchedLegacyPatterns(): void {
+        $patterns = [
+            '/',
+            '/health',
+            '/users/:id',
+            '/users/:id/edit',
+            '/files/*',
+            '/file.:extension',
+            '/:slug',
+            '/api/books/:id',
+            '/hello-world'
+        ];
+        $urls = [
+            '/',
+            '/health',
+            '/users/42',
+            '/users/42/edit',
+            '/users',
+            '/files/a/b',
+            '/file.txt',
+            '/test',
+            '/api/books/10',
+            '/hello-world',
+            '/missing'
+        ];
+        $routes = array_map(
+            static fn (string $pattern): array => ['url' => $pattern],
+            $patterns
+        );
+        $index = new ORouteCandidateIndex($routes);
+
+        foreach ($urls as $url) {
+            $candidates = $index->getCandidateKeys($url);
+            foreach ($patterns as $key => $pattern) {
+                if ((new \Osumi\OsumiFramework\Routing\ORouteCheck($pattern))
+                    ->matchesUrl($url) !== null
+                ) {
+                    self::assertContains(
+                        $key,
+                        $candidates,
+                        "A matching route was discarded: {$pattern} / {$url}"
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Ensure the first registered route is still eligible without an index pass.
+     *
+     * @return void
+     */
+    public function testFirstRouteCanBeReturnedFromLazyIterator(): void {
+        $routes = [['url' => '/health']];
+        for ($i = 0; $i < 500; $i++) {
+            $routes[] = ['url' => '/unrelated/' . $i];
+        }
+        $index = new ORouteCandidateIndex($routes);
+        $iterator = $index->iterateCandidateKeys('/health');
+
+        self::assertSame(0, $iterator->current());
+    }
 }

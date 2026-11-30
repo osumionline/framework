@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\Routing;
 
+use Generator;
+
 /**
- * Filter route candidates without compiling unrelated literal patterns.
+ * Select possible route matches without compiling unrelated patterns.
  *
- * Only simple ASCII paths made of literal segments are indexed as exact
- * matches. Every other route is conservatively retained as a general
- * candidate, so ORouteCheck remains responsible for matching its syntax.
+ * The route-table snapshot is retained in declaration order, but candidates
+ * are yielded lazily. This lets OUrl stop on its first method match without
+ * paying a full-table indexing cost on every request.
  *
- * Entries preserve the iteration order of the route-table snapshot, including
- * when its public keys are sparse or non-sequential.
+ * Only simple literal URLs and mandatory literal prefixes preceding a colon
+ * variable are filtered. Every ambiguous route is passed to ORouteCheck.
  *
  * @internal
  */
@@ -20,89 +22,96 @@ final class ORouteCandidateIndex {
     private const string SIMPLE_LITERAL_PATTERN =
         '~^/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?$~D';
 
-    /** @var array<string, list<array{position: int, key: int|string}>> */
-    private array $exact = [];
+    private const string REQUIRED_VARIABLE_PREFIX_PATTERN =
+        '~^/(?:[A-Za-z0-9_-]+/)+$~D';
 
-    /** @var list<array{position: int, key: int|string}> */
-    private array $general = [];
+    /** @var array<int|string, array{url: string}> */
+    private readonly array $routes;
 
     /**
-     * Index a snapshot of registered routes by their literal URL patterns.
+     * Retain the route-table snapshot without an eager indexing pass.
      *
-     * @param array<int|string, array{url: string}> $routes Route table snapshot.
+     * @param array<int|string, array{url: string}> $routes Registered routes.
      */
     public function __construct(array $routes) {
-        $position = 0;
+        $this->routes = $routes;
+    }
 
-        foreach ($routes as $key => $route) {
+    /**
+     * Yield potentially matching keys in original declaration order.
+     *
+     * The URL is not normalized here. That remains OUrl's responsibility.
+     * No route is rejected unless simple literal matching or a mandatory
+     * prefix proves that its legacy matcher cannot accept the URL.
+     *
+     * @param string $url Request URL path.
+     *
+     * @return Generator<int, int|string, mixed, void> Candidate keys.
+     */
+    public function iterateCandidateKeys(string $url): Generator {
+        foreach ($this->routes as $key => $route) {
             $pattern = $route['url'] ?? null;
-            $entry = [
-                'position' => $position,
-                'key' => $key
-            ];
 
             if (
-                is_string($pattern) &&
-                preg_match(self::SIMPLE_LITERAL_PATTERN, $pattern) === 1
+                !is_string($pattern) ||
+                self::mightMatch($pattern, $url)
             ) {
-                $this->exact[$pattern][] = $entry;
-            } else {
-                $this->general[] = $entry;
+                yield $key;
             }
-
-            $position++;
         }
     }
 
     /**
-     * Return route-table keys that could match the supplied URL.
+     * Materialize all possible candidate keys for inspection and tests.
      *
-     * The two already ordered sets are merged by original declaration order.
-     * Unmatched simple literal routes are omitted; dynamic and unusual patterns
-     * are always examined by the original matcher.
+     * OUrl should use iterateCandidateKeys() to avoid scanning routes after
+     * finding the first matching method.
      *
-     * @param string $url Requested URL, without query-string processing.
+     * @param string $url Requested URL path.
      *
-     * @return list<int|string> Candidate route-table keys in declaration order.
+     * @return list<int|string> Candidate keys in declaration order.
      */
     public function getCandidateKeys(string $url): array {
-        $exact = $this->exact[$url] ?? [];
-        $general = $this->general;
+        return iterator_to_array(
+            $this->iterateCandidateKeys($url),
+            false
+        );
+    }
 
-        if ($exact === []) {
-            return array_column($general, 'key');
+    /**
+     * Determine whether a registered route can match the supplied URL.
+     *
+     * A colon is considered a variable boundary only when it follows a
+     * slash-delimited ASCII literal prefix. Routes containing wildcards,
+     * dots, encoded segments, or other syntax are kept unless a separate
+     * prefix can be proven mandatory.
+     *
+     * @param string $pattern Registered route URL pattern.
+     * @param string $url Requested URL path.
+     *
+     * @return bool True unless a mismatch can be proven safely.
+     */
+    private static function mightMatch(string $pattern, string $url): bool {
+        if ($pattern === $url) {
+            return true;
         }
 
-        if ($general === []) {
-            return array_column($exact, 'key');
+        if (preg_match(self::SIMPLE_LITERAL_PATTERN, $pattern) === 1) {
+            return false;
         }
 
-        $keys = [];
-        $exact_index = 0;
-        $general_index = 0;
-        $exact_count = count($exact);
-        $general_count = count($general);
+        $colon_position = strpos($pattern, ':');
+        if ($colon_position === false) {
+            return true;
+        }
 
-        while (
-            $exact_index < $exact_count ||
-            $general_index < $general_count
+        $prefix = substr($pattern, 0, $colon_position);
+        if (
+            preg_match(self::REQUIRED_VARIABLE_PREFIX_PATTERN, $prefix) !== 1
         ) {
-            if (
-                $general_index >= $general_count ||
-                (
-                    $exact_index < $exact_count &&
-                    $exact[$exact_index]['position'] <
-                    $general[$general_index]['position']
-                )
-            ) {
-                $keys[] = $exact[$exact_index]['key'];
-                $exact_index++;
-            } else {
-                $keys[] = $general[$general_index]['key'];
-                $general_index++;
-            }
+            return true;
         }
 
-        return $keys;
+        return str_starts_with($url, $prefix);
     }
 }
