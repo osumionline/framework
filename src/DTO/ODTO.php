@@ -26,7 +26,7 @@ class ODTO {
    * @throws \InvalidArgumentException If a DTO field definition is invalid.
    */
   public function __construct(ORequest $req) {
-    $fields = ODTOMetadataReader::read(static::class);
+    $fields = ODTOMetadataCache::get(static::class);
 
     /** @var array<string, mixed> $field_values */
     $field_values = [];
