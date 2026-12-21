@@ -12,6 +12,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use ErrorException;
+use RuntimeException;
 use stdClass;
 
 final class OLogLockFailureTest extends TestCase {
@@ -155,6 +157,138 @@ final class OLogLockFailureTest extends TestCase {
 
         $this->assertLogsUntouched($seed_content);
         $this->assertRecoveredWrite($log, $seed_content);
+    }
+
+    /**
+     * An exception after native lock acquisition must close the original stream.
+     *
+     * @param bool $seed_log Whether to prepare a nearly full active log.
+     */
+    #[DataProvider('writeScenarios')]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testCriticalSectionExceptionReleasesTheLock(bool $seed_log): void {
+        require_once dirname(__DIR__) . '/Fixtures/Log/OLogLockFailureFunctions.php';
+
+        $log = new OLog('OLogLockFailureTest');
+        $seed_content = $this->prepareActiveLog($log, $seed_log);
+
+        OLogLockFailureProbe::throwOnNextLockedCheck();
+
+        $exception = null;
+
+        try {
+            $log->info($this->nextMessage());
+        } catch (RuntimeException $caught) {
+            $exception = $caught;
+        }
+
+        self::assertInstanceOf(RuntimeException::class, $exception);
+        self::assertSame(
+            'Injected exception inside OLog critical section.',
+            $exception->getMessage()
+        );
+        self::assertSame(1, OLogLockFailureProbe::getAcquiredCalls());
+        self::assertSame(1, OLogLockFailureProbe::getThrownChecks());
+        self::assertTrue(
+            OLogLockFailureProbe::capturedStreamWasClosed(),
+            'The stream remained open after the critical-section exception.'
+        );
+
+        $this->assertLogsUntouched($seed_content);
+        $this->assertLockAvailable();
+        $this->assertRecoveredWrite($log, $seed_content);
+    }
+
+    /**
+     * A native filesystem warning promoted to an exception must release the lock.
+     *
+     * @param bool $seed_log Whether to obstruct rotation instead of creation.
+     */
+    #[DataProvider('writeScenarios')]
+    public function testNativeFilesystemExceptionReleasesTheLock(bool $seed_log): void {
+        $log = new OLog('OLogLockFailureTest');
+        $seed_content = $this->prepareActiveLog($log, $seed_log);
+
+        // A directory at the destination prevents a native file write or rename.
+        $obstruction = $this->project->getPath(
+            $seed_log
+                ? 'logs/olog-lock-failure_1.log'
+                : 'logs/olog-lock-failure.log'
+        );
+
+        self::assertTrue(mkdir($obstruction, 0700));
+
+        $exception = null;
+
+        try {
+            set_error_handler(
+                static function (
+                    int $severity,
+                    string $message,
+                    string $file,
+                    int $line
+                ): bool {
+                    if ($severity !== E_WARNING) {
+                        return false;
+                    }
+
+                    throw new ErrorException($message, 0, $severity, $file, $line);
+                }
+            );
+
+            try {
+                $log->info($this->nextMessage());
+            } catch (ErrorException $caught) {
+                $exception = $caught;
+            } finally {
+                restore_error_handler();
+            }
+
+            self::assertInstanceOf(ErrorException::class, $exception);
+            self::assertSame(E_WARNING, $exception->getSeverity());
+            self::assertStringContainsString(
+                $seed_log ? 'rename' : 'file_put_contents',
+                $exception->getMessage()
+            );
+            self::assertDirectoryExists($obstruction);
+
+            // The error occurred with the stable lock already acquired.
+            // Use an independent handle and a non-blocking acquisition so
+            // this regression fails promptly instead of hanging the suite.
+            $this->assertLockAvailable();
+        } finally {
+            if (is_dir($obstruction)) {
+                rmdir($obstruction);
+            }
+        }
+
+        $this->assertLogsUntouched($seed_content);
+        $this->assertRecoveredWrite($log, $seed_content);
+    }
+
+    /**
+     * Acquire the existing sidecar using an independent, non-blocking stream.
+     */
+    private function assertLockAvailable(): void {
+        $lock_path = $this->project->getPath('logs/olog-lock-failure.log.lock');
+
+        clearstatcache(true, $lock_path);
+        self::assertFileExists($lock_path);
+
+        $handle = fopen($lock_path, 'r+b');
+        self::assertIsResource($handle);
+
+        try {
+            self::assertTrue(
+                \flock($handle, LOCK_EX | LOCK_NB),
+                'The sidecar remains locked after the failed write.'
+            );
+
+            self::assertTrue(\flock($handle, LOCK_UN));
+        } finally {
+            fclose($handle);
+        }
     }
 
     /**
