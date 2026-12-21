@@ -220,11 +220,10 @@ class OLog {
 			$this->log_path
 		);
 		if (!$log_exists) {
-			return file_put_contents(
-				$this->log_path,
+			return $this->writeCompleteFile(
 				$data,
 				LOCK_EX
-			) !== false;
+			);
 		}
 
 		$log_file_size = filesize(
@@ -235,11 +234,10 @@ class OLog {
 		}
 
 		if (($log_file_size + $data_file_size) <= $max_size) {
-			return file_put_contents(
-				$this->log_path,
+			return $this->writeCompleteFile(
 				$data,
 				FILE_APPEND | LOCK_EX
-			) !== false;
+			);
 		}
 
 		if ($this->max_num_files <= 1) {
@@ -248,11 +246,10 @@ class OLog {
 			 * size. Preserve the complete entry rather than truncating it.
 			 */
 			if ($data_file_size >= $max_size) {
-				return file_put_contents(
-					$this->log_path,
+				return $this->writeCompleteFile(
 					$data,
 					LOCK_EX
-				) !== false;
+				);
 			}
 
 			$old_log = file_get_contents(
@@ -270,11 +267,10 @@ class OLog {
 				);
 			}
 
-			return file_put_contents(
-				$this->log_path,
+			return $this->writeCompleteFile(
 				$old_log . $data,
 				LOCK_EX
-			) !== false;
+			);
 		}
 
 		$last_log = $this->log_dir
@@ -331,10 +327,26 @@ class OLog {
 			return false;
 		}
 
+		return $this->writeCompleteFile(
+			$data,
+			LOCK_EX
+		);
+	}
+
+	/**
+	 * Write the requested bytes while holding the stable exclusive lock.
+	 * A short write is a failure even when PHP reports a numeric byte count.
+	 * This check does not roll back bytes already written to the file.
+	 *
+	 * @param string $data Complete byte sequence to write.
+	 * @param int $flags Native file_put_contents() flags.
+	 * @return bool Whether all requested bytes were written.
+	 */
+	private function writeCompleteFile(string $data, int $flags): bool {
 		return file_put_contents(
 			$this->log_path,
 			$data,
-			LOCK_EX
-		) !== false;
+			$flags
+		) === strlen($data);
 	}
 }
