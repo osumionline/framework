@@ -167,6 +167,52 @@ class OLog {
 
 		$data .= $str . "\n";
 
+		/*
+		 * The lock file is independent of the active log and its histories.
+		 * Never delete, rename or truncate it: all writers must continue to
+		 * synchronize on the same file across rotations.
+		 */
+		$lock_handle = fopen(
+			$this->log_path . '.lock',
+			'c+b'
+		);
+
+		if ($lock_handle === false) {
+			return false;
+		}
+
+		try {
+			if (!flock(
+				$lock_handle,
+				LOCK_EX
+			)) {
+				return false;
+			}
+
+			/*
+			 * Another process may have changed the active log or its
+			 * histories while this writer was waiting for the lock.
+			 */
+			clearstatcache();
+
+			return $this->writeLocked($data);
+		} finally {
+			// Closing the stream releases its lock, including on exceptions.
+			fclose($lock_handle);
+		}
+	}
+
+	/**
+	 * Write a formatted log entry while holding the stable exclusive lock.
+	 *
+	 * All existence and size checks, history changes and writes must run
+	 * within the same critical section.
+	 *
+	 * @param string $data Complete formatted log entry.
+	 *
+	 * @return bool Whether the log entry was written successfully.
+	 */
+	private function writeLocked(string $data): bool {
 		$data_file_size = strlen($data);
 		$max_size = $this->max_file_size * 1024 * 1024;
 
@@ -198,9 +244,9 @@ class OLog {
 
 		if ($this->max_num_files <= 1) {
 			/*
-		 * A single log entry may itself be larger than the configured maximum
-		 * size. Preserve the complete entry rather than truncating it.
-		 */
+			 * A single log entry may itself be larger than the configured maximum
+			 * size. Preserve the complete entry rather than truncating it.
+			 */
 			if ($data_file_size >= $max_size) {
 				return file_put_contents(
 					$this->log_path,

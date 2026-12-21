@@ -6,6 +6,7 @@ namespace Osumi\OsumiFramework\Tests\Log;
 
 use Osumi\OsumiFramework\Tests\Support\OLogProcessRunner;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class OLogConcurrencyTest extends TestCase {
@@ -40,38 +41,167 @@ final class OLogConcurrencyTest extends TestCase {
      */
     public function testProcessWavesPreserveRecordsWithoutRotation(): void {
         $payload_size = 128;
+        $seed_workers = [0 => 2];
+        $workers = [1 => 4, 2 => 4, 3 => 4, 4 => 4];
 
         $seed_results = $this->runner->runWave(
             $this->project,
-            [0 => 2],
+            $seed_workers,
             $payload_size
         );
+
+        $this->assertWriterWave($seed_workers, $seed_results);
 
         $writer_results = $this->runner->runWave(
             $this->project,
-            [1 => 4, 2 => 4, 3 => 4, 4 => 4],
+            $workers,
             $payload_size
         );
 
-        self::assertSame([0], array_keys($seed_results));
-        self::assertSame([1, 2, 3, 4], array_keys($writer_results));
-        $pids = array_column($writer_results, 'pid');
-        self::assertCount(4, array_unique($pids));
+        $this->assertWriterWave($workers, $writer_results);
+        $this->assertLogRecords($seed_workers + $workers, $payload_size);
+    }
+
+    /**
+     * Provide repeatable cold-start workloads below the rotation threshold.
+     *
+     * Each data set receives its own isolated project through setUp().
+     *
+     * @return iterable<string, array{int, int, int}>
+     */
+    public static function coldCreationScenarios(): iterable {
+        for ($round = 1; $round <= 2; $round++) {
+            yield "four-writers-round-{$round}" => [4, 16, 8192];
+            yield "eight-writers-round-{$round}" => [8, 4, 8192];
+            yield "eight-single-writes-round-{$round}" => [8, 1, 32768];
+        }
+    }
+
+    /**
+     * Concurrent first writes must not overwrite previously accepted records.
+     *
+     * @param int $writer_count Number of independent processes.
+     * @param int $messages_per_writer Number of messages per process.
+     * @param int $payload_size Number of payload bytes per message.
+     */
+    #[DataProvider('coldCreationScenarios')]
+    public function testConcurrentCreationPreservesEveryRecord(
+        int $writer_count,
+        int $messages_per_writer,
+        int $payload_size
+    ): void {
+        $path = $this->project->getPath('logs/olog-test.log');
+
+        self::assertFileDoesNotExist($path);
+
+        $workers = array_fill(
+            1,
+            $writer_count,
+            $messages_per_writer
+        );
+
+        $results = $this->runner->runWave(
+            $this->project,
+            $workers,
+            $payload_size
+        );
+
+        $this->assertWriterWave($workers, $results);
+        $this->assertLogRecords($workers, $payload_size);
+    }
+
+    /**
+     * Provide concurrent append workloads below the rotation threshold.
+     *
+     * @return iterable<string, array{int, int, int}>
+     */
+    public static function concurrentAppendScenarios(): iterable {
+        yield 'four-writers-large-payload' => [4, 16, 8192];
+        yield 'eight-writers-more-records' => [8, 16, 4096];
+    }
+
+    /**
+     * Preserve seeded records and all concurrent appends without rotation.
+     *
+     * @param int $writer_count Number of independent processes.
+     * @param int $messages_per_writer Number of messages per process.
+     * @param int $payload_size Number of payload bytes per message.
+     */
+    #[DataProvider('concurrentAppendScenarios')]
+    public function testConcurrentAppendsPreserveEveryRecord(
+        int $writer_count,
+        int $messages_per_writer,
+        int $payload_size
+    ): void {
+        $seed_workers = [0 => 4];
+        $workers = array_fill(1, $writer_count, $messages_per_writer);
+
+        $seed_results = $this->runner->runWave(
+            $this->project,
+            $seed_workers,
+            $payload_size
+        );
+
+        $this->assertWriterWave($seed_workers, $seed_results);
+        $this->assertLogRecords($seed_workers, $payload_size);
+
+        $results = $this->runner->runWave(
+            $this->project,
+            $workers,
+            $payload_size
+        );
+
+        $this->assertWriterWave($workers, $results);
+        $this->assertLogRecords($seed_workers + $workers, $payload_size);
+    }
+
+    /**
+     * Verify the outcome of every process and its independent identity.
+     *
+     * @param array<int, int> $workers Expected worker message counts.
+     * @param array<int, array{
+     *     pid: int,
+     *     worker: int,
+     *     attempted: int,
+     *     accepted: int,
+     *     rejected: int,
+     *     warnings: list<string>,
+     *     exceptions: list<string>
+     * }> $results Actual writer results.
+     */
+    private function assertWriterWave(array $workers, array $results): void {
+        self::assertSame(array_keys($workers), array_keys($results));
+
+        $pids = array_column($results, 'pid');
+        self::assertCount(count($workers), array_unique($pids));
         self::assertNotContains(getmypid(), $pids);
 
-        $expected_workers = [0 => 2, 1 => 4, 2 => 4, 3 => 4, 4 => 4];
-        $results = $seed_results + $writer_results;
+        foreach ($workers as $worker => $count) {
+            $result = $results[$worker];
+            $message = "Worker {$worker}: ";
+
+            self::assertSame($worker, $result['worker'], $message . 'identity');
+            self::assertSame($count, $result['attempted'], $message . 'attempted');
+            self::assertSame([], $result['warnings'], $message . 'warnings');
+            self::assertSame([], $result['exceptions'], $message . 'exceptions');
+            self::assertSame(0, $result['rejected'], $message . 'rejected');
+            self::assertSame($count, $result['accepted'], $message . 'accepted');
+        }
+    }
+
+    /**
+     * Verify all stored records, payloads and per-worker sequence order.
+     *
+     * Only the active log is expected in these non-rotation scenarios.
+     * Lock files and other non-log fixtures are not counted as historical logs.
+     *
+     * @param array<int, int> $workers Expected worker message counts.
+     * @param int $payload_size Expected payload size in bytes.
+     */
+    private function assertLogRecords(array $workers, int $payload_size): void {
         $expected = [];
 
-        foreach ($expected_workers as $worker => $count) {
-            $result = $results[$worker];
-
-            self::assertSame($count, $result['attempted']);
-            self::assertSame($count, $result['accepted']);
-            self::assertSame(0, $result['rejected']);
-            self::assertSame([], $result['warnings']);
-            self::assertSame([], $result['exceptions']);
-
+        foreach ($workers as $worker => $count) {
             for ($sequence = 1; $sequence <= $count; $sequence++) {
                 $expected["{$worker}:{$sequence}"] = str_repeat(
                     chr(65 + ($worker % 26)),
@@ -80,14 +210,17 @@ final class OLogConcurrencyTest extends TestCase {
             }
         }
 
+        clearstatcache();
+
         $path = $this->project->getPath('logs/olog-test.log');
         $files = glob($this->project->getPath('logs/*.log'));
 
         self::assertIsArray($files);
-        self::assertCount(1, $files);
+        self::assertCount(1, $files, 'Non-rotation scenario created unexpected log files.');
         self::assertFileExists($path);
 
         $content = file_get_contents($path);
+
         self::assertIsString($content);
         self::assertNotSame('', $content);
         self::assertLessThanOrEqual(1024 * 1024, strlen($content));
@@ -95,11 +228,11 @@ final class OLogConcurrencyTest extends TestCase {
 
         $lines = explode("\n", $content);
         array_pop($lines);
-        self::assertCount(count($expected), $lines);
 
         $observed = [];
+        $last_sequences = [];
 
-        foreach ($lines as $line) {
+        foreach ($lines as $line_number => $line) {
             $matched = preg_match(
                 '/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] - \[INFO\]'
                 . ' - \[OLogProcessTest\] - \[OLogWriter\.php - \d+\]'
@@ -108,19 +241,38 @@ final class OLogConcurrencyTest extends TestCase {
                 $matches
             );
 
-            self::assertSame(1, $matched, 'Invalid OLog record: ' . $line);
+            self::assertSame(
+                1,
+                $matched,
+                'Invalid OLog record at line ' . ($line_number + 1)
+            );
 
+            $worker = (int) $matches[1];
+            $sequence = (int) $matches[2];
             $identity = $matches[1] . ':' . $matches[2];
 
-            self::assertArrayHasKey($identity, $expected);
-            self::assertArrayNotHasKey($identity, $observed);
-            self::assertSame($expected[$identity], $matches[3]);
+            self::assertArrayHasKey($identity, $expected, "Unexpected record: {$identity}");
+            self::assertArrayNotHasKey($identity, $observed, "Duplicate record: {$identity}");
+            self::assertSame($expected[$identity], $matches[3], "Invalid payload: {$identity}");
+            self::assertGreaterThan(
+                $last_sequences[$worker] ?? 0,
+                $sequence,
+                "Record out of order: {$identity}"
+            );
 
-            $observed[$identity] = $matches[3];
+            $last_sequences[$worker] = $sequence;
+            $observed[$identity] = true;
         }
 
-        ksort($expected);
-        ksort($observed);
-        self::assertSame($expected, $observed);
+        $missing = array_keys(array_diff_key($expected, $observed));
+
+        self::assertSame(
+            [],
+            $missing,
+            'Missing OLog records: ' . implode(', ', $missing)
+        );
+
+        self::assertCount(count($expected), $lines);
+        self::assertCount(count($expected), $observed);
     }
 }
