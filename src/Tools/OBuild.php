@@ -29,112 +29,187 @@ class OBuild {
 	 *                          the expected class, or resolves outside its file.
 	 */
 	public static function getModelList(): array {
-	    global $core;
-	
-	    $model_directory = rtrim(
-	        $core->config->getDir('app_model'),
-	        '/\\'
-	    );
-	
-	    if (!is_dir($model_directory)) {
-	        return [];
-	    }
-	
-	    if (!is_readable($model_directory)) {
-	        throw new RuntimeException(
-	            "Model directory '{$model_directory}' is not readable."
-	        );
-	    }
-	
-	    $iterator = new RecursiveIteratorIterator(
-	        new RecursiveDirectoryIterator(
-	            $model_directory,
-	            FilesystemIterator::SKIP_DOTS
-	        )
-	    );
-	
-	    /** @var array<class-string<OModel>, class-string<OModel>> $classes */
-	    $classes = [];
-	
-	    foreach ($iterator as $file) {
-	        if (
-	            $file->isLink() ||
-	            !$file->isFile() ||
-	            strtolower($file->getExtension()) !== 'php'
-	        ) {
-	            continue;
-	        }
-	
-	        $path = $file->getPathname();
-	
-	        $relative_path = substr(
-	            $path,
-	            strlen($model_directory) + 1,
-	            -4
-	        );
-	
-	        $segments = explode(
-	            '/',
-	            str_replace('\\', '/', $relative_path)
-	        );
-	
-	        foreach ($segments as $segment) {
-	            if (
-	                preg_match(
-	                    '/^[A-Za-z_][A-Za-z0-9_]*$/D',
-	                    $segment
-	                ) !== 1
-	            ) {
-	                continue 2;
-	            }
-	        }
-	
-	        if (!is_readable($path)) {
-	            throw new RuntimeException(
-	                "Model file '{$path}' is not readable."
-	            );
-	        }
-	
-	        $class = 'Osumi\\OsumiFramework\\App\\Model\\'
-	            . implode('\\', $segments);
-	
-	        if (!class_exists($class)) {
-	            throw new RuntimeException(
-	                "Model file '{$path}' does not declare expected class '{$class}'."
-	            );
-	        }
-	
-	        $reflection = new ReflectionClass($class);
-	        $declared_file = $reflection->getFileName();
-	
-	        if (
-	            $declared_file === false ||
-	            realpath($declared_file) !== realpath($path)
-	        ) {
-	            throw new RuntimeException(
-	                "Model class '{$class}' is not declared in expected file '{$path}'."
-	            );
-	        }
-	
-	        if (
-	            !$reflection->isSubclassOf(OModel::class) ||
-	            $reflection->isAbstract()
-	        ) {
-	            continue;
-	        }
-	
-	        $classes[$class] = $class;
-	    }
-	
-	    ksort($classes, SORT_STRING);
-	
-	    $models = [];
-	
-	    foreach ($classes as $class) {
-	        $models[] = new $class();
-	    }
-	
-	    return $models;
+		global $core;
+
+		$model_directory = rtrim(
+			$core->config->getDir('app_model'),
+			'/\\'
+		);
+
+		if (!is_dir($model_directory)) {
+			return [];
+		}
+
+		if (!is_readable($model_directory)) {
+			throw new RuntimeException(
+				"Model directory '{$model_directory}' is not readable."
+			);
+		}
+
+		$iterator = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator(
+				$model_directory,
+				FilesystemIterator::SKIP_DOTS
+			)
+		);
+
+		/** @var array<class-string<OModel>, class-string<OModel>> $classes */
+		$classes = [];
+
+		foreach ($iterator as $file) {
+			if (
+				$file->isLink() ||
+				!$file->isFile() ||
+				strtolower($file->getExtension()) !== 'php'
+			) {
+				continue;
+			}
+
+			$path = $file->getPathname();
+
+			$relative_path = substr(
+				$path,
+				strlen($model_directory) + 1,
+				-4
+			);
+
+			$segments = explode(
+				'/',
+				str_replace('\\', '/', $relative_path)
+			);
+
+			foreach ($segments as $segment) {
+				if (
+					preg_match(
+						'/^[A-Za-z_][A-Za-z0-9_]*$/D',
+						$segment
+					) !== 1
+				) {
+					continue 2;
+				}
+			}
+
+			if (!is_readable($path)) {
+				throw new RuntimeException(
+					"Model file '{$path}' is not readable."
+				);
+			}
+
+			$class = 'Osumi\\OsumiFramework\\App\\Model\\'
+				. implode('\\', $segments);
+
+			if (!class_exists($class)) {
+				throw new RuntimeException(
+					"Model file '{$path}' does not declare expected class '{$class}'."
+				);
+			}
+
+			$reflection = new ReflectionClass($class);
+			$declared_file = $reflection->getFileName();
+
+			if (
+				$declared_file === false ||
+				realpath($declared_file) !== realpath($path)
+			) {
+				throw new RuntimeException(
+					"Model class '{$class}' is not declared in expected file '{$path}'."
+				);
+			}
+
+			if (
+				!$reflection->isSubclassOf(OModel::class) ||
+				$reflection->isAbstract()
+			) {
+				continue;
+			}
+
+			$classes[$class] = $class;
+		}
+
+		ksort($classes, SORT_STRING);
+
+		$models = [];
+
+		foreach ($classes as $class) {
+			$models[] = new $class();
+		}
+
+		return $models;
+	}
+
+	/**
+	 * Resolve a model by short name, relative model path, or fully qualified name.
+	 *
+	 * @param string $reference Model class reference.
+	 * @return OModel|null Matching model, or null when none exists.
+	 * @throws \InvalidArgumentException If the reference is invalid or ambiguous.
+	 */
+	public static function resolveModel(string $reference): ?OModel {
+		$prefix = 'Osumi\\OsumiFramework\\App\\Model\\';
+		$normalized = ltrim(
+			str_replace('/', '\\', trim($reference)),
+			'\\'
+		);
+
+		if (str_starts_with($normalized, $prefix)) {
+			$normalized = substr($normalized, strlen($prefix));
+		}
+
+		$segments = explode('\\', $normalized);
+
+		foreach ($segments as $segment) {
+			if (
+				preg_match(
+					'/^[A-Za-z_][A-Za-z0-9_]*$/D',
+					$segment
+				) !== 1
+			) {
+				throw new \InvalidArgumentException(
+					"Invalid model reference '{$reference}'."
+				);
+			}
+		}
+
+		$qualified = count($segments) > 1;
+		$matches = [];
+
+		foreach (self::getModelList() as $model) {
+			$relative = substr(
+				$model::class,
+				strlen($prefix)
+			);
+
+			$parts = explode('\\', $relative);
+			$short = end($parts);
+
+			if (
+				($qualified && $relative === $normalized) ||
+				(!$qualified && $short === $normalized)
+			) {
+				$matches[] = $model;
+			}
+		}
+
+		if (count($matches) > 1) {
+			$choices = array_map(
+				static fn(OModel $model): string => str_replace(
+					'\\',
+					'/',
+					substr($model::class, strlen($prefix))
+				),
+				$matches
+			);
+
+			sort($choices, SORT_STRING);
+
+			throw new \InvalidArgumentException(
+				"Ambiguous model reference '{$reference}'. Use one of: "
+					. implode(', ', $choices)
+					. '.'
+			);
+		}
+
+		return $matches[0] ?? null;
 	}
 
 	/**
@@ -427,15 +502,17 @@ class OBuild {
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelListComponentTemplate.tpl';
 		$list_component_content = OTools::getTemplate($template_path, '', [
-			'model_name' => $values['model_name'],
-			'list_name'  => $values['list_name']
+			'model_name'           => $values['model_name'],
+			'list_name'            => $values['list_name'],
+			'model_path_namespace' => $values['model_path_namespace']
 		]);
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelListTemplate.tpl';
 		$list_template_content = OTools::getTemplate($template_path, '', [
-			'model_name'       => $values['model_name'],
-			'model_name_lower' => $values['model_name_lower'],
-			'component_name'   => $component_name
+			'model_name'           => $values['model_name'],
+			'model_name_lower'     => $values['model_name_lower'],
+			'component_name'       => $component_name,
+			'model_path_namespace' => $values['model_path_namespace']
 		]);
 
 		if (file_put_contents($values['list_folder'] . $values['list_file'], $list_component_content) === false) {
@@ -447,9 +524,11 @@ class OBuild {
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelComponentTemplate.tpl';
 		$component_content = OTools::getTemplate($template_path, '', [
-			'component_name'   => $component_name,
-			'model_name'       => $values['model_name'],
-			'model_name_lower' => $values['model_name_lower']
+			'component_name'       => $component_name,
+			'model_name'           => $values['model_name'],
+			'model_name_lower'     => $values['model_name_lower'],
+			'model_path_namespace' => $values['model_path_namespace'],
+			'model_class'          => $values['model_class']
 		]);
 
 		$str_fields = '';

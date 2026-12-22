@@ -265,52 +265,78 @@ class AddTask extends OTask {
 
 		if (
 			!array_key_exists('name', $params) ||
-			!is_string($params['name']) ||
-			!$this->isValidIdentifier($params['name'])
+			!is_string($params['name'])
 		) {
 			$values['error'] = 1;
 			echo OTools::getPartial($path, $values);
 			exit;
 		}
 
-		$values['model_name'] = $params['name'];
-		$values['model_name_lower'] = strtolower($params['name']);
-		$values['model_file'] = '';
-		$model_path           = $this->getConfig()->getDir('app_model');
+		$model_reference = str_replace('\\', '/', $params['name']);
 
-		if (file_exists($model_path)) {
-			if ($model = opendir($model_path)) {
-				while (false !== ($entry = readdir($model))) {
-					if ($entry !== '.' && $entry !== '..') {
-						$model_content = file_get_contents($model_path . $entry);
-						if (stripos($model_content, 'class ' . $values['model_name'] . ' extends') !== false) {
-							$values['model_file'] = $this->getConfig()->getDir('app_model') . $entry;
-							break;
-						}
-					}
-				}
-				closedir($model);
-			}
+		if (!$this->isValidIdentifierPath($model_reference)) {
+			$values['error'] = 1;
+			echo OTools::getPartial($path, $values);
+			exit;
 		}
 
-		if ($values['model_file'] === '' || !file_exists($values['model_file'])) {
+		$values['model_name'] = $model_reference;
+
+		try {
+			$model = OBuild::resolveModel($model_reference);
+		} catch (\InvalidArgumentException $exception) {
+			$values['error'] = 11;
+			$values['model_error'] = $exception->getMessage();
+
+			echo OTools::getPartial($path, $values);
+			exit;
+		}
+
+		if ($model === null) {
 			$values['error'] = 2;
 			echo OTools::getPartial($path, $values);
 			exit;
 		}
 
-		$component_path = $this->getConfig()->getDir('app_component');
-		$model_name = "\\Osumi\\OsumiFramework\\App\\Model\\" . $values['model_name'];
-		$model = new $model_name;
-		$values['model']                   = $model->getModel();
-		$values['list_name']               = $values['model_name'] . 'ListComponent';
-		$values['list_folder']             = $component_path . 'Model/' . $values['model_name'] . 'List/';
-		$values['list_file']               = $values['model_name'] . 'ListComponent.php';
-		$values['list_template_file']      = $values['model_name'] . 'ListTemplate.php';
-		$values['component_name']          = $values['model_name'];
-		$values['component_folder']        = $component_path . 'Model/' . $values['model_name'] . '/';
-		$values['component_file']          = $values['model_name'] . 'Component.php';
-		$values['component_template_file'] = $values['model_name'] . 'Template.php';
+		$prefix = 'Osumi\\OsumiFramework\\App\\Model\\';
+
+		$relative_class = substr(
+			$model::class,
+			strlen($prefix)
+		);
+
+		$class_parts = explode('\\', $relative_class);
+		$model_name = end($class_parts);
+
+		$relative_path = str_replace('\\', '/', $relative_class);
+
+		$reflection = new \ReflectionClass($model);
+		$model_file = $reflection->getFileName();
+
+		if ($model_file === false) {
+			throw new \RuntimeException(
+				"Could not resolve source file for model '" . $model::class . "'."
+			);
+		}
+
+		$component_path = $this->getConfig()->getDir(
+			'app_component'
+		);
+
+		$values['model_name'] = $model_name;
+		$values['model_name_lower'] = strtolower($model_name);
+		$values['model_path_namespace'] = $relative_class;
+		$values['model_class'] = $model::class;
+		$values['model_file'] = $model_file;
+		$values['model'] = $model->getModel();
+		$values['list_name'] = $model_name . 'ListComponent';
+		$values['list_folder'] = $component_path . 'Model/' . $relative_path . 'List/';
+		$values['list_file'] = $model_name . 'ListComponent.php';
+		$values['list_template_file'] = $model_name . 'ListTemplate.php';
+		$values['component_name'] = $model_name;
+		$values['component_folder'] = $component_path . 'Model/' . $relative_path . '/';
+		$values['component_file'] = $model_name . 'Component.php';
+		$values['component_template_file'] = $model_name . 'Template.php';
 
 		$add = OBuild::addModelComponent($values);
 
