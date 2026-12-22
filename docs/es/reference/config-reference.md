@@ -6,9 +6,9 @@ Este documento proporciona una lista completa de todas las opciones de configura
 | -------------------- | -------------------- | -------------------------------------------------------------------------------------- |
 | `name`               | `Osumi`              | Nombre de la aplicación.                                                               |
 | `environment`        | (cadena vacía)       | Nombre del entorno (p. ej., `development`, `production`).                              |
-| `log.level`          | `DEBUG`              | Nivel de registro (p. ej., `DEBUG`, `INFO`, `WARN`, `ERROR`).                          |
-| `log.max_file_size`  | `50`                 | Tamaño máximo (en MB) de los archivos de registro.                                     |
-| `log.max_num_files`  | `3`                  | Número máximo de archivos de registro que se conservarán.                              |
+| `log.level`          | `DEBUG`              | Niveles de registro admitidos: `ALL`, `DEBUG`, `INFO`, `ERROR`. |
+| `log.max_file_size`  | `50`                 | Tamaño objetivo máximo de cada archivo de log, en MiB (1.048.576 bytes). |
+| `log.max_num_files`  | `3`                  | Número de históricos en rotación; `1` activa la retención en un único archivo. |
 | `use_session`        | `false`              | Si se utilizan sesiones.                                                               |
 | `allow_cross_origin` | `true`               | Si se permite el uso compartido de recursos entre orígenes (CORS).                     |
 | `db.driver`          | `mysql`              | El controlador de la base de datos (p. ej., `mysql`, `pgsql`).                         |
@@ -33,3 +33,11 @@ Este documento proporciona una lista completa de todas las opciones de configura
 | `head_elements`      | `[]`                 | Lista de elementos HTML para inyectar en el <head> del documento (meta, link, script). |
 | `libs`               | `[]`                 | Lista de bibliotecas a incluir.                                                        |
 | `extras`             | `[]`                 | Opciones de configuración adicionales.                                                 |
+
+## Logging y retención (OLog)
+
+Desde 9.12.2, OLog utiliza un archivo de bloqueo persistente llamado `<nombre-log>.log.lock` en el mismo directorio. Todos los escritores que utilicen la misma ruta de log deben respetar el mismo protocolo de bloqueo. El directorio debe permitir crear y abrir este archivo y escribir, renombrar y eliminar logs según la política de retención. No elimines, renombres ni trunques el archivo de bloqueo mientras pueda existir un escritor activo. No mezcles escritores de versiones anteriores de OLog ni herramientas de rotación externas que no respeten el protocolo.
+
+Cuando `log.max_num_files` es mayor que 1, se conserva el archivo activo y hasta ese número de históricos numerados. Con `log.max_num_files = 1` se conserva únicamente el archivo activo, reteniendo el sufijo disponible de los bytes antiguos; el registro más antiguo puede quedar cortado. Un mensaje individual que supere el tamaño configurado se conserva completo. El archivo de bloqueo no cuenta para la retención.
+
+`debug()`, `info()` y `error()` devuelven `true` únicamente cuando se confirma el número completo de bytes solicitados. Un mensaje filtrado o una escritura fallida/incompleta devuelve `false` (salvo que se propague una excepción). Esto no garantiza persistencia ante caídas, reversión de bytes parciales ni rotación transaccional.

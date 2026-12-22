@@ -2,14 +2,14 @@
 
 **Helburua**
 
-Dokumentu honek **Osumi Framework 9.12.1** azaltzen edo harentzat kodea sortzen duten IA sistemetarako testuinguru trinko baina autoritarioa eskaintzen du.
+Dokumentu honek **Osumi Framework 9.12.2** azaltzen edo harentzat kodea sortzen duten IA sistemetarako testuinguru trinko baina autoritarioa eskaintzen du.
 
 Framework-aren portaera bat hemen dokumentatuta ez badago, ez asmatu.
 
 ## 0. Framework-aren identitatea
 
 - **Izena:** Osumi Framework
-- **Bertsioa:** 9.12.1
+- **Bertsioa:** 9.12.2
 - **Hizkuntza:** PHP
 - **Gutxieneko PHP bertsioa:** 8.5+
 - **Tipatzea:** erabili `declare(strict_types=1);`
@@ -132,3 +132,7 @@ Filterrak 9.9 aurreko kontzeptuak dira eta ez dira egungo runtime APIaren parte.
 ## 12. Konbentzioak
 
 Erabili `declare(strict_types=1);`, mota esplizituak, propietate tipatuak, PHPDoc osoa metodoetan, `::class`, `OMiddleware::PHASE_*` eta `null` kudeaketa esplizitua.
+
+## 13. Erregistroak (`OLog`)
+
+OLog-ek `debug()`, `info()` eta `error()` metodoak eskaintzen ditu, emaitza boolearrarekin. Mailak `ALL`, `DEBUG`, `INFO`, `ERROR` dira; iragazitako mezuek `false` itzultzen dute. 9.12.2 bertsiotik aurrera, `<log-izena>.log.lock` blokeo-fitxategi egonkorrak existentzia- eta tamaina-egiaztapenak, errotazioa eta idazketa osoa babesten ditu. Ez ezabatu edo berrizendatu idazleak aktibo dauden bitartean. Idazketa partzialek `false` itzultzen dute; hutsegiteak ez dira transakzionalak eta emaitza arrakastatsuak ez du hutsegiteen aurreko iraunkortasuna bermatzen. `log.max_num_files = 1` ezarpenarekin atxikipena byteka egiten da fitxategi aktibo bakarrean; balio handiagoek aktiboaz gain zenbatutako historiko kopurua adierazten dute.
