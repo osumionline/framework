@@ -1664,7 +1664,9 @@ abstract class OModel {
       $conditions
     );
 
-    $table_name = self::getTableName();
+    static::ensureSchemaInitialized();
+
+	$table_name = self::$schema_cache[static::class]['table_name'];
 
     $cache_key = self::generateCacheKey(
       $table_name,
@@ -1737,7 +1739,9 @@ abstract class OModel {
       $options
     );
 
-    $table_name = self::getTableName();
+    static::ensureSchemaInitialized();
+
+	$table_name = self::$schema_cache[static::class]['table_name'];
 
     $cache_key = self::generateCacheKey(
       $table_name,
@@ -1796,7 +1800,9 @@ abstract class OModel {
       );
     }
 
-    $table_name = self::getTableName();
+    static::ensureSchemaInitialized();
+
+	$table_name = self::$schema_cache[static::class]['table_name'];
     $db = ODB::getInstance();
 
     // Build the base COUNT query
