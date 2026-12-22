@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\Core;
 
+use Osumi\OsumiFramework\ORM\OTimestampPrecision;
+
 /**
  * OConfig - Class with all the configuration info for the framework
  */
@@ -20,6 +22,8 @@ class OConfig {
 	private bool $profiler_enabled = false;
 	private string $profiler_output = 'none';
 	private bool $allow_cross_origin = true;
+
+	private int $orm_timestamp_precision = OTimestampPrecision::DEFAULT_PRECISION;
 
 	private array $dirs = [];
 	private array $db = [
@@ -352,6 +356,23 @@ class OConfig {
 						$profiler,
 						'output',
 						'profiler.output'
+					)
+				);
+			}
+		}
+
+		if (array_key_exists('orm', $config)) {
+			$orm = $this->getConfigArray(
+				$config,
+				'orm'
+			);
+
+			if (array_key_exists('timestamp_precision', $orm)) {
+				$this->setOrmTimestampPrecision(
+					$this->getConfigInt(
+						$orm,
+						'timestamp_precision',
+						'orm.timestamp_precision'
 					)
 				);
 			}
@@ -765,6 +786,30 @@ class OConfig {
 	 */
 	public function getProfilerOutput(): string {
 		return $this->profiler_output;
+	}
+
+	/**
+	 * Set the default precision of automatic ORM timestamps.
+	 *
+	 * @param int $precision Number of fractional-second digits, from 0 to 6.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the precision is invalid.
+	 */
+	public function setOrmTimestampPrecision(int $precision): void {
+		OTimestampPrecision::assertValid($precision);
+
+		$this->orm_timestamp_precision = $precision;
+	}
+
+	/**
+	 * Get the default precision of automatic ORM timestamps.
+	 *
+	 * @return int Number of fractional-second digits.
+	 */
+	public function getOrmTimestampPrecision(): int {
+		return $this->orm_timestamp_precision;
 	}
 
 	/**
