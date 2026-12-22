@@ -6,32 +6,135 @@ namespace Osumi\OsumiFramework\Tools;
 
 use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\ORM\OField;
+use FilesystemIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use ReflectionClass;
+use RuntimeException;
+use Osumi\OsumiFramework\ORM\OModel;
 
 /**
  * OBuild - Utility class with tools to build framework components
  */
 class OBuild {
 	/**
-	 * Returns an array of model objects (one object per model)
+	 * Discover and instantiate application ORM models in deterministic order.
 	 *
-	 * @return array Array of model objects
+	 * Only real PHP files within the configured model directory are considered.
+	 * The class namespace is inferred from its relative directory. Non-model
+	 * classes and abstract models are not returned.
+	 *
+	 * @return list<OModel> Concrete models ordered by their fully qualified name.
+	 * @throws RuntimeException If a model file is unreadable, does not declare
+	 *                          the expected class, or resolves outside its file.
 	 */
 	public static function getModelList(): array {
-		global $core;
-		$ret = [];
-
-		if ($model = opendir($core->config->getDir('app_model'))) {
-			while (false !== ($entry = readdir($model))) {
-				if ($entry != '.' && $entry != '..') {
-					$table = "\\Osumi\\OsumiFramework\\App\\Model\\" . str_ireplace('.php', '', $entry);
-					$ret[] = new $table();
-				}
-			}
-			closedir($model);
-		}
-
-		sort($ret);
-		return $ret;
+	    global $core;
+	
+	    $model_directory = rtrim(
+	        $core->config->getDir('app_model'),
+	        '/\\'
+	    );
+	
+	    if (!is_dir($model_directory)) {
+	        return [];
+	    }
+	
+	    if (!is_readable($model_directory)) {
+	        throw new RuntimeException(
+	            "Model directory '{$model_directory}' is not readable."
+	        );
+	    }
+	
+	    $iterator = new RecursiveIteratorIterator(
+	        new RecursiveDirectoryIterator(
+	            $model_directory,
+	            FilesystemIterator::SKIP_DOTS
+	        )
+	    );
+	
+	    /** @var array<class-string<OModel>, class-string<OModel>> $classes */
+	    $classes = [];
+	
+	    foreach ($iterator as $file) {
+	        if (
+	            $file->isLink() ||
+	            !$file->isFile() ||
+	            strtolower($file->getExtension()) !== 'php'
+	        ) {
+	            continue;
+	        }
+	
+	        $path = $file->getPathname();
+	
+	        $relative_path = substr(
+	            $path,
+	            strlen($model_directory) + 1,
+	            -4
+	        );
+	
+	        $segments = explode(
+	            '/',
+	            str_replace('\\', '/', $relative_path)
+	        );
+	
+	        foreach ($segments as $segment) {
+	            if (
+	                preg_match(
+	                    '/^[A-Za-z_][A-Za-z0-9_]*$/D',
+	                    $segment
+	                ) !== 1
+	            ) {
+	                continue 2;
+	            }
+	        }
+	
+	        if (!is_readable($path)) {
+	            throw new RuntimeException(
+	                "Model file '{$path}' is not readable."
+	            );
+	        }
+	
+	        $class = 'Osumi\\OsumiFramework\\App\\Model\\'
+	            . implode('\\', $segments);
+	
+	        if (!class_exists($class)) {
+	            throw new RuntimeException(
+	                "Model file '{$path}' does not declare expected class '{$class}'."
+	            );
+	        }
+	
+	        $reflection = new ReflectionClass($class);
+	        $declared_file = $reflection->getFileName();
+	
+	        if (
+	            $declared_file === false ||
+	            realpath($declared_file) !== realpath($path)
+	        ) {
+	            throw new RuntimeException(
+	                "Model class '{$class}' is not declared in expected file '{$path}'."
+	            );
+	        }
+	
+	        if (
+	            !$reflection->isSubclassOf(OModel::class) ||
+	            $reflection->isAbstract()
+	        ) {
+	            continue;
+	        }
+	
+	        $classes[$class] = $class;
+	    }
+	
+	    ksort($classes, SORT_STRING);
+	
+	    $models = [];
+	
+	    foreach ($classes as $class) {
+	        $models[] = new $class();
+	    }
+	
+	    return $models;
 	}
 
 	/**
