@@ -7,6 +7,8 @@ namespace Osumi\OsumiFramework\Tests\ORM;
 use Osumi\OsumiFramework\ORM\ODBContainer;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Beta\Record as LegacyRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Gamma\Record as SecondLegacyRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
 use PDO;
 use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -46,7 +48,8 @@ final class SqlContractStatement extends PDOStatement {
      *
      * @return void
      */
-    public function __construct() {}
+    public function __construct() {
+    }
 
     /**
      * Capture a bound parameter and accept it.
@@ -122,7 +125,8 @@ final class SqlContractPDO extends PDO {
      *
      * @return void
      */
-    public function __construct() {}
+    public function __construct() {
+    }
 
     /**
      * Record SQL and return a detached statement.
@@ -169,7 +173,8 @@ final class SqlContractConnectionContainer extends ODBContainer {
      *
      * @param SqlContractPDO $connection SQL-spy connection.
      */
-    public function __construct(private SqlContractPDO $connection) {}
+    public function __construct(private SqlContractPDO $connection) {
+    }
 
     /**
      * Provide the existing spy connection regardless of test credentials.
@@ -368,100 +373,215 @@ final class OModelTableMappingContractTest extends TestCase {
             $this->pdo->statements[0]->bound[':updated_at'] ?? null
         );
     }
-    
+
     /**
-	 * Reject an unsafe explicit table name before generating SQL.
-	 *
-	 * @return void
-	 */
-	public function testSchemaRejectsUnsafeExplicitTableName(): void {
-	    $this->expectException(\Exception::class);
-	    $this->expectExceptionMessage(
-	        "Invalid SQL table 'invalid-table'."
-	    );
-	
-	    new class extends OModel {
-	        #[OPK(type: OField::NUMBER, incr: true)]
-	        public ?int $id = null;
-	
-	        #[OCreatedAt]
-	        public ?string $created_at = null;
-	
-	        #[OUpdatedAt]
-	        public ?string $updated_at = null;
-	
-	        /**
-	         * Return an intentionally invalid SQL table name.
-	         *
-	         * @return string Invalid table name.
-	         */
-	        protected static function getTableName(): string {
-	            return 'invalid-table';
-	        }
-	    };
-	}
-	
-	/**
-	 * Ensure SQL generation uses the validated schema snapshot.
-	 *
-	 * @return void
-	 */
-	public function testSqlGenerationUsesCachedEffectiveTableName(): void {
-	    $record = new class extends OModel {
-	        private static bool $changed = false;
-	
-	        #[OPK(type: OField::NUMBER, incr: true)]
-	        public ?int $id = null;
-	
-	        #[OCreatedAt]
-	        public ?string $created_at = null;
-	
-	        #[OUpdatedAt]
-	        public ?string $updated_at = null;
-	
-	        /**
-	         * Simulate a later change in the table name resolver.
-	         *
-	         * @return void
-	         */
-	        public function changeTableForTest(): void {
-	            self::$changed = true;
-	        }
-	
-	        /**
-	         * Resolve the table name for the test model.
-	         *
-	         * @return string Effective table name.
-	         */
-	        protected static function getTableName(): string {
-	            return self::$changed
-	                ? 'later_records'
-	                : 'original_records';
-	        }
-	    };
-	
-	    self::assertSame(
-	        'original_records',
-	        $record->getModel()['table_name']
-	    );
-	
-	    $record->changeTableForTest();
-	
-	    $sql = $record->toSQL();
-	
-	    self::assertStringContainsString(
-	        'CREATE TABLE `original_records`',
-	        $sql
-	    );
-	
-	    self::assertStringNotContainsString(
-	        'CREATE TABLE `later_records`',
-	        $sql
-	    );
-	
-	    self::assertSame(
-	        'original_records',
-	        $record->getModel()['table_name']
-	    );
-	}
+     * Reject an unsafe explicit table name before generating SQL.
+     *
+     * @return void
+     */
+    public function testSchemaRejectsUnsafeExplicitTableName(): void {
+        $this->expectException(\Exception::class);
+        $this->expectExceptionMessage(
+            "Invalid SQL table 'invalid-table'."
+        );
+
+        new class extends OModel {
+            #[OPK(type: OField::NUMBER, incr: true)]
+            public ?int $id = null;
+
+            #[OCreatedAt]
+            public ?string $created_at = null;
+
+            #[OUpdatedAt]
+            public ?string $updated_at = null;
+
+            /**
+             * Return an intentionally invalid SQL table name.
+             *
+             * @return string Invalid table name.
+             */
+            protected static function getTableName(): string {
+                return 'invalid-table';
+            }
+        };
+    }
+
+    /**
+     * Ensure SQL generation uses the validated schema snapshot.
+     *
+     * @return void
+     */
+    public function testSqlGenerationUsesCachedEffectiveTableName(): void {
+        $record = new class extends OModel {
+            private static bool $changed = false;
+
+            #[OPK(type: OField::NUMBER, incr: true)]
+            public ?int $id = null;
+
+            #[OCreatedAt]
+            public ?string $created_at = null;
+
+            #[OUpdatedAt]
+            public ?string $updated_at = null;
+
+            /**
+             * Simulate a later change in the table name resolver.
+             *
+             * @return void
+             */
+            public function changeTableForTest(): void {
+                self::$changed = true;
+            }
+
+            /**
+             * Resolve the table name for the test model.
+             *
+             * @return string Effective table name.
+             */
+            protected static function getTableName(): string {
+                return self::$changed
+                    ? 'later_records'
+                    : 'original_records';
+            }
+        };
+
+        self::assertSame(
+            'original_records',
+            $record->getModel()['table_name']
+        );
+
+        $record->changeTableForTest();
+
+        $sql = $record->toSQL();
+
+        self::assertStringContainsString(
+            'CREATE TABLE `original_records`',
+            $sql
+        );
+
+        self::assertStringNotContainsString(
+            'CREATE TABLE `later_records`',
+            $sql
+        );
+
+        self::assertSame(
+            'original_records',
+            $record->getModel()['table_name']
+        );
+    }
+
+    /**
+     * Keep query result entries separate for different model classes even
+     * when they deliberately map to the same physical table.
+     *
+     * @return void
+     */
+    public function testResultCacheSeparatesClassesSharingOneTable(): void {
+        self::assertSame('record', (new LegacyRecord())->getModel()['table_name']);
+        self::assertSame('record', (new SecondLegacyRecord())->getModel()['table_name']);
+
+        LegacyRecord::all();
+        SecondLegacyRecord::all();
+        LegacyRecord::all();
+
+        self::assertCount(2, $this->pdo->queries);
+        self::assertSame('SELECT * FROM `record`', $this->pdo->queries[0]);
+        self::assertSame('SELECT * FROM `record`', $this->pdo->queries[1]);
+    }
+
+    /**
+     * Preserve composite PK order and disable autoincrement for every member.
+     *
+     * @return void
+     */
+    public function testCompositePrimaryKeyMetadataAndSql(): void {
+        $record = new MembershipRecord();
+        $schema = $record->getModel();
+
+        self::assertSame('orm_contract_memberships', $schema['table_name']);
+        self::assertSame(['tenant_id', 'code'], $schema['primary_key']);
+        self::assertFalse($schema['fields']['tenant_id']['auto_increment']);
+        self::assertFalse($schema['fields']['code']['auto_increment']);
+        self::assertStringContainsString(
+            'PRIMARY KEY (`tenant_id`, `code`)',
+            $record->toSQL()
+        );
+    }
+
+    /**
+     * Reject a persisted composite-key model missing one PK member.
+     *
+     * @return void
+     */
+    public function testCompositePrimaryKeyRequiresEveryMember(): void {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            "Cannot create an existing model instance without primary key field 'code'."
+        );
+
+        MembershipRecord::from(['tenant_id' => 12, 'label' => 'Incomplete']);
+    }
+
+    /**
+     * Bind all composite PK members for write, update and deletion.
+     *
+     * @return void
+     */
+    public function testCompositePrimaryKeyPersistsWithBothConditions(): void {
+        $record = MembershipRecord::create([
+            'tenant_id' => 12,
+            'code' => 'member-A',
+            'label' => 'Original'
+        ]);
+
+        self::assertTrue($record->save());
+        self::assertStringContainsString(
+            'INSERT INTO `orm_contract_memberships`',
+            $this->pdo->queries[0]
+        );
+        self::assertSame(12, $this->pdo->statements[0]->bound[':tenant_id']);
+        self::assertSame('member-A', $this->pdo->statements[0]->bound[':code']);
+
+        $record->label = 'Changed';
+        self::assertTrue($record->save());
+        self::assertStringContainsString(
+            'UPDATE `orm_contract_memberships`',
+            $this->pdo->queries[1]
+        );
+        self::assertStringContainsString(
+            'WHERE `tenant_id` = :tenant_id AND `code` = :code',
+            $this->pdo->queries[1]
+        );
+        self::assertSame(12, $this->pdo->statements[1]->bound[':tenant_id']);
+        self::assertSame('member-A', $this->pdo->statements[1]->bound[':code']);
+
+        self::assertTrue($record->delete());
+        self::assertStringContainsString(
+            'DELETE FROM `orm_contract_memberships`',
+            $this->pdo->queries[2]
+        );
+        self::assertStringContainsString(
+            'WHERE `tenant_id` = :tenant_id AND `code` = :code',
+            $this->pdo->queries[2]
+        );
+    }
+
+    /**
+     * Normalize both composite key conditions and use the plural table.
+     *
+     * @return void
+     */
+    public function testCompositePrimaryKeyReadConditionsUseEffectiveTable(): void {
+        MembershipRecord::where([
+            'tenant_id' => '12',
+            'code' => 'member-A'
+        ]);
+
+        self::assertStringContainsString(
+            'FROM `orm_contract_memberships` WHERE `tenant_id` = :tenant_id AND `code` = :code',
+            $this->pdo->queries[0]
+        );
+        self::assertSame(12, $this->pdo->statements[0]->bound[':tenant_id']);
+        self::assertSame('member-A', $this->pdo->statements[0]->bound[':code']);
+    }
 }

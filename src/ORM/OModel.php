@@ -751,9 +751,9 @@ abstract class OModel {
 
       $schema = [
         'table_name' => self::validateSqlIdentifier(
-  			$this->getTableName(),
-  			'table'
-		),
+          $this->getTableName(),
+          'table'
+        ),
         'fields' => [],
         'primary_key' => [],
         'created_at' => null,
@@ -1149,7 +1149,11 @@ abstract class OModel {
       JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR
     );
 
-    return $table . ':' . $method . ':' . $encoded_conditions . ':' . $encoded_options;
+    return static::class
+      . ':' . $table
+      . ':' . $method
+      . ':' . $encoded_conditions
+      . ':' . $encoded_options;
   }
 
   /**
@@ -1669,7 +1673,7 @@ abstract class OModel {
 
     static::ensureSchemaInitialized();
 
-	$table_name = self::$schema_cache[static::class]['table_name'];
+    $table_name = self::$schema_cache[static::class]['table_name'];
 
     $cache_key = self::generateCacheKey(
       $table_name,
@@ -1744,7 +1748,7 @@ abstract class OModel {
 
     static::ensureSchemaInitialized();
 
-	$table_name = self::$schema_cache[static::class]['table_name'];
+    $table_name = self::$schema_cache[static::class]['table_name'];
 
     $cache_key = self::generateCacheKey(
       $table_name,
@@ -1805,7 +1809,7 @@ abstract class OModel {
 
     static::ensureSchemaInitialized();
 
-	$table_name = self::$schema_cache[static::class]['table_name'];
+    $table_name = self::$schema_cache[static::class]['table_name'];
     $db = ODB::getInstance();
 
     // Build the base COUNT query
@@ -2343,10 +2347,10 @@ abstract class OModel {
   public function toSQL(): string {
     $class_name = static::class;
 
-	// Get schema model from cache
-	$schema = self::$schema_cache[$class_name];
-	$table_name = $schema['table_name'];
-	$fields = $schema['fields'];
+    // Get schema model from cache
+    $schema = self::$schema_cache[$class_name];
+    $table_name = $schema['table_name'];
+    $fields = $schema['fields'];
 
     $sql_fields = [];
     $primary_key = [];
