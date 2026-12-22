@@ -35,6 +35,7 @@ class OField {
     public string $ref;
     public ?int $precision;
     public ?int $scale;
+    public ?int $timestamp_precision;
 
     /**
      * OField constructor.
@@ -53,6 +54,11 @@ class OField {
      *                            DECIMAL fields use the framework default precision.
      * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
      *                        DECIMAL fields use the framework default scale.
+      * @param int|null $timestamp_precision Fractional-second precision for DATETIME
+	 *                                     fields. Null uses second precision.
+	 *
+	 * @throws \InvalidArgumentException If the timestamp precision is invalid or
+	 *                                   used with an unsupported field type.
      */
     public function __construct(
         ?string $type = null,
@@ -62,10 +68,22 @@ class OField {
         string $comment = '',
         bool $visible = true,
         string $ref = '',
-        ?int $precision = null,
-        ?int $scale = null
+		?int $precision = null,
+		?int $scale = null,
+		?int $timestamp_precision = null
     ) {
-        $this->type = $type;
+        if ($timestamp_precision !== null) {
+			if ($type !== self::DATETIME) {
+				throw new \InvalidArgumentException(
+					'Timestamp precision can only be defined for OField::DATETIME.'
+				);
+			}
+
+		OTimestampPrecision::assertValid(
+				$timestamp_precision
+			);
+		}
+		$this->type = $type;
         $this->nullable = $nullable;
         $this->default = $default;
         $this->max = $max;
@@ -74,5 +92,6 @@ class OField {
         $this->ref = $ref;
         $this->precision = $precision;
         $this->scale = $scale;
+        $this->timestamp_precision = $timestamp_precision;
     }
 }

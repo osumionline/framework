@@ -8,14 +8,29 @@ use Attribute;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 class OUpdatedAt {
-  public string $comment;
+	public string $comment;
+	public ?int $timestamp_precision;
 
-  /**
-   * OCreatedAt constructor
-   *
-   * @param string $comment Comment for the column.
-   */
-  public function __construct(string $comment = '') {
-    $this->comment = $comment;
-  }
+	/**
+	 * OUpdatedAt constructor.
+	 *
+	 * @param string $comment Comment for the column.
+	 * @param int|null $timestamp_precision Fractional-second precision.
+	 *                                     Null inherits the ORM configuration.
+	 *
+	 * @throws \InvalidArgumentException If the precision is invalid.
+	 */
+	public function __construct(
+		string $comment = '',
+		?int $timestamp_precision = null
+	) {
+		if ($timestamp_precision !== null) {
+			OTimestampPrecision::assertValid(
+				$timestamp_precision
+			);
+		}
+
+		$this->comment = $comment;
+		$this->timestamp_precision = $timestamp_precision;
+	}
 }
