@@ -750,7 +750,10 @@ abstract class OModel {
       $properties = $reflection->getProperties(ReflectionProperty::IS_PUBLIC);
 
       $schema = [
-        'table_name' => $this->getTableName(),
+        'table_name' => self::validateSqlIdentifier(
+  			$this->getTableName(),
+  			'table'
+		),
         'fields' => [],
         'primary_key' => [],
         'created_at' => null,
@@ -2339,11 +2342,11 @@ abstract class OModel {
    */
   public function toSQL(): string {
     $class_name = static::class;
-    $table_name = $this->getTableName();
 
-    // Get schema model from cache
-    $schema = self::$schema_cache[$class_name];
-    $fields = $schema['fields'];
+	// Get schema model from cache
+	$schema = self::$schema_cache[$class_name];
+	$table_name = $schema['table_name'];
+	$fields = $schema['fields'];
 
     $sql_fields = [];
     $primary_key = [];

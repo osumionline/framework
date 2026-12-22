@@ -12,6 +12,11 @@ use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use stdClass;
+use Osumi\OsumiFramework\ORM\OModel;
+use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OPK;
+use Osumi\OsumiFramework\ORM\OCreatedAt;
+use Osumi\OsumiFramework\ORM\OUpdatedAt;
 
 /**
  * Minimal config required by ODB to select the SQL-spy connection.
@@ -363,4 +368,100 @@ final class OModelTableMappingContractTest extends TestCase {
             $this->pdo->statements[0]->bound[':updated_at'] ?? null
         );
     }
+    
+    /**
+	 * Reject an unsafe explicit table name before generating SQL.
+	 *
+	 * @return void
+	 */
+	public function testSchemaRejectsUnsafeExplicitTableName(): void {
+	    $this->expectException(\Exception::class);
+	    $this->expectExceptionMessage(
+	        "Invalid SQL table 'invalid-table'."
+	    );
+	
+	    new class extends OModel {
+	        #[OPK(type: OField::NUMBER, incr: true)]
+	        public ?int $id = null;
+	
+	        #[OCreatedAt]
+	        public ?string $created_at = null;
+	
+	        #[OUpdatedAt]
+	        public ?string $updated_at = null;
+	
+	        /**
+	         * Return an intentionally invalid SQL table name.
+	         *
+	         * @return string Invalid table name.
+	         */
+	        protected static function getTableName(): string {
+	            return 'invalid-table';
+	        }
+	    };
+	}
+	
+	/**
+	 * Ensure SQL generation uses the validated schema snapshot.
+	 *
+	 * @return void
+	 */
+	public function testSqlGenerationUsesCachedEffectiveTableName(): void {
+	    $record = new class extends OModel {
+	        private static bool $changed = false;
+	
+	        #[OPK(type: OField::NUMBER, incr: true)]
+	        public ?int $id = null;
+	
+	        #[OCreatedAt]
+	        public ?string $created_at = null;
+	
+	        #[OUpdatedAt]
+	        public ?string $updated_at = null;
+	
+	        /**
+	         * Simulate a later change in the table name resolver.
+	         *
+	         * @return void
+	         */
+	        public function changeTableForTest(): void {
+	            self::$changed = true;
+	        }
+	
+	        /**
+	         * Resolve the table name for the test model.
+	         *
+	         * @return string Effective table name.
+	         */
+	        protected static function getTableName(): string {
+	            return self::$changed
+	                ? 'later_records'
+	                : 'original_records';
+	        }
+	    };
+	
+	    self::assertSame(
+	        'original_records',
+	        $record->getModel()['table_name']
+	    );
+	
+	    $record->changeTableForTest();
+	
+	    $sql = $record->toSQL();
+	
+	    self::assertStringContainsString(
+	        'CREATE TABLE `original_records`',
+	        $sql
+	    );
+	
+	    self::assertStringNotContainsString(
+	        'CREATE TABLE `later_records`',
+	        $sql
+	    );
+	
+	    self::assertSame(
+	        'original_records',
+	        $record->getModel()['table_name']
+	    );
+	}
 }
