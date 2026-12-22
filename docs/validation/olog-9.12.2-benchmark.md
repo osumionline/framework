@@ -104,4 +104,4 @@ The three JSON reports were supplied by the maintainer and analyzed without reru
 | `olog-benchmark-windows.json` | `ca1486cc38c5864f22bff61beafcd5e41a85a37e4fc599fc8877cd202d0237cb` |
 | `olog-benchmark-debian.json` | `42c556ed1de105d9fc6f161309541023cb3ccb5e312be4a7e2c1c56b03f0bd34` |
 
-The existing 314-test suite was reported passing on both systems before this benchmark. Final release validation remains pending.
+Final release-candidate validation (OL4.3): the maintainer confirmed the full 314-test suite passed on Windows (PHP 8.6.0) and Debian (PHP 8.6.1 and PHP 8.5.14), including the repeated logging checks on Windows and Debian. Published-package installation and consumer validation remain pending.

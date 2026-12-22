@@ -2,14 +2,14 @@
 
 **Purpose**
 
-This document provides compact but authoritative context for AI systems that explain or generate code for **Osumi Framework 9.12.1**.
+This document provides compact but authoritative context for AI systems that explain or generate code for **Osumi Framework 9.12.2**.
 
 When framework behavior is not documented here, do not invent it.
 
 ## 0. Framework Identity
 
 - **Name:** Osumi Framework
-- **Version:** 9.12.1
+- **Version:** 9.12.2
 - **Language:** PHP
 - **Minimum PHP:** 8.5+
 - **Typing:** use `declare(strict_types=1);`
@@ -250,3 +250,7 @@ Prefer `declare(strict_types=1);`, explicit types, typed properties, complete PH
 ## 16. Do Not Assume
 
 Do not invent helpers, automatic property injection, automatic relation loading, hidden serializers, legacy Filter APIs or `run()` signatures outside documented contracts.
+
+## 17. Logging (`OLog`)
+
+OLog uses `debug()`, `info()` and `error()` with boolean results. Levels are `ALL`, `DEBUG`, `INFO`, `ERROR`; filtered messages return `false`. Since 9.12.2, the stable `<log-name>.log.lock` sidecar protects existence/size checks, rotation and the complete write. Do not remove or rename it while writers run. A partial write returns `false`; failures are not transactional and successful results are not a durability guarantee. With `log.max_num_files = 1` retention is byte-based in a single active file; larger values specify the count of numbered histories in addition to the active file.
