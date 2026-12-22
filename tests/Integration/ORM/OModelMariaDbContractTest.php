@@ -194,6 +194,8 @@ final class OModelMariaDbContractTest extends TestCase {
                 ['localhost', '127.0.0.1'],
                 true
             ) ||
+            ($credentials['user'] ?? null) !== 'ofw10_orm_test' ||
+            ($credentials['host'] ?? null) !== 'localhost' ||
             !is_string($credentials['user'] ?? null) ||
             $credentials['user'] === '' ||
             !is_string($credentials['password'] ?? null) ||
@@ -238,6 +240,16 @@ final class OModelMariaDbContractTest extends TestCase {
                 self::DATABASE,
                 $pdo->query('SELECT DATABASE()')->fetchColumn()
             );
+
+            $effective_account = $pdo
+                ->query('SELECT CURRENT_USER()')
+                ->fetchColumn();
+
+            if ($effective_account !== 'ofw10_orm_test@localhost') {
+                throw new RuntimeException(
+                    'Unexpected effective MariaDB account for ORM acceptance tests.'
+                );
+            }
 
             self::assertStringContainsString(
                 'MariaDB',
