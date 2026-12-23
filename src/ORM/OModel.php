@@ -1296,6 +1296,50 @@ abstract class OModel {
   }
 
   /**
+   * Resolve a query result cache key when caching is enabled.
+   *
+   * Disabled caching avoids both cache access and cache key
+   * generation.
+   *
+   * @param string $table Table name.
+   * @param string $method Query method.
+   * @param array<string, mixed> $conditions Query conditions.
+   * @param array{
+   *     order_by?: string,
+   *     limit?: int|string,
+   *     offset?: int|string
+   * } $options Query options.
+   *
+   * @return string|null Cache key, or null when caching is disabled.
+   *
+   * @throws \JsonException If conditions or options cannot be encoded.
+   */
+  private static function getResultsCacheKey(
+    string $table,
+    string $method,
+    array $conditions,
+    array $options = []
+  ): ?string {
+    $config = $GLOBALS['core']->config ?? null;
+
+    if (
+      $config instanceof OConfig &&
+      !$config->getOrmResultsCacheEnabled()
+    ) {
+      self::clearResultsCache();
+
+      return null;
+    }
+
+    return self::generateCacheKey(
+      $table,
+      $method,
+      $conditions,
+      $options
+    );
+  }
+
+  /**
    * Hydrate database rows into model instances.
    *
    * @param list<array<string, mixed>> $rows Database rows.
@@ -1317,13 +1361,28 @@ abstract class OModel {
   }
 
   /**
-   * Clear results cache
+   * Clear all cached ORM result rows.
+   *
+   * Model schema metadata and validation caches are preserved.
    *
    * @return void
    */
   protected static function clearResultsCache(): void {
-    // Clear cache to mantain consistency
     self::$results_cache = [];
+  }
+
+  /**
+   * Invalidate all ORM result rows cached by the current PHP process.
+   *
+   * This method can be called after external database operations
+   * or at explicit application lifecycle boundaries.
+   *
+   * It does not invalidate caches belonging to other processes.
+   *
+   * @return void
+   */
+  public static function invalidateResultsCache(): void {
+    self::clearResultsCache();
   }
 
   /**
@@ -1812,17 +1871,20 @@ abstract class OModel {
 
     $table_name = self::$schema_cache[static::class]['table_name'];
 
-    $cache_key = self::generateCacheKey(
+    $cache_key = self::getResultsCacheKey(
       $table_name,
       'where',
       $conditions,
       $options
     );
 
-    if (array_key_exists(
-      $cache_key,
-      self::$results_cache
-    )) {
+    if (
+      $cache_key !== null &&
+      array_key_exists(
+        $cache_key,
+        self::$results_cache
+      )
+    ) {
       return static::hydrateRows(
         self::$results_cache[$cache_key]
       );
@@ -1856,7 +1918,9 @@ abstract class OModel {
       PDO::FETCH_ASSOC
     );
 
-    self::$results_cache[$cache_key] = $rows;
+    if ($cache_key !== null) {
+      self::$results_cache[$cache_key] = $rows;
+    }
 
     return static::hydrateRows(
       $rows
@@ -1887,17 +1951,20 @@ abstract class OModel {
 
     $table_name = self::$schema_cache[static::class]['table_name'];
 
-    $cache_key = self::generateCacheKey(
+    $cache_key = self::getResultsCacheKey(
       $table_name,
       'all',
       [],
       $options
     );
 
-    if (array_key_exists(
-      $cache_key,
-      self::$results_cache
-    )) {
+    if (
+      $cache_key !== null &&
+      array_key_exists(
+        $cache_key,
+        self::$results_cache
+      )
+    ) {
       return static::hydrateRows(
         self::$results_cache[$cache_key]
       );
@@ -1923,7 +1990,9 @@ abstract class OModel {
       PDO::FETCH_ASSOC
     );
 
-    self::$results_cache[$cache_key] = $rows;
+    if ($cache_key !== null) {
+      self::$results_cache[$cache_key] = $rows;
+    }
 
     return static::hydrateRows(
       $rows

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\Core;
 
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
+use Osumi\OsumiFramework\ORM\OModel;
 
 /**
  * OConfig - Class with all the configuration info for the framework
@@ -24,6 +25,7 @@ class OConfig {
 	private bool $allow_cross_origin = true;
 
 	private int $orm_timestamp_precision = OTimestampPrecision::DEFAULT_PRECISION;
+	private bool $orm_results_cache_enabled = true;
 
 	private array $dirs = [];
 	private array $db = [
@@ -373,6 +375,16 @@ class OConfig {
 						$orm,
 						'timestamp_precision',
 						'orm.timestamp_precision'
+					)
+				);
+			}
+
+			if (array_key_exists('results_cache_enabled', $orm)) {
+				$this->setOrmResultsCacheEnabled(
+					$this->getConfigBool(
+						$orm,
+						'results_cache_enabled',
+						'orm.results_cache_enabled'
 					)
 				);
 			}
@@ -810,6 +822,38 @@ class OConfig {
 	 */
 	public function getOrmTimestampPrecision(): int {
 		return $this->orm_timestamp_precision;
+	}
+
+	/**
+	 * Enable or disable ORM result caching.
+	 *
+	 * Changing the policy invalidates existing cached results
+	 * to prevent stale entries from being reused when caching
+	 * is enabled again.
+	 *
+	 * Model metadata caches are not affected.
+	 *
+	 * @param bool $enabled Whether ORM result caching is enabled.
+	 *
+	 * @return void
+	 */
+	public function setOrmResultsCacheEnabled(bool $enabled): void {
+		if ($this->orm_results_cache_enabled === $enabled) {
+			return;
+		}
+
+		$this->orm_results_cache_enabled = $enabled;
+
+		OModel::invalidateResultsCache();
+	}
+
+	/**
+	 * Get whether ORM result caching is enabled.
+	 *
+	 * @return bool Whether ORM result caching is enabled.
+	 */
+	public function getOrmResultsCacheEnabled(): bool {
+		return $this->orm_results_cache_enabled;
 	}
 
 	/**

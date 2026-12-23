@@ -129,7 +129,7 @@ Framework revisions:
 | S01 after optimization  | `0c60081f3a3f1723b8218eb6bac9b45eb319f50e` |
 
 The repeated benchmark results were committed in revision
-`edd43335b3c976e40a7f1d72e2b131ede15ed`.
+`edd43335b3c976e40e90a7f1d72e2b131ede15ed`.
 
 ## Performance results
 

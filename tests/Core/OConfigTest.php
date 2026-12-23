@@ -258,4 +258,130 @@ final class OConfigTest extends TestCase {
             ]
         ];
     }
+
+    /**
+     * Verify that ORM result caching remains enabled by default.
+     *
+     * @return void
+     */
+    public function testOrmResultsCacheIsEnabledByDefault(): void {
+        $config = new OConfig(
+            $this->project->getBasePath()
+        );
+
+        self::assertTrue(
+            $config->getOrmResultsCacheEnabled()
+        );
+    }
+
+    /**
+     * Verify that ORM result caching can be disabled through
+     * application configuration.
+     *
+     * @return void
+     */
+    public function testOrmResultsCacheCanBeDisabled(): void {
+        $this->project->writeConfig([
+            'orm' => [
+                'timestamp_precision' => 3,
+                'results_cache_enabled' => false
+            ]
+        ]);
+
+        $config = new OConfig(
+            $this->project->getBasePath()
+        );
+
+        self::assertFalse(
+            $config->getOrmResultsCacheEnabled()
+        );
+
+        self::assertSame(
+            3,
+            $config->getOrmTimestampPrecision()
+        );
+    }
+
+    /**
+     * Verify environment-specific result cache configuration without
+     * overwriting unrelated ORM settings.
+     *
+     * @return void
+     */
+    public function testOrmResultsCacheEnvironmentOverride(): void {
+        $this->project->writeConfig([
+            'environment' => 'test',
+            'orm' => [
+                'timestamp_precision' => 6,
+                'results_cache_enabled' => true
+            ]
+        ]);
+
+        $this->project->writeConfig(
+            [
+                'orm' => [
+                    'results_cache_enabled' => false
+                ]
+            ],
+            'test'
+        );
+
+        $config = new OConfig(
+            $this->project->getBasePath()
+        );
+
+        self::assertFalse(
+            $config->getOrmResultsCacheEnabled()
+        );
+
+        self::assertSame(
+            6,
+            $config->getOrmTimestampPrecision()
+        );
+    }
+
+    /**
+     * Verify that result cache configuration rejects
+     * non-boolean values.
+     *
+     * @param mixed $value Invalid configuration value.
+     *
+     * @return void
+     */
+    #[DataProvider('invalidOrmResultsCacheProvider')]
+    public function testInvalidOrmResultsCacheConfigurationIsRejected(
+        mixed $value
+    ): void {
+        $this->project->writeConfig([
+            'orm' => [
+                'results_cache_enabled' => $value
+            ]
+        ]);
+
+        $this->expectException(
+            \InvalidArgumentException::class
+        );
+
+        new OConfig(
+            $this->project->getBasePath()
+        );
+    }
+
+    /**
+     * Provide invalid result cache configuration values.
+     *
+     * @return array<string, array{mixed}> Invalid values.
+     */
+    public static function invalidOrmResultsCacheProvider(): array {
+        return [
+            'zero' => [0],
+            'one' => [1],
+            'decimal' => [1.5],
+            'string true' => ['true'],
+            'string false' => ['false'],
+            'empty string' => [''],
+            'null' => [null],
+            'array' => [[]]
+        ];
+    }
 }
