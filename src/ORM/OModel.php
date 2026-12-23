@@ -427,6 +427,87 @@ abstract class OModel {
   }
 
   /**
+   * Normalize a non-null DATETIME value at the effective field precision.
+   *
+   * @param string $field_name Field name.
+   * @param mixed $value Raw DATETIME value.
+   * @param int $precision Effective fractional-second precision.
+   *
+   * @return string Canonical DATETIME representation.
+   *
+   * @throws \UnexpectedValueException If the value is invalid or cannot be
+   *                                   represented without information loss.
+   */
+  private static function normalizeDateTimeValue(
+    string $field_name,
+    mixed $value,
+    int $precision
+  ): string {
+    $date = is_string($value)
+      ? self::parseDateTimeValue($value, $precision)
+      : null;
+
+    if ($date === null) {
+      throw new \UnexpectedValueException(
+        "DATETIME field '{$field_name}' must be a valid date and time representable at precision {$precision}."
+      );
+    }
+
+    return OTimestampPrecision::format($date, $precision);
+  }
+
+  /**
+   * Normalize a value using its schema and the active timestamp precision.
+   *
+   * @param array{
+   *     fields: array<string, array{
+   *         type: string,
+   *         precision: int|null,
+   *         scale: int|null,
+   *         timestamp_precision: int|null
+   *     }>,
+   *     created_at: string|null,
+   *     updated_at: string|null,
+   *     deleted_at: string|null
+   * } $schema Cached model schema.
+   * @param string $field_name Field name.
+   * @param mixed $value Raw value.
+   * @param int $default_precision Configured automatic timestamp precision.
+   *
+   * @return string|int|float|bool|null Normalized field value.
+   *
+   * @throws \UnexpectedValueException If the value cannot be normalized.
+   */
+  private static function normalizeSchemaFieldValue(
+    array $schema,
+    string $field_name,
+    mixed $value,
+    int $default_precision
+  ): string|int|float|bool|null {
+    $field = $schema['fields'][$field_name];
+
+    if ($field['type'] === OField::DATETIME && $value !== null) {
+      return self::normalizeDateTimeValue(
+        $field_name,
+        $value,
+        self::resolveTimestampPrecision(
+          $schema,
+          $field_name,
+          $default_precision
+        )
+      );
+    }
+
+    return self::normalizeModelValue(
+      $field_name,
+      $field['type'],
+      $value,
+      $field['precision'],
+      $field['scale']
+    );
+  }
+
+  /**
    * Validate that an ORM field definition matches its PHP property type.
    *
    * Model properties must use nullable built-in scalar types because model
@@ -706,6 +787,7 @@ abstract class OModel {
    */
   protected function applyDefaults(): void {
     $schema = self::$schema_cache[static::class];
+    $default_precision = self::getConfiguredTimestampPrecision();
     $instant = null;
 
     foreach ($schema['fields'] as $field_name => $field) {
@@ -736,19 +818,18 @@ abstract class OModel {
           self::resolveTimestampPrecision(
             $schema,
             $field_name,
-            self::getConfiguredTimestampPrecision()
+            $default_precision
           )
         );
 
         continue;
       }
 
-      $this->$field_name = self::normalizeModelValue(
+      $this->$field_name = self::normalizeSchemaFieldValue(
+        $schema,
         $field_name,
-        $field['type'],
         $field['default'],
-        $field['precision'],
-        $field['scale']
+        $default_precision
       );
     }
   }
@@ -947,6 +1028,7 @@ abstract class OModel {
    */
   protected function assignValues(array $data): void {
     $schema = self::$schema_cache[static::class];
+    $default_precision = self::getConfiguredTimestampPrecision();
 
     foreach ($data as $field_name => $value) {
       if (
@@ -967,12 +1049,11 @@ abstract class OModel {
         $field_name,
         $data
       )
-        ? self::normalizeModelValue(
+        ? self::normalizeSchemaFieldValue(
+          $schema,
           $field_name,
-          $field['type'],
           $data[$field_name],
-          $field['precision'],
-          $field['scale']
+          $default_precision
         )
         : null;
 
@@ -1131,13 +1212,11 @@ abstract class OModel {
             $default_precision
           );
 
-          if (
-            !is_string($value) ||
-            self::parseDateTimeValue(
-              $value,
-              $timestamp_precision
-            ) === null
-          ) {
+          $date = is_string($value)
+            ? self::parseDateTimeValue($value, $timestamp_precision)
+            : null;
+
+          if ($date === null) {
             $format = $timestamp_precision === 0
               ? 'Y-m-d H:i:s'
               : "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
@@ -1146,6 +1225,12 @@ abstract class OModel {
               "The '{$field_name}' field must be in a valid date and time format ({$format})."
             );
           }
+
+          $this->$field_name = OTimestampPrecision::format(
+            $date,
+            $timestamp_precision
+          );
+
           break;
 
         default:
@@ -1309,6 +1394,7 @@ abstract class OModel {
     static::ensureSchemaInitialized();
 
     $schema = self::$schema_cache[static::class];
+    $default_precision = self::getConfiguredTimestampPrecision();
     $normalized_conditions = [];
 
     foreach ($conditions as $field_name => $value) {
@@ -1334,14 +1420,11 @@ abstract class OModel {
         );
       }
 
-      $field = $schema['fields'][$field_name];
-
-      $normalized_conditions[$field_name] = self::normalizeModelValue(
+      $normalized_conditions[$field_name] = self::normalizeSchemaFieldValue(
+        $schema,
         $field_name,
-        $field['type'],
         $value,
-        $field['precision'],
-        $field['scale']
+        $default_precision
       );
     }
 
@@ -2426,12 +2509,29 @@ abstract class OModel {
 
     foreach ($schema['fields'] as $field_name => $field) {
       if ($field['type'] === OField::DATETIME) {
+        $timestamp_precision = self::resolveTimestampPrecision(
+          $schema,
+          $field_name,
+          $default_precision
+        );
+
         $schema['fields'][$field_name]['timestamp_precision'] =
-          self::resolveTimestampPrecision(
-            $schema,
-            $field_name,
-            $default_precision
-          );
+          $timestamp_precision;
+
+        if (
+          $field['default'] !== null &&
+          !self::isCurrentTimestampDefault(
+            $field['type'],
+            $field['default']
+          )
+        ) {
+          $schema['fields'][$field_name]['default'] =
+            self::normalizeDateTimeValue(
+              $field_name,
+              $field['default'],
+              $timestamp_precision
+            );
+        }
       }
     }
 
@@ -2567,6 +2667,14 @@ abstract class OModel {
           }
         } elseif ($field['type'] === OField::DECIMAL) {
           $sql_field .= $field['default'];
+        } elseif ($field['type'] === OField::DATETIME) {
+          $sql_field .= self::quoteSqlValue(
+            self::normalizeDateTimeValue(
+              $field_name,
+              $field['default'],
+              $timestamp_precision
+            )
+          );
         } else {
           $sql_field .= self::quoteSqlValue(
             $field['default']
@@ -2661,7 +2769,7 @@ abstract class OModel {
     string $value,
     int $precision
   ): ?DateTimeImmutable {
-    if (strlen($value) === 19 && !str_contains($value, "\0")) {
+    if (strlen($value) === 19) {
       return self::parseTemporalValue($value, 'Y-m-d H:i:s');
     }
 
@@ -2702,6 +2810,10 @@ abstract class OModel {
     string $value,
     string $format
   ): ?DateTimeImmutable {
+    if (str_contains($value, "\0")) {
+      return null;
+    }
+
     $date = DateTimeImmutable::createFromFormat(
       '!' . $format,
       $value

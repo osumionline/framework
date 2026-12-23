@@ -97,4 +97,13 @@ final class TimestampPrecisionModel extends OModel {
 		return $this->timestamp_for_test
 			?? parent::getOrmTimestampNow();
 	}
+
+	/**
+	 * Discard cached query rows between persistence contract tests.
+	 *
+	 * @return void
+	 */
+	public static function clearResultRowsForTest(): void {
+		self::clearResultsCache();
+	}
 }

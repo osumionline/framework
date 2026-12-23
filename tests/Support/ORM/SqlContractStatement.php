@@ -18,9 +18,14 @@ final class SqlContractStatement extends PDOStatement {
      * Construct a detached PDO statement for SQL inspection.
      *
      * @param bool $execute_result Simulated execution result.
+     * @param list<array<string, mixed>> $rows Simulated database rows.
      */
-    public function __construct(private bool $execute_result = true) {
+    public function __construct(
+        private bool $execute_result = true,
+        private array $rows = []
+    ) {
     }
+
 
     /**
      * Capture a bound parameter and accept it.
@@ -52,15 +57,18 @@ final class SqlContractStatement extends PDOStatement {
     }
 
     /**
-     * Return no database rows for SELECT queries.
+     * Return the configured synthetic database rows.
      *
      * @param int $mode Fetch mode.
      * @param mixed ...$args Additional fetch options.
      *
-     * @return array<array-key, mixed> Empty result set.
+     * @return array<array-key, mixed> Configured result set.
      */
-    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
-        return [];
+    public function fetchAll(
+        int $mode = PDO::FETCH_DEFAULT,
+        mixed ...$args
+    ): array {
+        return $this->rows;
     }
 
     /**

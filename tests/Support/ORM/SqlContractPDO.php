@@ -19,6 +19,9 @@ final class SqlContractPDO extends PDO {
 
     public bool $next_execute_result = true;
 
+    /** @var list<array<string, mixed>> */
+    public array $next_rows = [];
+
     /**
      * Do not connect to a real database.
      *
@@ -35,11 +38,21 @@ final class SqlContractPDO extends PDO {
      *
      * @return PDOStatement Detached spy statement.
      */
-    public function prepare(string $query, array $options = []): PDOStatement|false {
-        $statement = new SqlContractStatement($this->next_execute_result);
+    public function prepare(
+        string $query,
+        array $options = []
+    ): PDOStatement|false {
+        $statement = new SqlContractStatement(
+            $this->next_execute_result,
+            $this->next_rows
+        );
+
         $this->next_execute_result = true;
+        $this->next_rows = [];
+
         $this->queries[] = $query;
         $this->statements[] = $statement;
+
         return $statement;
     }
 

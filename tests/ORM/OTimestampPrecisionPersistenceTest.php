@@ -545,7 +545,7 @@ final class OTimestampPrecisionPersistenceTest extends TestCase {
 		);
 
 		self::assertSame(
-			'2026-12-23 10:34:12.000',
+			'2026-12-23 10:34:12',
 			$model->created_at
 		);
 

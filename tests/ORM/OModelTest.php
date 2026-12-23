@@ -887,7 +887,7 @@ final class OModelTest extends TestCase {
     }
 
     /**
-     * Test that DATETIME fields reject DATE-only values.
+     * Test that DATETIME fields reject DATE-only values during validation.
      *
      * @return void
      */
@@ -895,9 +895,11 @@ final class OModelTest extends TestCase {
         $model = TemporalBigIntModel::create(
             [
                 'event_date' => '2026-10-14',
-                'event_datetime' => '2026-10-14'
+                'event_datetime' => '2026-10-14 12:30:00'
             ]
         );
+
+        $model->event_datetime = '2026-10-14';
 
         $this->expectException(
             \Exception::class
