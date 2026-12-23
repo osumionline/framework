@@ -11,6 +11,9 @@ use Osumi\OsumiFramework\ORM\OModel;
  * OConfig - Class with all the configuration info for the framework
  */
 class OConfig {
+	public const int DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES = 128;
+	public const int DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES = 65536;
+
 	private string $name = 'Osumi';
 	private string $environment = '';
 	private array $log = [
@@ -26,6 +29,12 @@ class OConfig {
 
 	private int $orm_timestamp_precision = OTimestampPrecision::DEFAULT_PRECISION;
 	private bool $orm_results_cache_enabled = true;
+
+	private int $orm_results_cache_max_entries =
+	self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+
+	private int $orm_results_cache_max_entry_bytes =
+	self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 	private array $dirs = [];
 	private array $db = [
@@ -385,6 +394,26 @@ class OConfig {
 						$orm,
 						'results_cache_enabled',
 						'orm.results_cache_enabled'
+					)
+				);
+			}
+
+			if (array_key_exists('results_cache_max_entries', $orm)) {
+				$this->setOrmResultsCacheMaxEntries(
+					$this->getConfigInt(
+						$orm,
+						'results_cache_max_entries',
+						'orm.results_cache_max_entries'
+					)
+				);
+			}
+
+			if (array_key_exists('results_cache_max_entry_bytes', $orm)) {
+				$this->setOrmResultsCacheMaxEntryBytes(
+					$this->getConfigInt(
+						$orm,
+						'results_cache_max_entry_bytes',
+						'orm.results_cache_max_entry_bytes'
 					)
 				);
 			}
@@ -854,6 +883,82 @@ class OConfig {
 	 */
 	public function getOrmResultsCacheEnabled(): bool {
 		return $this->orm_results_cache_enabled;
+	}
+
+	/**
+	 * Set the maximum number of ORM result cache entries.
+	 *
+	 * Changing the limit invalidates existing cached results.
+	 *
+	 * @param int $max_entries Maximum number of entries.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the limit is not positive.
+	 */
+	public function setOrmResultsCacheMaxEntries(
+		int $max_entries
+	): void {
+		if ($max_entries < 1) {
+			throw new \InvalidArgumentException(
+				'ORM result cache maximum entries must be greater than zero.'
+			);
+		}
+
+		if ($this->orm_results_cache_max_entries === $max_entries) {
+			return;
+		}
+
+		$this->orm_results_cache_max_entries = $max_entries;
+
+		OModel::invalidateResultsCache();
+	}
+
+	/**
+	 * Get the maximum number of ORM result cache entries.
+	 *
+	 * @return int Maximum number of entries.
+	 */
+	public function getOrmResultsCacheMaxEntries(): int {
+		return $this->orm_results_cache_max_entries;
+	}
+
+	/**
+	 * Set the maximum estimated size of an ORM result cache entry.
+	 *
+	 * Changing the limit invalidates existing cached results.
+	 *
+	 * @param int $max_bytes Maximum estimated entry size in bytes.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the limit is not positive.
+	 */
+	public function setOrmResultsCacheMaxEntryBytes(
+		int $max_bytes
+	): void {
+		if ($max_bytes < 1) {
+			throw new \InvalidArgumentException(
+				'ORM result cache maximum entry bytes must be greater than zero.'
+			);
+		}
+
+		if ($this->orm_results_cache_max_entry_bytes === $max_bytes) {
+			return;
+		}
+
+		$this->orm_results_cache_max_entry_bytes = $max_bytes;
+
+		OModel::invalidateResultsCache();
+	}
+
+	/**
+	 * Get the maximum estimated size of an ORM result cache entry.
+	 *
+	 * @return int Maximum estimated entry size in bytes.
+	 */
+	public function getOrmResultsCacheMaxEntryBytes(): int {
+		return $this->orm_results_cache_max_entry_bytes;
 	}
 
 	/**

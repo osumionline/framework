@@ -384,4 +384,137 @@ final class OConfigTest extends TestCase {
             'array' => [[]]
         ];
     }
+
+    /**
+     * Verify the default result cache budgets.
+     *
+     * @return void
+     */
+    public function testOrmResultsCacheDefaultLimits(): void {
+        $config = new OConfig(
+            $this->project->getBasePath()
+        );
+
+        self::assertSame(
+            128,
+            $config->getOrmResultsCacheMaxEntries()
+        );
+
+        self::assertSame(
+            65536,
+            $config->getOrmResultsCacheMaxEntryBytes()
+        );
+    }
+
+    /**
+     * Verify that environment configuration can override
+     * cache limits without replacing unrelated ORM settings.
+     *
+     * @return void
+     */
+    public function testOrmResultsCacheLimitEnvironmentOverrides(): void {
+        $this->project->writeConfig([
+            'environment' => 'test',
+            'orm' => [
+                'timestamp_precision' => 3,
+                'results_cache_enabled' => false,
+                'results_cache_max_entries' => 256,
+                'results_cache_max_entry_bytes' => 32768
+            ]
+        ]);
+
+        $this->project->writeConfig(
+            [
+                'orm' => [
+                    'results_cache_max_entries' => 32
+                ]
+            ],
+            'test'
+        );
+
+        $config = new OConfig(
+            $this->project->getBasePath()
+        );
+
+        self::assertSame(
+            32,
+            $config->getOrmResultsCacheMaxEntries()
+        );
+
+        self::assertSame(
+            32768,
+            $config->getOrmResultsCacheMaxEntryBytes()
+        );
+
+        self::assertFalse(
+            $config->getOrmResultsCacheEnabled()
+        );
+
+        self::assertSame(
+            3,
+            $config->getOrmTimestampPrecision()
+        );
+    }
+
+    /**
+     * Verify that invalid result cache budgets are rejected.
+     *
+     * @param string $key ORM configuration key.
+     * @param mixed $value Invalid value.
+     *
+     * @return void
+     */
+    #[DataProvider('invalidOrmCacheLimitProvider')]
+    public function testInvalidOrmCacheLimitsAreRejected(
+        string $key,
+        mixed $value
+    ): void {
+        $this->project->writeConfig([
+            'orm' => [
+                $key => $value
+            ]
+        ]);
+
+        $this->expectException(
+            \InvalidArgumentException::class
+        );
+
+        new OConfig(
+            $this->project->getBasePath()
+        );
+    }
+
+    /**
+     * Provide invalid result cache budget values.
+     *
+     * @return array<string, array{string, mixed}> Invalid values.
+     */
+    public static function invalidOrmCacheLimitProvider(): array {
+        $cases = [];
+
+        foreach (
+            [
+                'results_cache_max_entries',
+                'results_cache_max_entry_bytes'
+            ] as $key
+        ) {
+            foreach (
+                [
+                    'zero' => 0,
+                    'negative' => -1,
+                    'string' => '128',
+                    'decimal' => 1.5,
+                    'boolean' => true,
+                    'null' => null
+                ] as $name => $value
+            ) {
+                $cases[$key . ' ' . $name] = [
+                    $key,
+                    $value
+                ];
+            }
+        }
+
+        return $cases;
+    }
 }

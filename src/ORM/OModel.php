@@ -1390,6 +1390,119 @@ abstract class OModel {
   }
 
   /**
+   * Determine whether a result cache entry fits within its
+   * estimated byte budget.
+   *
+   * The estimate includes key and string lengths together with
+   * conservative fixed costs for rows and scalar fields.
+   *
+   * It is not intended to measure exact PHP heap allocation.
+   *
+   * @param string $cache_key Result cache key.
+   * @param list<array<string, mixed>> $rows Database rows.
+   * @param int $max_bytes Maximum estimated entry size.
+   *
+   * @return bool Whether the result can be cached.
+   */
+  private static function fitsResultsCacheEntryBudget(
+    string $cache_key,
+    array $rows,
+    int $max_bytes
+  ): bool {
+    $remaining = $max_bytes
+      - 128
+      - strlen($cache_key);
+
+    if ($remaining < 0) {
+      return false;
+    }
+
+    foreach ($rows as $row) {
+      $remaining -= 128;
+
+      if ($remaining < 0) {
+        return false;
+      }
+
+      foreach ($row as $field_name => $value) {
+        if (
+          $value !== null &&
+          !is_scalar($value)
+        ) {
+          return false;
+        }
+
+        $remaining -= 64
+          + strlen((string) $field_name);
+
+        if (is_string($value)) {
+          $remaining -= strlen($value);
+        }
+
+        if ($remaining < 0) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Store result rows within the configured cache limits.
+   *
+   * Oversized entries are not cached. When the entry limit
+   * is reached, the oldest entries are discarded first.
+   *
+   * @param string $cache_key Result cache key.
+   * @param list<array<string, mixed>> $rows Database rows.
+   *
+   * @return void
+   */
+  private static function storeResultRows(
+    string $cache_key,
+    array $rows
+  ): void {
+    $config = $GLOBALS['core']->config ?? null;
+
+    $max_entries = $config instanceof OConfig
+      ? $config->getOrmResultsCacheMaxEntries()
+      : OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+
+    $max_entry_bytes = $config instanceof OConfig
+      ? $config->getOrmResultsCacheMaxEntryBytes()
+      : OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+
+    if (
+      !self::fitsResultsCacheEntryBudget(
+        $cache_key,
+        $rows,
+        $max_entry_bytes
+      )
+    ) {
+      return;
+    }
+
+    unset(self::$results_cache[$cache_key]);
+
+    while (count(self::$results_cache) >= $max_entries) {
+      $oldest_key = array_key_first(
+        self::$results_cache
+      );
+
+      if ($oldest_key === null) {
+        break;
+      }
+
+      unset(
+        self::$results_cache[$oldest_key]
+      );
+    }
+
+    self::$results_cache[$cache_key] = $rows;
+  }
+
+  /**
    * Execute an ORM result-producing query, optionally using
    * the active result cache.
    *
@@ -1402,7 +1515,8 @@ abstract class OModel {
    * @param array{
    *     order_by?: string,
    *     limit?: int|string,
-   *     offset?: int|string
+   *     offset?: int|string,
+   *     cache?: bool
    * } $options Query options.
    * @param string $sql Prepared SQL query.
    * @param array<string, mixed> $params Bound query parameters.
@@ -1420,9 +1534,20 @@ abstract class OModel {
     string $sql,
     array $params = []
   ): array {
+    $allow_cache = $options['cache'] ?? true;
+
+    unset($options['cache']);
+
+    if (!$allow_cache) {
+      self::clearResultsCache();
+    }
+
     $db = ODB::getInstance();
 
-    $cache_key = self::prepareResultsCacheContext($db)
+    $cache_key = (
+      $allow_cache &&
+      self::prepareResultsCacheContext($db)
+    )
       ? self::generateCacheKey(
         $table,
         $method,
@@ -1471,7 +1596,10 @@ abstract class OModel {
       if ($db->inTransaction()) {
         self::clearResultsCache();
       } else {
-        self::$results_cache[$cache_key] = $rows;
+        self::storeResultRows(
+          $cache_key,
+          $rows
+        );
       }
     }
 
@@ -1729,7 +1857,8 @@ abstract class OModel {
    * @param array{
    *     order_by?: string,
    *     limit?: int|string,
-   *     offset?: int|string
+   *     offset?: int|string,
+   *     cache?: bool
    * } $options Query options.
    *
    * @return string SQL query with applied options.
@@ -1853,6 +1982,7 @@ abstract class OModel {
    * - order_by: Field and optional direction using "field#ASC" or "field#DESC".
    * - limit: Maximum number of rows or "start#count".
    * - offset: Number of rows to skip.
+   * - cache: Whether result caching is permitted for this query.
    *
    * @param array<array-key, mixed> $options Query options to validate.
    *
@@ -1866,7 +1996,8 @@ abstract class OModel {
     $allowed_options = [
       'order_by',
       'limit',
-      'offset'
+      'offset',
+      'cache'
     ];
 
     foreach ($options as $key => $value) {
@@ -1902,6 +2033,15 @@ abstract class OModel {
       ) {
         throw new \InvalidArgumentException(
           "ORM query option '{$key}' must be an integer or string."
+        );
+      }
+
+      if (
+        $key === 'cache' &&
+        !is_bool($value)
+      ) {
+        throw new \InvalidArgumentException(
+          "ORM query option 'cache' must be a boolean."
         );
       }
     }
@@ -1979,13 +2119,37 @@ abstract class OModel {
   }
 
   /**
+   * Find one record without using or populating the result cache.
+   *
+   * Previously cached results are invalidated before the query.
+   *
+   * @param array<string, mixed> $conditions Query conditions.
+   *
+   * @return static|null Matching model or null.
+   */
+  public static function findOneFresh(
+    array $conditions
+  ): ?static {
+    $results = static::where(
+      $conditions,
+      [
+        'limit' => 1,
+        'cache' => false
+      ]
+    );
+
+    return $results[0] ?? null;
+  }
+
+  /**
    * Find records matching the given conditions.
    *
    * @param array<string, mixed> $conditions Query conditions.
    * @param array{
    *     order_by?: string,
    *     limit?: int|string,
-   *     offset?: int|string
+   *     offset?: int|string,
+   *     cache?: bool
    * } $options Query options.
    *
    * @return list<static> Matching model instances.
@@ -2044,7 +2208,8 @@ abstract class OModel {
    * @param array{
    *     order_by?: string,
    *     limit?: int|string,
-   *     offset?: int|string
+   *     offset?: int|string,
+   *     cache?: bool
    * } $options Query options.
    *
    * @return list<static> Model instances.
