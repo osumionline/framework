@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\Tests\Integration\ORM;
 
+use PDO;
 use JsonException;
+use RuntimeException;
+use DateTimeImmutable;
+use DateTimeZone;
+use UnexpectedValueException;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\ODBContainer;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
-use PDO;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
 
 /**
  * Opt-in native ORM acceptance tests against an isolated MariaDB schema.
@@ -58,6 +62,16 @@ final class OModelMariaDbContractTest extends TestCase {
             self::assertInstanceOf(PluralRecord::class, $found);
             self::assertSame($label, $found->label);
 
+            self::assertSame(
+                $record->created_at,
+                $found->created_at
+            );
+
+            self::assertSame(
+                $record->updated_at,
+                $found->updated_at
+            );
+
             $matches = PluralRecord::where(['id' => $id]);
             self::assertCount(1, $matches);
             self::assertSame($id, $matches[0]->id);
@@ -69,18 +83,391 @@ final class OModelMariaDbContractTest extends TestCase {
             self::assertSame(1, PluralRecord::count());
             self::assertSame(1, PluralRecord::count(['id' => $id]));
 
-            $record->label = 'Changed record';
-            self::assertTrue($record->save());
+            $found->label = 'Changed record';
+
+            self::assertTrue(
+                $found->save()
+            );
 
             self::assertSame(
                 'Changed record',
                 PluralRecord::findOne(['id' => $id])?->label
             );
 
-            self::assertTrue($record->delete());
+            self::assertTrue($found->delete());
             self::assertSame(0, PluralRecord::count());
             self::assertNull(PluralRecord::findOne(['id' => $id]));
         });
+    }
+
+    /**
+     * Verify native DATETIME(3) persistence using global timestamp precision.
+     *
+     * @return void
+     */
+    public function testMillisecondTimestampRoundTrip(): void {
+        $this->withAuthorizedDatabase(
+            static function (PDO $pdo): void {
+                $record = PluralRecord::create([
+                    'label' => 'Millisecond contract'
+                ]);
+
+                self::assertTrue(
+                    $record->save()
+                );
+
+                self::assertNotNull($record->id);
+                self::assertIsString($record->created_at);
+
+                self::assertSame(
+                    $record->created_at,
+                    $record->updated_at
+                );
+
+                self::assertMatchesRegularExpression(
+                    '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/D',
+                    $record->created_at
+                );
+
+                $id = $record->id;
+                $created_at = $record->created_at;
+
+                $statement = $pdo->prepare(
+                    'SELECT created_at, updated_at '
+                        . 'FROM `orm_contract_records` '
+                        . 'WHERE id = :id'
+                );
+
+                $statement->execute([
+                    ':id' => $id
+                ]);
+
+                $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+                self::assertSame([
+                    'created_at' => $record->created_at,
+                    'updated_at' => $record->updated_at
+                ], $row);
+
+                $found = PluralRecord::findOne([
+                    'id' => $id,
+                    'created_at' => $created_at . '000'
+                ]);
+
+                self::assertInstanceOf(
+                    PluralRecord::class,
+                    $found
+                );
+
+                self::assertSame(
+                    $created_at,
+                    $found->created_at
+                );
+
+                self::assertSame(
+                    1,
+                    PluralRecord::count([
+                        'created_at' => $created_at . '000'
+                    ])
+                );
+
+                self::assertCount(
+                    1,
+                    PluralRecord::where([
+                        'created_at' => $created_at
+                    ])
+                );
+
+                self::assertCount(
+                    1,
+                    PluralRecord::all()
+                );
+
+                $found->label = 'Updated millisecond record';
+
+                self::assertTrue(
+                    $found->save()
+                );
+
+                $statement->execute([
+                    ':id' => $id
+                ]);
+
+                self::assertSame([
+                    'created_at' => $created_at,
+                    'updated_at' => $found->updated_at
+                ], $statement->fetch(PDO::FETCH_ASSOC));
+
+                self::assertTrue(
+                    $found->delete()
+                );
+
+                self::assertSame(
+                    0,
+                    PluralRecord::count()
+                );
+            },
+            3
+        );
+    }
+
+    /**
+     * Verify mixed DATETIME precisions, deterministic updates,
+     * dynamic defaults and soft deletion against native MariaDB.
+     *
+     * @return void
+     */
+    public function testMixedTimestampPrecisionsRoundTrip(): void {
+        $this->withAuthorizedDatabase(
+            static function (PDO $pdo): void {
+                $timezone = new DateTimeZone('UTC');
+
+                $record = TimestampRecord::create([
+                    'label' => 'Mixed timestamp contract',
+                    'occurred_at' => '2026-12-23 23:59:59.12',
+                    'legacy_at' => '2026-12-23 23:59:59.000000'
+                ]);
+
+                $record->setTimestampForTest(
+                    new DateTimeImmutable(
+                        '2026-12-31 23:59:59.999999',
+                        $timezone
+                    )
+                );
+
+                self::assertTrue(
+                    $record->save()
+                );
+
+                self::assertNotNull(
+                    $record->id
+                );
+
+                $id = $record->id;
+
+                $expected = [
+                    'occurred_at' => '2026-12-23 23:59:59.120000',
+                    'legacy_at' => '2026-12-23 23:59:59',
+                    'received_at' => '2026-12-31 23:59:59.999',
+                    'created_at' => '2026-12-31 23:59:59.999',
+                    'updated_at' => '2026-12-31 23:59:59.999999',
+                    'deleted_at' => null
+                ];
+
+                self::assertSame(
+                    $expected,
+                    self::readTimestampRow($pdo, $id)
+                );
+
+                $found = TimestampRecord::findOne([
+                    'id' => $id,
+                    'occurred_at' => '2026-12-23 23:59:59.12'
+                ]);
+
+                self::assertInstanceOf(
+                    TimestampRecord::class,
+                    $found
+                );
+
+                foreach ($expected as $field_name => $value) {
+                    self::assertSame(
+                        $value,
+                        $found->$field_name
+                    );
+                }
+
+                self::assertSame(
+                    '999',
+                    $found->get('created_at', 'v')
+                );
+
+                self::assertSame(
+                    '999999',
+                    $found->get('updated_at', 'u')
+                );
+
+                $found->setTimestampForTest(
+                    new DateTimeImmutable(
+                        '2027-01-01 00:00:00.000123',
+                        $timezone
+                    )
+                );
+
+                $found->label = 'Updated mixed timestamp contract';
+
+                $found->occurred_at =
+                    '2027-01-01 00:00:00.1';
+
+                self::assertTrue(
+                    $found->save()
+                );
+
+                $expected['occurred_at'] =
+                    '2027-01-01 00:00:00.100000';
+
+                $expected['updated_at'] =
+                    '2027-01-01 00:00:00.000123';
+
+                self::assertSame(
+                    $expected,
+                    self::readTimestampRow($pdo, $id)
+                );
+
+                // An unchanged save must not generate a new updated_at.
+                $found->setTimestampForTest(
+                    new DateTimeImmutable(
+                        '2027-01-01 00:00:01.123456',
+                        $timezone
+                    )
+                );
+
+                self::assertTrue(
+                    $found->save()
+                );
+
+                self::assertSame(
+                    $expected,
+                    self::readTimestampRow($pdo, $id)
+                );
+
+                // Soft deletion uses the explicit precision of deleted_at.
+                $found->setTimestampForTest(
+                    new DateTimeImmutable(
+                        '2027-01-01 00:00:02.987654',
+                        $timezone
+                    )
+                );
+
+                self::assertTrue(
+                    $found->delete()
+                );
+
+                $expected['deleted_at'] =
+                    '2027-01-01 00:00:02.987';
+
+                self::assertSame(
+                    $expected,
+                    self::readTimestampRow($pdo, $id)
+                );
+
+                self::assertSame(
+                    1,
+                    TimestampRecord::count([
+                        'id' => $id,
+                        'deleted_at' =>
+                        '2027-01-01 00:00:02.987000'
+                    ])
+                );
+
+                $deleted = TimestampRecord::findOne([
+                    'id' => $id
+                ]);
+
+                self::assertInstanceOf(
+                    TimestampRecord::class,
+                    $deleted
+                );
+
+                self::assertSame(
+                    $expected['deleted_at'],
+                    $deleted->deleted_at
+                );
+
+                self::assertSame(
+                    $expected['updated_at'],
+                    $deleted->updated_at
+                );
+            },
+            6
+        );
+    }
+
+    /**
+     * Read the native timestamp column values directly through PDO.
+     *
+     * @param PDO $pdo Active database connection.
+     * @param int $id Record identifier.
+     *
+     * @return array<string, mixed> Native database row.
+     */
+    private static function readTimestampRow(
+        PDO $pdo,
+        int $id
+    ): array {
+        $statement = $pdo->prepare(
+            'SELECT occurred_at, legacy_at, received_at, '
+                . 'created_at, updated_at, deleted_at '
+                . 'FROM `orm_contract_timestamps` '
+                . 'WHERE id = :id'
+        );
+
+        $statement->execute([
+            ':id' => $id
+        ]);
+
+        $row = $statement->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+        self::assertIsArray($row);
+
+        return $row;
+    }
+
+    /**
+     * Verify that native database values are not silently truncated
+     * when the model uses insufficient timestamp precision.
+     *
+     * @return void
+     */
+    public function testIncompatiblePhysicalTimestampIsRejected(): void {
+        $this->withAuthorizedDatabase(
+            static function (PDO $pdo): void {
+                $statement = $pdo->prepare(
+                    'INSERT INTO `orm_contract_records` '
+                        . '(`label`, `created_at`, `updated_at`) '
+                        . 'VALUES (:label, :created_at, :updated_at)'
+                );
+
+                self::assertTrue(
+                    $statement->execute([
+                        ':label' => 'Incompatible precision',
+                        ':created_at' => '2026-12-23 10:34:12.347',
+                        ':updated_at' => '2026-12-23 10:34:12.000'
+                    ])
+                );
+
+                $id = (int) $pdo->lastInsertId();
+
+                try {
+                    PluralRecord::findOne([
+                        'id' => $id
+                    ]);
+
+                    self::fail(
+                        'Non-representable timestamp was expected to be rejected.'
+                    );
+                } catch (UnexpectedValueException $e) {
+                    self::assertStringContainsString(
+                        "DATETIME field 'created_at'",
+                        $e->getMessage()
+                    );
+
+                    self::assertStringContainsString(
+                        'precision 0',
+                        $e->getMessage()
+                    );
+                }
+
+                self::assertSame(
+                    1,
+                    PluralRecord::count([
+                        'id' => $id
+                    ])
+                );
+            },
+            0
+        );
     }
 
     /**
@@ -129,13 +516,17 @@ final class OModelMariaDbContractTest extends TestCase {
      * authorization flag, with an exclusive advisory lock and rollback.
      *
      * @param callable(PDO): void $test Test body using native OFW's PDO.
+     * @param int $timestamp_precision Global automatic timestamp precision.
      *
      * @return void
      *
      * @throws JsonException If the private configuration is malformed.
      * @throws RuntimeException If authorization or schema guards fail.
      */
-    private function withAuthorizedDatabase(callable $test): void {
+    private function withAuthorizedDatabase(
+        callable $test,
+        int $timestamp_precision = 0
+    ): void {
         if (getenv('OFW_ORM_S05_ENABLE') !== 'I_ALLOW_TEST_WRITES') {
             self::markTestSkipped(
                 'MariaDB acceptance requires explicit OFW_ORM_S05_ENABLE authorization.'
@@ -225,6 +616,9 @@ final class OModelMariaDbContractTest extends TestCase {
             $config->setDB('pass', $credentials['password']);
             $config->setDB('name', self::DATABASE);
             $config->setDB('charset', 'utf8mb4');
+            $config->setOrmTimestampPrecision(
+                $timestamp_precision
+            );
 
             $GLOBALS['core'] = (object) [
                 'config' => $config,
@@ -293,6 +687,13 @@ final class OModelMariaDbContractTest extends TestCase {
                     'SELECT COUNT(*) FROM `orm_contract_memberships`'
                 )->fetchColumn()
             );
+
+            self::assertSame(
+                0,
+                (int) $pdo->query(
+                    'SELECT COUNT(*) FROM `orm_contract_timestamps`'
+                )->fetchColumn()
+            );
         } finally {
             try {
                 if ($pdo !== null && $pdo->inTransaction()) {
@@ -346,6 +747,10 @@ final class OModelMariaDbContractTest extends TestCase {
             [
                 'TABLE_NAME' => 'orm_contract_records',
                 'ENGINE' => 'InnoDB'
+            ],
+            [
+                'TABLE_NAME' => 'orm_contract_timestamps',
+                'ENGINE' => 'InnoDB'
             ]
         ], $tables);
 
@@ -365,7 +770,15 @@ final class OModelMariaDbContractTest extends TestCase {
             'orm_contract_records.id:int:NO:-1',
             'orm_contract_records.label:varchar:NO:64',
             'orm_contract_records.created_at:datetime:NO:3',
-            'orm_contract_records.updated_at:datetime:NO:3'
+            'orm_contract_records.updated_at:datetime:NO:3',
+            'orm_contract_timestamps.id:int:NO:-1',
+            'orm_contract_timestamps.label:varchar:NO:64',
+            'orm_contract_timestamps.occurred_at:datetime:YES:6',
+            'orm_contract_timestamps.legacy_at:datetime:YES:0',
+            'orm_contract_timestamps.received_at:datetime:NO:3',
+            'orm_contract_timestamps.created_at:datetime:NO:3',
+            'orm_contract_timestamps.updated_at:datetime:NO:6',
+            'orm_contract_timestamps.deleted_at:datetime:YES:3'
         ], $columns);
 
         $keys = $pdo->query(
@@ -378,7 +791,8 @@ final class OModelMariaDbContractTest extends TestCase {
         self::assertSame([
             'orm_contract_memberships.tenant_id',
             'orm_contract_memberships.code',
-            'orm_contract_records.id'
+            'orm_contract_records.id',
+            'orm_contract_timestamps.id'
         ], $keys);
 
         self::assertSame(
@@ -392,6 +806,13 @@ final class OModelMariaDbContractTest extends TestCase {
             0,
             (int) $pdo->query(
                 'SELECT COUNT(*) FROM `orm_contract_memberships`'
+            )->fetchColumn()
+        );
+
+        self::assertSame(
+            0,
+            (int) $pdo->query(
+                'SELECT COUNT(*) FROM `orm_contract_timestamps`'
             )->fetchColumn()
         );
     }
