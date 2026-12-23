@@ -274,11 +274,13 @@ final class GenerateModelFromDBTaskTest extends TestCase {
             [
                 'decorator' => 'OField',
                 'type' => 'OField::DATETIME',
-                'attribute_type' => 'string'
+                'attribute_type' => 'string',
+                'timestamp_precision' => 0
             ],
             $this->getColumnTypeDefinition(
                 'datetime',
-                'datetime'
+                'datetime',
+                datetime_precision: 0
             )
         );
 
@@ -368,6 +370,7 @@ final class GenerateModelFromDBTaskTest extends TestCase {
      * @param int|null $character_maximum_length Character maximum length.
      * @param int|null $numeric_precision Numeric precision.
      * @param int|null $numeric_scale Numeric scale.
+     * @param mixed $datetime_precision Raw fractional-second precision.
      *
      * @return array<string, string|int>
      */
@@ -376,7 +379,8 @@ final class GenerateModelFromDBTaskTest extends TestCase {
         string $column_type,
         ?int $character_maximum_length = null,
         ?int $numeric_precision = null,
-        ?int $numeric_scale = null
+        ?int $numeric_scale = null,
+        mixed $datetime_precision = null
     ): array {
         $task = new GenerateModelFromDBTask();
 
@@ -392,7 +396,8 @@ final class GenerateModelFromDBTaskTest extends TestCase {
             $column_type,
             $character_maximum_length,
             $numeric_precision,
-            $numeric_scale
+            $numeric_scale,
+            $datetime_precision
         );
 
         if (!is_array($result)) {

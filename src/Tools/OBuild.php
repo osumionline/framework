@@ -693,6 +693,7 @@ class OBuild {
 	 *         comment?: string,
 	 *         precision?: int,
 	 *         scale?: int,
+	 *         timestamp_precision?: int|null,
 	 *         visible?: bool,
 	 *         ref?: string,
 	 *         incr?: bool

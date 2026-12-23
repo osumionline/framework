@@ -10,6 +10,8 @@ use RuntimeException;
 use DateTimeImmutable;
 use DateTimeZone;
 use UnexpectedValueException;
+use ReflectionMethod;
+use ReflectionProperty;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\ODBContainer;
@@ -17,6 +19,8 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralReco
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -509,6 +513,84 @@ final class OModelMariaDbContractTest extends TestCase {
             self::assertSame(0, MembershipRecord::count($conditions));
             self::assertNull(MembershipRecord::findOne($conditions));
         });
+    }
+
+    /**
+     * Verify that native MariaDB metadata preserves timestamp precision
+     * when generating model definitions.
+     *
+     * @return void
+     */
+    public function testNativeReverseTimestampMetadata(): void {
+        $this->withAuthorizedDatabase(
+            static function (PDO $pdo): void {
+                $task = new GenerateModelFromDBTask();
+
+                $db_name = new ReflectionProperty(
+                    $task,
+                    'db_name'
+                );
+
+                $db_name->setValue(
+                    $task,
+                    self::DATABASE
+                );
+
+                $method = new ReflectionMethod(
+                    $task,
+                    'getColumns'
+                );
+
+                $columns = $method->invoke(
+                    $task,
+                    'orm_contract_timestamps'
+                );
+
+                self::assertIsArray($columns);
+                self::assertCount(8, $columns);
+
+                $fields = array_column(
+                    $columns,
+                    null,
+                    'name'
+                );
+
+                $expected = [
+                    'occurred_at' => ['OField', 6],
+                    'legacy_at' => ['OField', 0],
+                    'received_at' => ['OField', 3],
+                    'created_at' => ['OCreatedAt', 3],
+                    'updated_at' => ['OUpdatedAt', 6],
+                    'deleted_at' => ['ODeletedAt', 3]
+                ];
+
+                foreach ($expected as $name => [$decorator, $precision]) {
+                    self::assertSame(
+                        $decorator,
+                        $fields[$name]['decorator']
+                    );
+
+                    self::assertSame(
+                        $precision,
+                        $fields[$name]['timestamp_precision']
+                    );
+                }
+
+                self::assertSame(
+                    OField::CURRENT_TIMESTAMP,
+                    $fields['received_at']['default']
+                );
+
+                self::assertFalse(
+                    $fields['received_at']['nullable']
+                );
+
+                self::assertTrue(
+                    $fields['legacy_at']['nullable']
+                );
+            },
+            1
+        );
     }
 
     /**

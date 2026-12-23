@@ -9,6 +9,7 @@ use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 
 /**
  * Generates all model files from a database connection
@@ -57,6 +58,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param string $attribute_type PHP property type.
 	 * @param mixed $column_default Raw COLUMN_DEFAULT metadata value.
 	 * @param string|null $field_type ORM field type when relevant.
+	 * @param int $timestamp_precision Fractional-second precision for DATETIME fields.
 	 *
 	 * @return string|int|float|bool|null Parsed default value.
 	 *
@@ -67,7 +69,8 @@ class GenerateModelFromDBTask extends OTask {
 		string $field_name,
 		string $attribute_type,
 		mixed $column_default,
-		?string $field_type = null
+		?string $field_type = null,
+		int $timestamp_precision = 0
 	): string|int|float|bool|null {
 		if ($column_default === null) {
 			return null;
@@ -80,10 +83,10 @@ class GenerateModelFromDBTask extends OTask {
 		}
 
 		/*
-	 * MariaDB may return the text NULL for an implicit or explicit SQL
-	 * DEFAULT NULL. A literal string containing "NULL" is returned quoted and
-	 * therefore does not match this condition.
-	 */
+		 * MariaDB may return the text NULL for an implicit or explicit SQL
+		 * DEFAULT NULL. A literal string containing "NULL" is returned quoted and
+		 * therefore does not match this condition.
+		 */
 		if (strcasecmp(
 			$column_default,
 			'NULL'
@@ -126,15 +129,22 @@ class GenerateModelFromDBTask extends OTask {
 		if (
 			$field_type === 'OField::DATETIME' &&
 			!$is_quoted &&
-			in_array(
+			preg_match(
+				'/^current_timestamp(?:\(([0-6]?)\))?$/D',
 				$normalized_expression,
-				[
-					'current_timestamp',
-					'current_timestamp()'
-				],
-				true
-			)
+				$matches
+			) === 1
 		) {
+			$expression_precision = (int) ($matches[1] ?? '0');
+
+			if ($expression_precision !== $timestamp_precision) {
+				throw new \RuntimeException(
+					"CURRENT_TIMESTAMP default for field '{$field_name}' "
+						. "uses precision {$expression_precision}, but the column "
+						. "uses precision {$timestamp_precision}."
+				);
+			}
+
 			return OField::CURRENT_TIMESTAMP;
 		}
 
@@ -234,6 +244,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param int|null $character_maximum_length Character maximum length.
 	 * @param int|null $numeric_precision Numeric precision.
 	 * @param int|null $numeric_scale Numeric scale.
+	 * @param mixed $datetime_precision Raw MariaDB DATETIME_PRECISION metadata.
 	 *
 	 * @return array{
 	 *     decorator: string,
@@ -241,7 +252,8 @@ class GenerateModelFromDBTask extends OTask {
 	 *     attribute_type: string,
 	 *     max?: int,
 	 *     precision?: int,
-	 *     scale?: int
+	 *     scale?: int,
+	 *     timestamp_precision?: int,
 	 * }
 	 *
 	 * @throws \RuntimeException If the SQL type cannot be represented by the ORM.
@@ -252,7 +264,8 @@ class GenerateModelFromDBTask extends OTask {
 		string $column_type,
 		?int $character_maximum_length,
 		?int $numeric_precision,
-		?int $numeric_scale
+		?int $numeric_scale,
+		mixed $datetime_precision = null
 	): array {
 		$data_type = strtolower(
 			$data_type
@@ -354,10 +367,29 @@ class GenerateModelFromDBTask extends OTask {
 				];
 
 			case 'datetime':
+				if (
+					is_string($datetime_precision) &&
+					preg_match('/^[0-6]$/D', $datetime_precision) === 1
+				) {
+					$datetime_precision = (int) $datetime_precision;
+				}
+
+				if (
+					!is_int($datetime_precision) ||
+					$datetime_precision < OTimestampPrecision::MIN_PRECISION ||
+					$datetime_precision > OTimestampPrecision::MAX_PRECISION
+				) {
+					throw new \RuntimeException(
+						"DATETIME field '{$field_name}' does not define "
+							. 'a valid timestamp precision.'
+					);
+				}
+
 				return [
 					'decorator' => 'OField',
 					'type' => 'OField::DATETIME',
-					'attribute_type' => 'string'
+					'attribute_type' => 'string',
+					'timestamp_precision' => $datetime_precision
 				];
 
 			case 'timestamp':
@@ -425,6 +457,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *     max?: int,
 	 *     precision?: int,
 	 *     scale?: int,
+	 *     timestamp_precision?: int,
 	 *     ref?: string
 	 * }> Column definitions.
 	 *
@@ -443,6 +476,7 @@ class GenerateModelFromDBTask extends OTask {
 		c.`CHARACTER_MAXIMUM_LENGTH`,
 		c.`NUMERIC_PRECISION`,
 		c.`NUMERIC_SCALE`,
+		c.`DATETIME_PRECISION`,
 		c.`COLUMN_TYPE`,
 		c.`COLUMN_KEY`,
 		c.`EXTRA`,
@@ -484,21 +518,44 @@ class GenerateModelFromDBTask extends OTask {
 				'comment' => (string) $res['COLUMN_COMMENT']
 			];
 
-			if ($field_name === 'created_at') {
-				$field['decorator'] = 'OCreatedAt';
-				$ret[] = $field;
-				continue;
-			}
+			$type_definition = $this->getColumnTypeDefinition(
+				$field_name,
+				(string) $res['DATA_TYPE'],
+				(string) $res['COLUMN_TYPE'],
+				$res['CHARACTER_MAXIMUM_LENGTH'] === null
+					? null
+					: (int) $res['CHARACTER_MAXIMUM_LENGTH'],
+				$res['NUMERIC_PRECISION'] === null
+					? null
+					: (int) $res['NUMERIC_PRECISION'],
+				$res['NUMERIC_SCALE'] === null
+					? null
+					: (int) $res['NUMERIC_SCALE'],
+				$res['DATETIME_PRECISION'] ?? null
+			);
 
-			if ($field_name === 'updated_at') {
-				$field['decorator'] = 'OUpdatedAt';
-				$ret[] = $field;
-				continue;
-			}
+			$timestamp_decorator = match ($field_name) {
+				'created_at' => 'OCreatedAt',
+				'updated_at' => 'OUpdatedAt',
+				'deleted_at' => 'ODeletedAt',
+				default => null
+			};
 
-			if ($field_name === 'deleted_at') {
-				$field['decorator'] = 'ODeletedAt';
+			if ($timestamp_decorator !== null) {
+				if ($type_definition['type'] !== 'OField::DATETIME') {
+					throw new \RuntimeException(
+						"Automatic timestamp field '{$field_name}' "
+							. 'must use the DATETIME database type.'
+					);
+				}
+
+				$field['decorator'] = $timestamp_decorator;
+
+				$field['timestamp_precision'] =
+					$type_definition['timestamp_precision'];
+
 				$ret[] = $field;
+
 				continue;
 			}
 
@@ -506,27 +563,15 @@ class GenerateModelFromDBTask extends OTask {
 
 			$field = [
 				...$field,
-				...$this->getColumnTypeDefinition(
-					$field_name,
-					(string) $res['DATA_TYPE'],
-					(string) $res['COLUMN_TYPE'],
-					$res['CHARACTER_MAXIMUM_LENGTH'] === null
-						? null
-						: (int) $res['CHARACTER_MAXIMUM_LENGTH'],
-					$res['NUMERIC_PRECISION'] === null
-						? null
-						: (int) $res['NUMERIC_PRECISION'],
-					$res['NUMERIC_SCALE'] === null
-						? null
-						: (int) $res['NUMERIC_SCALE']
-				)
+				...$type_definition
 			];
 
 			$default = $this->parseColumnDefault(
 				$field_name,
 				$field['attribute_type'],
 				$res['COLUMN_DEFAULT'],
-				$field['type'] ?? null
+				$field['type'] ?? null,
+				$field['timestamp_precision'] ?? 0
 			);
 
 			if ($default !== null) {
@@ -555,6 +600,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         max?: int,
 	 *         precision?: int,
 	 *         scale?: int,
+	 *         timestamp_precision?: int,
 	 *         ref?: string
 	 *     }>,
 	 *     refs?: list<array{
@@ -613,6 +659,17 @@ class GenerateModelFromDBTask extends OTask {
 					throw new \RuntimeException(
 						"DECIMAL field '{$field['name']}' cannot be used as a primary key by the ORM."
 					);
+				}
+
+				if (isset($field['timestamp_precision'])) {
+					if ($field['timestamp_precision'] !== 0) {
+						throw new \RuntimeException(
+							"DATETIME field '{$field['name']}' with fractional "
+								. 'precision cannot be used as a primary key by the ORM.'
+						);
+					}
+
+					unset($field['timestamp_precision']);
 				}
 
 				$attribute_type = $field['attribute_type'] ?? null;
@@ -704,6 +761,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         max?: int,
 	 *     	   precision?: int,
 	 *         scale?: int,
+	 *         timestamp_precision?: int,
 	 *         ref?: string
 	 *     }>,
 	 *     refs?: list<array{
@@ -784,6 +842,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         max?: int,
 	 *         precision?: int,
 	 *         scale?: int,
+	 *         timestamp_precision?: int,
 	 *         ref?: string
 	 *     }>,
 	 *     refs?: list<array{
