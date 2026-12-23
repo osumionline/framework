@@ -20,6 +20,7 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -27,7 +28,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * Opt-in native ORM acceptance tests against an isolated MariaDB schema.
  *
- * No schema DDL is executed by these tests. All writes are rolled back.
+ * No schema DDL is executed by these tests.
+ * Writes are rolled back by default.
+ * Explicitly authorized committed fixtures are deleted after execution.
  */
 #[Group('mariadb-integration')]
 final class OModelMariaDbContractTest extends TestCase {
@@ -594,11 +597,640 @@ final class OModelMariaDbContractTest extends TestCase {
     }
 
     /**
+     * Update a synthetic membership row using native PDO.
+     *
+     * @param PDO $pdo Active database connection.
+     * @param array{tenant_id: int, code: string} $conditions Primary key.
+     * @param string $label New record label.
+     *
+     * @return void
+     */
+    private function updateMembershipLabel(
+        PDO $pdo,
+        array $conditions,
+        string $label
+    ): void {
+        $statement = $pdo->prepare(
+            'UPDATE `orm_contract_memberships` '
+                . 'SET `label` = :label '
+                . 'WHERE `tenant_id` = :tenant_id '
+                . 'AND `code` = :code'
+        );
+
+        self::assertTrue(
+            $statement->execute([
+                ...$conditions,
+                'label' => $label
+            ])
+        );
+
+        self::assertSame(
+            1,
+            $statement->rowCount()
+        );
+    }
+
+    /**
+     * Execute a native test with a single explicitly authorized
+     * committed membership fixture.
+     *
+     * The fixture is removed by its complete primary key, even
+     * when the test body fails.
+     *
+     * @param callable(PDO, array{tenant_id: int, code: string}): void $test Test body.
+     *
+     * @return void
+     */
+    private function withCommittedMembership(
+        callable $test
+    ): void {
+        $this->withAuthorizedDatabase(
+            function (PDO $pdo) use ($test): void {
+                self::assertFalse(
+                    $pdo->inTransaction()
+                );
+
+                self::assertSame(
+                    1,
+                    (int) $pdo->query(
+                        'SELECT @@autocommit'
+                    )->fetchColumn()
+                );
+
+                $conditions = [
+                    'tenant_id' => 15015,
+                    'code' => 'ofw-s15-' . bin2hex(
+                        random_bytes(8)
+                    )
+                ];
+
+                try {
+                    $statement = $pdo->prepare(
+                        'INSERT INTO `orm_contract_memberships` '
+                            . '(`tenant_id`, `code`, `label`, '
+                            . '`created_at`, `updated_at`) '
+                            . 'VALUES (:tenant_id, :code, :label, '
+                            . ':created_at, :updated_at)'
+                    );
+
+                    self::assertTrue(
+                        $statement->execute([
+                            ...$conditions,
+                            'label' => 'S15 original',
+                            'created_at' => '2026-12-23 10:34:12.000',
+                            'updated_at' => '2026-12-23 10:34:12.000'
+                        ])
+                    );
+
+                    self::assertSame(
+                        1,
+                        $statement->rowCount()
+                    );
+
+                    OModel::invalidateResultsCache();
+
+                    $test(
+                        $pdo,
+                        $conditions
+                    );
+                } finally {
+                    try {
+                        if ($pdo->inTransaction()) {
+                            self::assertTrue(
+                                $pdo->rollBack()
+                            );
+                        }
+
+                        $statement = $pdo->prepare(
+                            'DELETE FROM `orm_contract_memberships` '
+                                . 'WHERE `tenant_id` = :tenant_id '
+                                . 'AND `code` = :code'
+                        );
+
+                        self::assertTrue(
+                            $statement->execute(
+                                $conditions
+                            )
+                        );
+
+                        $verification = $pdo->prepare(
+                            'SELECT COUNT(*) FROM `orm_contract_memberships` '
+                                . 'WHERE `tenant_id` = :tenant_id '
+                                . 'AND `code` = :code'
+                        );
+
+                        self::assertTrue(
+                            $verification->execute(
+                                $conditions
+                            )
+                        );
+
+                        self::assertSame(
+                            0,
+                            (int) $verification->fetchColumn()
+                        );
+                    } finally {
+                        OModel::invalidateResultsCache();
+                    }
+                }
+            },
+            rollback_only: false
+        );
+    }
+
+    /**
+     * Verify that transactional ORM reads immediately observe
+     * native PDO writes made inside the same transaction.
+     *
+     * @return void
+     */
+    public function testNativeTransactionalReadsObserveDirectWrites(): void {
+        $this->withAuthorizedDatabase(
+            function (PDO $pdo): void {
+                $conditions = [
+                    'tenant_id' => 15015,
+                    'code' => 'ofw-s15-transaction'
+                ];
+
+                $record = MembershipRecord::create([
+                    ...$conditions,
+                    'label' => 'Original transaction value'
+                ]);
+
+                self::assertTrue(
+                    $record->save()
+                );
+
+                self::assertTrue(
+                    $pdo->inTransaction()
+                );
+
+                self::assertSame(
+                    'Original transaction value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'First native update'
+                );
+
+                self::assertSame(
+                    'First native update',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Second native update'
+                );
+
+                $records = MembershipRecord::where(
+                    $conditions,
+                    ['cache' => true]
+                );
+
+                self::assertCount(1, $records);
+                self::assertSame(
+                    'Second native update',
+                    $records[0]->label
+                );
+            }
+        );
+    }
+
+    /**
+     * Verify native result cache controls after direct PDO writes.
+     *
+     * @return void
+     */
+    public function testNativeResultCacheDirectWritesAndPolicyChanges(): void {
+        $this->withCommittedMembership(
+            function (PDO $pdo, array $conditions): void {
+                $config = $GLOBALS['core']->config;
+
+                self::assertInstanceOf(
+                    OConfig::class,
+                    $config
+                );
+
+                self::assertTrue(
+                    $config->getOrmResultsCacheEnabled()
+                );
+
+                self::assertSame(
+                    'S15 original',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Direct PDO update'
+                );
+
+                /*
+			 * Legacy cached reads do not automatically detect
+			 * external database writes.
+			 */
+                self::assertSame(
+                    'S15 original',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                self::assertSame(
+                    'Direct PDO update',
+                    MembershipRecord::findOneFresh($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'After fresh read'
+                );
+
+                /*
+			 * The fresh read must not have populated the cache.
+			 */
+                self::assertSame(
+                    'After fresh read',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Fresh where value'
+                );
+
+                $records = MembershipRecord::where(
+                    $conditions,
+                    ['cache' => false]
+                );
+
+                self::assertCount(1, $records);
+                self::assertSame(
+                    'Fresh where value',
+                    $records[0]->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Fresh all value'
+                );
+
+                $records = MembershipRecord::all([
+                    'cache' => false
+                ]);
+
+                self::assertCount(1, $records);
+                self::assertSame(
+                    'Fresh all value',
+                    $records[0]->label
+                );
+
+                /*
+			 * Populate the result cache before testing
+			 * explicit invalidation.
+			 */
+                self::assertSame(
+                    'Fresh all value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Explicit invalidation value'
+                );
+
+                OModel::invalidateResultsCache();
+
+                self::assertSame(
+                    'Explicit invalidation value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $config->setOrmResultsCacheEnabled(false);
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Disabled cache first value'
+                );
+
+                self::assertSame(
+                    'Disabled cache first value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Disabled cache second value'
+                );
+
+                self::assertSame(
+                    'Disabled cache second value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $config->setOrmResultsCacheEnabled(true);
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Reenabled cache value'
+                );
+
+                self::assertSame(
+                    'Reenabled cache value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+            }
+        );
+    }
+
+    /**
+     * Verify fresh reads and result cache isolation using two
+     * independent native MariaDB connections.
+     *
+     * @return void
+     */
+    public function testNativeResultCacheIndependentConnection(): void {
+        $this->withCommittedMembership(
+            function (PDO $pdo, array $conditions): void {
+                $core = $GLOBALS['core'];
+                $config = $core->config;
+
+                $primary_container = $core->db_container;
+                $secondary_container = new ODBContainer();
+
+                $secondary_pdo = null;
+
+                self::assertSame(
+                    'S15 original',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                try {
+                    $connection = $secondary_container->getConnection(
+                        $config->getDB('driver'),
+                        $config->getDB('host'),
+                        $config->getDB('user'),
+                        $config->getDB('pass'),
+                        $config->getDB('name'),
+                        $config->getDB('charset')
+                    );
+
+                    $secondary_pdo = $connection['link'];
+
+                    self::assertNotSame(
+                        $pdo,
+                        $secondary_pdo
+                    );
+
+                    self::assertNotSame(
+                        (int) $pdo->query(
+                            'SELECT CONNECTION_ID()'
+                        )->fetchColumn(),
+                        (int) $secondary_pdo->query(
+                            'SELECT CONNECTION_ID()'
+                        )->fetchColumn()
+                    );
+
+                    self::assertSame(
+                        self::DATABASE,
+                        $secondary_pdo->query(
+                            'SELECT DATABASE()'
+                        )->fetchColumn()
+                    );
+
+                    self::assertSame(
+                        'ofw10_orm_test@localhost',
+                        $secondary_pdo->query(
+                            'SELECT CURRENT_USER()'
+                        )->fetchColumn()
+                    );
+
+                    self::assertSame(
+                        1,
+                        (int) $secondary_pdo->query(
+                            'SELECT @@autocommit'
+                        )->fetchColumn()
+                    );
+
+                    $secondary_pdo->exec(
+                        "SET time_zone = '+00:00'"
+                    );
+
+                    self::assertTrue(
+                        $secondary_pdo->beginTransaction()
+                    );
+
+                    $this->updateMembershipLabel(
+                        $secondary_pdo,
+                        $conditions,
+                        'Independent committed value'
+                    );
+
+                    self::assertTrue(
+                        $secondary_pdo->commit()
+                    );
+
+                    /*
+				 * The first connection still has its
+				 * original cached row.
+				 */
+                    self::assertSame(
+                        'S15 original',
+                        MembershipRecord::findOne($conditions)?->label
+                    );
+
+                    self::assertSame(
+                        'Independent committed value',
+                        MembershipRecord::findOneFresh($conditions)?->label
+                    );
+
+                    /*
+				 * Populate the primary connection cache again.
+				 */
+                    self::assertSame(
+                        'Independent committed value',
+                        MembershipRecord::findOne($conditions)?->label
+                    );
+
+                    $this->updateMembershipLabel(
+                        $secondary_pdo,
+                        $conditions,
+                        'Secondary connection value'
+                    );
+
+                    self::assertSame(
+                        'Independent committed value',
+                        MembershipRecord::findOne($conditions)?->label
+                    );
+
+                    /*
+				 * Switch the active ORM connection without
+				 * explicitly invalidating cached results.
+				 */
+                    $core->db_container = $secondary_container;
+
+                    self::assertSame(
+                        $secondary_pdo,
+                        ODB::getInstance()
+                    );
+
+                    self::assertSame(
+                        'Secondary connection value',
+                        MembershipRecord::findOne($conditions)?->label
+                    );
+
+                    $this->updateMembershipLabel(
+                        $secondary_pdo,
+                        $conditions,
+                        'Value after switching back'
+                    );
+
+                    $core->db_container = $primary_container;
+
+                    self::assertSame(
+                        $pdo,
+                        ODB::getInstance()
+                    );
+
+                    self::assertSame(
+                        'Value after switching back',
+                        MembershipRecord::findOne($conditions)?->label
+                    );
+                } finally {
+                    $core->db_container = $primary_container;
+
+                    try {
+                        if (
+                            $secondary_pdo !== null &&
+                            $secondary_pdo->inTransaction()
+                        ) {
+                            self::assertTrue(
+                                $secondary_pdo->rollBack()
+                            );
+                        }
+                    } finally {
+                        $secondary_container->closeAllConnections();
+                        OModel::invalidateResultsCache();
+                    }
+                }
+            }
+        );
+    }
+
+    /**
+     * Verify that transactional results cannot survive
+     * either rollback or commit in the ORM result cache.
+     *
+     * @return void
+     */
+    public function testNativeResultCacheAfterCommitAndRollback(): void {
+        $this->withCommittedMembership(
+            function (PDO $pdo, array $conditions): void {
+                /*
+			 * Populate the cache outside a transaction.
+			 */
+                self::assertSame(
+                    'S15 original',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                self::assertTrue(
+                    $pdo->beginTransaction()
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'First uncommitted value'
+                );
+
+                self::assertSame(
+                    'First uncommitted value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Second uncommitted value'
+                );
+
+                self::assertSame(
+                    'Second uncommitted value',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                self::assertTrue(
+                    $pdo->rollBack()
+                );
+
+                /*
+			 * No result obtained inside the reverted
+			 * transaction may survive in the cache.
+			 */
+                self::assertSame(
+                    'S15 original',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                self::assertTrue(
+                    $pdo->beginTransaction()
+                );
+
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Value before commit'
+                );
+
+                self::assertSame(
+                    'Value before commit',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+
+                self::assertTrue(
+                    $pdo->commit()
+                );
+
+                /*
+			 * Change the committed value before performing
+			 * another ordinary ORM read.
+			 *
+			 * This demonstrates that the transactional
+			 * result was not cached before commit.
+			 */
+                $this->updateMembershipLabel(
+                    $pdo,
+                    $conditions,
+                    'Value after commit'
+                );
+
+                self::assertSame(
+                    'Value after commit',
+                    MembershipRecord::findOne($conditions)?->label
+                );
+            }
+        );
+    }
+
+    /**
      * Execute one test against a dedicated MariaDB schema under an explicit
      * authorization flag, with an exclusive advisory lock and rollback.
      *
      * @param callable(PDO): void $test Test body using native OFW's PDO.
      * @param int $timestamp_precision Global automatic timestamp precision.
+     * @param bool $rollback_only Whether the test must run inside a rollback-only transaction.
      *
      * @return void
      *
@@ -607,11 +1239,22 @@ final class OModelMariaDbContractTest extends TestCase {
      */
     private function withAuthorizedDatabase(
         callable $test,
-        int $timestamp_precision = 0
+        int $timestamp_precision = 0,
+        bool $rollback_only = true
     ): void {
         if (getenv('OFW_ORM_S05_ENABLE') !== 'I_ALLOW_TEST_WRITES') {
             self::markTestSkipped(
                 'MariaDB acceptance requires explicit OFW_ORM_S05_ENABLE authorization.'
+            );
+        }
+
+        if (
+            !$rollback_only &&
+            getenv('OFW_ORM_S15_ENABLE_COMMITTED_FIXTURES')
+            !== 'I_ALLOW_COMMITTED_TEST_ROWS'
+        ) {
+            self::markTestSkipped(
+                'S15 acceptance requires explicit authorization for committed test fixtures.'
             );
         }
 
@@ -687,6 +1330,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
         $core_installed = false;
         $lock_acquired = false;
+        $schema_verified = false;
         $pdo = null;
 
         try {
@@ -748,13 +1392,23 @@ final class OModelMariaDbContractTest extends TestCase {
 
             $this->assertDedicatedSchema($pdo);
 
-            PluralRecord::clearResultRowsForTest();
+            $schema_verified = true;
 
-            self::assertTrue($pdo->beginTransaction());
+            OModel::invalidateResultsCache();
+
+            if ($rollback_only) {
+                self::assertTrue(
+                    $pdo->beginTransaction()
+                );
+            }
 
             $test($pdo);
 
-            self::assertTrue($pdo->rollBack());
+            if ($rollback_only) {
+                self::assertTrue(
+                    $pdo->rollBack()
+                );
+            }
 
             self::assertSame(
                 0,
@@ -779,7 +1433,13 @@ final class OModelMariaDbContractTest extends TestCase {
         } finally {
             try {
                 if ($pdo !== null && $pdo->inTransaction()) {
-                    $pdo->rollBack();
+                    self::assertTrue(
+                        $pdo->rollBack()
+                    );
+                }
+
+                if ($pdo !== null && $schema_verified) {
+                    $this->assertDedicatedSchema($pdo);
                 }
             } finally {
                 try {
@@ -791,7 +1451,7 @@ final class OModelMariaDbContractTest extends TestCase {
                 } finally {
                     if ($core_installed) {
                         $GLOBALS['core']->db_container->closeAllConnections();
-                        PluralRecord::clearResultRowsForTest();
+                        OModel::invalidateResultsCache();
                     }
 
                     if ($had_core) {
