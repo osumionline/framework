@@ -444,7 +444,7 @@ abstract class OModel {
     int $precision
   ): string {
     $date = is_string($value)
-      ? self::parseDateTimeValue($value, $precision)
+      ? OTimestampPrecision::parseDateTimeValue($value, $precision)
       : null;
 
     if ($date === null) {
@@ -1194,7 +1194,7 @@ abstract class OModel {
         case OField::DATE:
           if (
             !is_string($value) ||
-            self::parseTemporalValue(
+            OTimestampPrecision::parseTemporalValue(
               $value,
               'Y-m-d'
             ) === null
@@ -1213,7 +1213,7 @@ abstract class OModel {
           );
 
           $date = is_string($value)
-            ? self::parseDateTimeValue($value, $timestamp_precision)
+            ? OTimestampPrecision::parseDateTimeValue($value, $timestamp_precision)
             : null;
 
           if ($date === null) {
@@ -2330,8 +2330,8 @@ abstract class OModel {
       }
 
       $date = $field_schema['type'] === OField::DATE
-        ? self::parseTemporalValue($value, 'Y-m-d')
-        : self::parseDateTimeValue(
+        ? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+        : OTimestampPrecision::parseDateTimeValue(
           $value,
           self::resolveTimestampPrecision(
             $schema,
@@ -2751,94 +2751,5 @@ abstract class OModel {
       $field_type === OField::DATETIME &&
       $default === OField::CURRENT_TIMESTAMP
     );
-  }
-
-  /**
-   * Parse a DATETIME value without losing fractional-second information.
-   *
-   * Missing fractional digits are treated as zeros. Additional digits are
-   * accepted only when they are zeros and therefore exactly representable
-   * at the requested precision.
-   *
-   * @param string $value DATETIME value.
-   * @param int $precision Effective fractional-second precision.
-   *
-   * @return DateTimeImmutable|null Parsed value, or null when invalid.
-   */
-  private static function parseDateTimeValue(
-    string $value,
-    int $precision
-  ): ?DateTimeImmutable {
-    if (strlen($value) === 19) {
-      return self::parseTemporalValue($value, 'Y-m-d H:i:s');
-    }
-
-    if (
-      preg_match(
-        '/\A([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?\z/',
-        $value,
-        $matches
-      ) !== 1
-    ) {
-      return null;
-    }
-
-    $fraction = $matches[2] ?? '';
-
-    if (
-      strlen($fraction) > $precision &&
-      trim(substr($fraction, $precision), '0') !== ''
-    ) {
-      return null;
-    }
-
-    return self::parseTemporalValue(
-      $matches[1] . '.' . str_pad($fraction, 6, '0'),
-      'Y-m-d H:i:s.u'
-    );
-  }
-
-  /**
-   * Parse a temporal ORM value using an exact format.
-   *
-   * @param string $value Temporal value.
-   * @param string $format Expected PHP date format.
-   *
-   * @return DateTimeImmutable|null Parsed value, or null when invalid.
-   */
-  private static function parseTemporalValue(
-    string $value,
-    string $format
-  ): ?DateTimeImmutable {
-    if (str_contains($value, "\0")) {
-      return null;
-    }
-
-    $date = DateTimeImmutable::createFromFormat(
-      '!' . $format,
-      $value
-    );
-
-    if ($date === false) {
-      return null;
-    }
-
-    $errors = DateTimeImmutable::getLastErrors();
-
-    if (
-      $errors !== false &&
-      (
-        $errors['warning_count'] > 0 ||
-        $errors['error_count'] > 0
-      )
-    ) {
-      return null;
-    }
-
-    if ($date->format($format) !== $value) {
-      return null;
-    }
-
-    return $date;
   }
 }

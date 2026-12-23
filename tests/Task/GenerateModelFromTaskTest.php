@@ -9,6 +9,7 @@ use Osumi\OsumiFramework\Core\OTranslate;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\Task\GenerateModelFromTask;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class GenerateModelFromTaskTest extends TestCase {
@@ -118,6 +119,7 @@ final class GenerateModelFromTaskTest extends TestCase {
             $definition,
             JSON_PRETTY_PRINT |
                 JSON_UNESCAPED_SLASHES |
+                JSON_PRESERVE_ZERO_FRACTION |
                 JSON_THROW_ON_ERROR
         );
 
@@ -903,5 +905,442 @@ final class GenerateModelFromTaskTest extends TestCase {
             '`joined_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP',
             $sql
         );
+    }
+
+    /**
+     * Verify generation of regular and automatic timestamps with
+     * explicit, inherited and omitted precision definitions.
+     *
+     * @return void
+     */
+    public function testGeneratesTimestampPrecisionDefinition(): void {
+        $file = $this->writeDefinition([
+            'model' => [
+                [
+                    'name' => 'generated_json_timestamp_precision_for_test',
+                    'fields' => [
+                        [
+                            'name' => 'id',
+                            'decorator' => 'OPK'
+                        ],
+                        [
+                            'name' => 'occurred_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME',
+                            'timestamp_precision' => 6,
+                            'default' => '2026-12-23 10:34:12.123456'
+                        ],
+                        [
+                            'name' => 'processed_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME',
+                            'timestamp_precision' => 3,
+                            'default' => '2026-12-23 10:34:12.123000'
+                        ],
+                        [
+                            'name' => 'received_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME',
+                            'nullable' => false,
+                            'timestamp_precision' => 3,
+                            'default' => OField::CURRENT_TIMESTAMP
+                        ],
+                        [
+                            'name' => 'legacy_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME',
+                            'timestamp_precision' => 0
+                        ],
+                        [
+                            'name' => 'explicit_null_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME',
+                            'timestamp_precision' => null
+                        ],
+                        [
+                            'name' => 'omitted_at',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DATETIME'
+                        ],
+                        [
+                            'name' => 'created_at',
+                            'decorator' => 'OCreatedAt',
+                            'timestamp_precision' => 0
+                        ],
+                        [
+                            'name' => 'updated_at',
+                            'decorator' => 'OUpdatedAt',
+                            'timestamp_precision' => null
+                        ],
+                        [
+                            'name' => 'deleted_at',
+                            'decorator' => 'ODeletedAt'
+                        ],
+                        [
+                            'name' => 'amount',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'type' => 'OField::DECIMAL',
+                            'precision' => 12,
+                            'scale' => 4,
+                            'default' => '12.3400'
+                        ]
+                    ],
+                    'refs' => []
+                ]
+            ]
+        ]);
+
+        $this->runGenerator($file);
+
+        $generated_path = $this->project->getPath(
+            'src/Model/GeneratedJsonTimestampPrecisionForTest.php'
+        );
+
+        self::assertFileExists($generated_path);
+
+        require_once $generated_path;
+
+        $class_name =
+            'Osumi\\OsumiFramework\\App\\Model\\'
+            . 'GeneratedJsonTimestampPrecisionForTest';
+
+        $model = new $class_name();
+
+        $config = $GLOBALS['core']->config;
+
+        foreach (range(0, 6) as $global_precision) {
+            $config->setOrmTimestampPrecision(
+                $global_precision
+            );
+
+            $fields = $model->getModel()['fields'];
+
+            $expected = [
+                'occurred_at' => 6,
+                'processed_at' => 3,
+                'received_at' => 3,
+                'legacy_at' => 0,
+                'explicit_null_at' => 0,
+                'omitted_at' => 0,
+                'created_at' => 0,
+                'updated_at' => $global_precision,
+                'deleted_at' => $global_precision
+            ];
+
+            foreach ($expected as $name => $precision) {
+                self::assertSame(
+                    $precision,
+                    $fields[$name]['timestamp_precision'],
+                    "Unexpected timestamp precision for {$name}."
+                );
+            }
+
+            self::assertSame(
+                '2026-12-23 10:34:12.123456',
+                $fields['occurred_at']['default']
+            );
+
+            self::assertSame(
+                '2026-12-23 10:34:12.123',
+                $fields['processed_at']['default']
+            );
+
+            self::assertSame(
+                OField::CURRENT_TIMESTAMP,
+                $fields['received_at']['default']
+            );
+
+            self::assertSame(12, $fields['amount']['precision']);
+            self::assertSame(4, $fields['amount']['scale']);
+
+            $sql = $model->toSQL();
+
+            $automatic_type = $global_precision === 0
+                ? 'DATETIME'
+                : "DATETIME({$global_precision})";
+
+            self::assertStringContainsString(
+                "`occurred_at` DATETIME(6) DEFAULT '2026-12-23 10:34:12.123456'",
+                $sql
+            );
+
+            self::assertStringContainsString(
+                "`processed_at` DATETIME(3) DEFAULT '2026-12-23 10:34:12.123'",
+                $sql
+            );
+
+            self::assertStringContainsString(
+                '`received_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)',
+                $sql
+            );
+
+            self::assertStringNotContainsString(
+                '`created_at` DATETIME(',
+                $sql
+            );
+
+            self::assertMatchesRegularExpression(
+                '/`updated_at` '
+                    . preg_quote($automatic_type, '/')
+                    . '(?=[\s,])/',
+                $sql
+            );
+
+            self::assertMatchesRegularExpression(
+                '/`deleted_at` '
+                    . preg_quote($automatic_type, '/')
+                    . '(?=[\s,])/',
+                $sql
+            );
+
+            self::assertStringContainsString(
+                '`amount` DECIMAL(12,4)',
+                $sql
+            );
+        }
+    }
+
+    /**
+     * Verify that invalid timestamp definitions are rejected before
+     * generating any model files.
+     *
+     * @param array<string, mixed> $invalid_field Invalid field definition.
+     * @param string $expected_message Expected validation error fragment.
+     *
+     * @return void
+     */
+    #[DataProvider('invalidTimestampDefinitionProvider')]
+    public function testRejectsInvalidTimestampDefinitions(
+        array $invalid_field,
+        string $expected_message
+    ): void {
+        $base_fields = [
+            [
+                'name' => 'id',
+                'decorator' => 'OPK'
+            ],
+            [
+                'name' => 'created_at',
+                'decorator' => 'OCreatedAt'
+            ],
+            [
+                'name' => 'updated_at',
+                'decorator' => 'OUpdatedAt'
+            ]
+        ];
+
+        $file = $this->writeDefinition([
+            'model' => [
+                [
+                    'name' => 'valid_timestamp_document_first',
+                    'fields' => $base_fields,
+                    'refs' => []
+                ],
+                [
+                    'name' => 'invalid_timestamp_document_second',
+                    'fields' => [
+                        ...$base_fields,
+                        $invalid_field
+                    ],
+                    'refs' => []
+                ]
+            ]
+        ]);
+
+        try {
+            $this->runGenerator($file);
+
+            self::fail(
+                'Invalid timestamp definition was expected to be rejected.'
+            );
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString(
+                $expected_message,
+                $e->getMessage()
+            );
+
+            self::assertFileDoesNotExist(
+                $this->project->getPath(
+                    'src/Model/ValidTimestampDocumentFirst.php'
+                )
+            );
+
+            self::assertFileDoesNotExist(
+                $this->project->getPath(
+                    'src/Model/InvalidTimestampDocumentSecond.php'
+                )
+            );
+        }
+    }
+
+    /**
+     * Provide invalid timestamp precision and DATETIME default definitions.
+     *
+     * @return array<string, array{
+     *     array<string, mixed>,
+     *     string
+     * }>
+     */
+    public static function invalidTimestampDefinitionProvider(): array {
+        $datetime = [
+            'name' => 'invalid',
+            'decorator' => 'OField',
+            'attribute_type' => 'string',
+            'type' => 'OField::DATETIME'
+        ];
+
+        $precision_message =
+            'timestamp_precision must be null or an integer between 0 and 6';
+
+        $type_message =
+            'Timestamp precision can only be defined for DATETIME';
+
+        $default_message =
+            'DATETIME default for field';
+
+        $cases = [];
+
+        foreach (
+            [
+                'negative' => -1,
+                'too large' => 7,
+                'numeric string' => '3',
+                'float' => 3.0,
+                'boolean' => true,
+                'array' => [3]
+            ] as $name => $precision
+        ) {
+            $cases['precision: ' . $name] = [
+                [
+                    ...$datetime,
+                    'timestamp_precision' => $precision
+                ],
+                $precision_message
+            ];
+        }
+
+        foreach (['OCreatedAt', 'OUpdatedAt', 'ODeletedAt'] as $decorator) {
+            $cases['automatic precision: ' . $decorator] = [
+                [
+                    'name' => 'invalid',
+                    'decorator' => $decorator,
+                    'timestamp_precision' => 7
+                ],
+                $precision_message
+            ];
+        }
+
+        foreach (
+            [
+                'OField::TEXT' => 'string',
+                'OField::DATE' => 'string',
+                'OField::DECIMAL' => 'string',
+                'OField::NUMBER' => 'int'
+            ] as $type => $attribute_type
+        ) {
+            $cases['unsupported type: ' . $type] = [
+                [
+                    'name' => 'invalid',
+                    'decorator' => 'OField',
+                    'attribute_type' => $attribute_type,
+                    'type' => $type,
+                    'timestamp_precision' => 3
+                ],
+                $type_message
+            ];
+        }
+
+        $cases['null precision on non-DATETIME'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'attribute_type' => 'string',
+                'type' => 'OField::TEXT',
+                'timestamp_precision' => null
+            ],
+            $type_message
+        ];
+
+        $cases['precision on primary key'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OPK',
+                'type' => 'OField::DATETIME',
+                'incr' => false,
+                'timestamp_precision' => 0
+            ],
+            "unsupported property 'timestamp_precision'"
+        ];
+
+        $invalid_defaults = [
+            'fractional information loss' => [
+                '2026-12-23 10:34:12.123456',
+                3
+            ],
+            'fractional value at second precision' => [
+                '2026-12-23 10:34:12.001',
+                0
+            ],
+            'fractional value with null precision' => [
+                '2026-12-23 10:34:12.001',
+                null
+            ],
+            'excess fractional digits' => [
+                '2026-12-23 10:34:12.1234560',
+                6
+            ],
+            'invalid calendar date' => [
+                '2026-02-30 10:34:12.123',
+                3
+            ],
+            'invalid time' => [
+                '2026-12-23 25:34:12.000',
+                3
+            ],
+            'date without time' => [
+                '2026-12-23',
+                3
+            ],
+            'numeric default' => [
+                123,
+                3
+            ],
+            'boolean default' => [
+                true,
+                3
+            ],
+            'raw SQL expression' => [
+                'CURRENT_TIMESTAMP(3)',
+                3
+            ]
+        ];
+
+        foreach ($invalid_defaults as $name => [$default, $precision]) {
+            $cases['default: ' . $name] = [
+                [
+                    ...$datetime,
+                    'timestamp_precision' => $precision,
+                    'default' => $default
+                ],
+                $default_message
+            ];
+        }
+
+        $cases['fractional default with omitted precision'] = [
+            [
+                ...$datetime,
+                'default' => '2026-12-23 10:34:12.001'
+            ],
+            $default_message
+        ];
+
+        return $cases;
     }
 }

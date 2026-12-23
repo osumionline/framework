@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\ORM;
 
+use DateTimeImmutable;
 use DateTimeInterface;
 use InvalidArgumentException;
 
@@ -70,5 +71,101 @@ final class OTimestampPrecision {
                 0,
                 $precision
             );
+    }
+
+    /**
+     * Parse a DATETIME value without losing fractional-second information.
+     *
+     * Missing fractional digits are treated as zeros. Additional digits are
+     * accepted only when they are zeros and therefore exactly representable
+     * at the requested precision.
+     *
+     * @param string $value DATETIME value.
+     * @param int $precision Effective fractional-second precision.
+     *
+     * @return DateTimeImmutable|null Parsed value, or null when invalid.
+     *
+     * @throws InvalidArgumentException If the precision is invalid.
+     */
+    public static function parseDateTimeValue(
+        string $value,
+        int $precision
+    ): ?DateTimeImmutable {
+        self::assertValid($precision);
+
+        if (strlen($value) === 19) {
+            return self::parseTemporalValue(
+                $value,
+                'Y-m-d H:i:s'
+            );
+        }
+
+        if (
+            preg_match(
+                '/\A([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?\z/',
+                $value,
+                $matches
+            ) !== 1
+        ) {
+            return null;
+        }
+
+        $fraction = $matches[2] ?? '';
+
+        if (
+            strlen($fraction) > $precision &&
+            trim(substr($fraction, $precision), '0') !== ''
+        ) {
+            return null;
+        }
+
+        return self::parseTemporalValue(
+            $matches[1] . '.' . str_pad($fraction, 6, '0'),
+            'Y-m-d H:i:s.u'
+        );
+    }
+
+    /**
+     * Parse a temporal ORM value using an exact format.
+     *
+     * @param string $value Temporal value.
+     * @param string $format Expected PHP date format.
+     *
+     * @return DateTimeImmutable|null Parsed value, or null when invalid.
+     */
+    public static function parseTemporalValue(
+        string $value,
+        string $format
+    ): ?DateTimeImmutable {
+        if (str_contains($value, "\0")) {
+            return null;
+        }
+
+        $date = DateTimeImmutable::createFromFormat(
+            '!' . $format,
+            $value
+        );
+
+        if ($date === false) {
+            return null;
+        }
+
+        $errors = DateTimeImmutable::getLastErrors();
+
+        if (
+            $errors !== false &&
+            (
+                $errors['warning_count'] > 0 ||
+                $errors['error_count'] > 0
+            )
+        ) {
+            return null;
+        }
+
+        if ($date->format($format) !== $value) {
+            return null;
+        }
+
+        return $date;
     }
 }

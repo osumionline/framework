@@ -8,6 +8,7 @@ use Osumi\OsumiFramework\Core\OTask;
 use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 
 /**
  * Generates all model files from a JSON file.
@@ -102,6 +103,76 @@ class GenerateModelFromTask extends OTask {
   }
 
   /**
+   * Validate timestamp precision and literal DATETIME defaults.
+   *
+   * Automatic timestamp decorators inherit the global ORM precision when
+   * timestamp_precision is omitted or null. Regular DATETIME fields use
+   * second precision in both cases.
+   *
+   * @param array<string, mixed> $field Field definition.
+   *
+   * @return void
+   *
+   * @throws \InvalidArgumentException If the precision or default is invalid.
+   */
+  private function validateTimestampField(array $field): void {
+    $field_type = $field['type'] ?? null;
+
+    $timestamp_precision = $field['timestamp_precision'] ?? null;
+
+    if (array_key_exists('timestamp_precision', $field)) {
+      if (
+        $field['decorator'] === 'OField' &&
+        $field_type !== 'OField::DATETIME'
+      ) {
+        throw new \InvalidArgumentException(
+          "Timestamp precision can only be defined for DATETIME "
+            . "or automatic timestamp field '{$field['name']}'."
+        );
+      }
+
+      if (
+        $timestamp_precision !== null &&
+        (
+          !is_int($timestamp_precision) ||
+          $timestamp_precision < OTimestampPrecision::MIN_PRECISION ||
+          $timestamp_precision > OTimestampPrecision::MAX_PRECISION
+        )
+      ) {
+        throw new \InvalidArgumentException(
+          "Field '{$field['name']}' timestamp_precision "
+            . 'must be null or an integer between 0 and 6.'
+        );
+      }
+    }
+
+    if (
+      $field_type !== 'OField::DATETIME' ||
+      !isset($field['default']) ||
+      $field['default'] === OField::CURRENT_TIMESTAMP
+    ) {
+      return;
+    }
+
+    $effective_precision = $timestamp_precision
+      ?? OTimestampPrecision::DEFAULT_PRECISION;
+
+    if (
+      !is_string($field['default']) ||
+      OTimestampPrecision::parseDateTimeValue(
+        $field['default'],
+        $effective_precision
+      ) === null
+    ) {
+      throw new \InvalidArgumentException(
+        "DATETIME default for field '{$field['name']}' "
+          . 'must be a valid date and time representable '
+          . "at precision {$effective_precision}."
+      );
+    }
+  }
+
+  /**
    * Validate a model field definition.
    *
    * @param array<array-key, mixed> $field Field definition to validate.
@@ -166,14 +237,16 @@ class GenerateModelFromTask extends OTask {
         'visible',
         'ref',
         'precision',
-        'scale'
+        'scale',
+        'timestamp_precision'
       ],
       'OCreatedAt',
       'OUpdatedAt',
       'ODeletedAt' => [
         'name',
         'decorator',
-        'comment'
+        'comment',
+        'timestamp_precision'
       ]
     };
 
@@ -272,6 +345,7 @@ class GenerateModelFromTask extends OTask {
 
     $field_type = $field['type']
       ?? null;
+    $this->validateTimestampField($field);
 
     if (
       array_key_exists(
@@ -666,6 +740,7 @@ class GenerateModelFromTask extends OTask {
    *         comment?: string,
    *         precision?: int,
    *         scale?: int,
+   *         timestamp_precision?: int|null,
    *         visible?: bool,
    *         ref?: string,
    *         incr?: bool
