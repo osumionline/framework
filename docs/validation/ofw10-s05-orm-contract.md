@@ -121,19 +121,25 @@ The maintainer confirmed the following results on Debian:
 This acceptance covers the C1.1 model identity and physical
 table mapping contract.
 
-It does not establish complete acceptance of all future ORM
-features or transaction and cache consistency guarantees.
+It does not establish complete acceptance of all future
+ORM features.
+
+Configurable timestamp precision was subsequently
+implemented and validated in
+[S01](ofw10-s01-orm-timestamp-precision.md).
+
+Broader result cache consistency was subsequently
+implemented and functionally validated in
+[S15](ofw10-s15-orm-results-cache.md).
 
 The following concerns remain separate development blocks:
 
-- Configurable timestamp precision.
 - Additional SQL field types.
 - Generated and read-only columns.
 - Shared transaction coordination.
-- Broader result cache consistency.
 
-The native MariaDB integration environment will be reused
-for subsequent ORM acceptance tests.
+The native MariaDB integration environment will continue
+to be reused for subsequent ORM acceptance tests.
 
 ## Conclusion
 

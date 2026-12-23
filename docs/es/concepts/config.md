@@ -79,6 +79,43 @@ de segundos salvo que indiquen otra precisión explícitamente.
 La modificación de esta configuración no altera las columnas
 existentes de la base de datos.
 
+#### Caché de resultados
+
+Desde Osumi Framework 10 es posible controlar la caché
+de resultados del ORM:
+
+```json
+{
+    "orm": {
+        "results_cache_enabled": true,
+        "results_cache_max_entries": 128,
+        "results_cache_max_entry_bytes": 65536
+    }
+}
+```
+
+| Opción | Valor predeterminado | Descripción |
+| ------ | -------------------: | ----------- |
+| `results_cache_enabled` | `true` | Habilita la caché de resultados. |
+| `results_cache_max_entries` | `128` | Número máximo de resultados de consultas almacenados. |
+| `results_cache_max_entry_bytes` | `65536` | Tamaño máximo estimado de cada entrada, en bytes. |
+
+La primera opción debe ser un booleano y las dos
+restantes deben ser números enteros positivos.
+
+Al alcanzar el número máximo de entradas se descartan
+las más antiguas mediante una política FIFO.
+
+Los resultados que superen el tamaño máximo estimado
+se devuelven normalmente sin almacenarse en la caché.
+
+Estos límites no representan un límite absoluto de
+memoria del proceso PHP.
+
+Las modificaciones de estas opciones desde `OConfig`
+invalidan los resultados previamente almacenados en
+la caché, sin afectar a los metadatos de los modelos.
+
 ### Logging (`log`)
 
 ```json

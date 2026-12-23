@@ -76,6 +76,65 @@ Retreive data using static methods:
   }
 ```
 
+### Result Cache
+
+The ORM can cache query results returned by `findOne()`,
+`where()` and `all()`.
+
+Result caching is enabled by default, is local to the
+PHP process and has configurable limits.
+
+Results are hydrated into new model instances on each
+retrieval.
+
+To execute queries without reading from or populating
+the result cache:
+
+```php
+$user = User::findOneFresh(['id' => 1]);
+
+$users = User::where(
+    ['active' => true],
+    ['cache' => false]
+);
+
+$users = User::all(['cache' => false]);
+```
+
+These queries also invalidate previously cached
+result rows.
+
+Explicit invalidation is available:
+
+```php
+use Osumi\OsumiFramework\ORM\OModel;
+
+OModel::invalidateResultsCache();
+```
+
+The result cache is invalidated when changes to the
+connection, framework context or configuration object
+are detected.
+
+ORM write operations also invalidate cached results.
+
+When the ORM detects an active transaction, it neither
+reads from nor populates the result cache.
+
+Writes performed through direct SQL, other connections
+or other processes may require explicit invalidation
+or fresh queries.
+
+The cache does not provide cross-process synchronization.
+Fresh queries remain subject to the database transaction
+isolation level.
+
+Applications requiring globally disabled result caching
+can set `orm.results_cache_enabled` to `false`.
+
+Disabling result caching does not disable model
+metadata caching.
+
 ### Saving and Updating
 
 The `save()` method automatically detects if a record is new or existing based on the PK.

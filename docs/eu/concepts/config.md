@@ -63,6 +63,43 @@ adierazten ez bada.
 Konfigurazio hau aldatzeak ez ditu datu-basean dauden
 zutabeak automatikoki aldatzen.
 
+#### Emaitzen cachea
+
+Osumi Framework 10 bertsiotik aurrera, ORMaren emaitzen
+cachea konfigura daiteke:
+
+```json
+{
+    "orm": {
+        "results_cache_enabled": true,
+        "results_cache_max_entries": 128,
+        "results_cache_max_entry_bytes": 65536
+    }
+}
+```
+
+| Aukera | Balio lehenetsia | Deskribapena |
+| ------ | ----------------: | ------------ |
+| `results_cache_enabled` | `true` | Emaitzen cachea gaitzen du. |
+| `results_cache_max_entries` | `128` | Cachean gordetako kontsulta-emaitzen gehieneko kopurua. |
+| `results_cache_max_entry_bytes` | `65536` | Sarrera bakoitzaren gehieneko tamaina estimatua, bytetan. |
+
+Lehen aukerak balio boolearra izan behar du.
+Beste biek zenbaki oso positiboak izan behar dute.
+
+Gehieneko sarrera kopurura iristean, sarrera zaharrenak
+ezabatzen dira FIFO politika erabiliz.
+
+Gehieneko tamaina estimatua gainditzen duten emaitzak
+normaltasunez itzultzen dira, cachean gorde gabe.
+
+Muga hauek ez dute PHP prozesuaren memoria-muga
+absoluturik ezartzen.
+
+Aukera hauek `OConfig` bidez aldatzeak aurretik
+cachean gordetako emaitzak baliogabetzen ditu,
+modeloaren metadatuei eragin gabe.
+
 ### Datu-basea (`db`)
 
 ```json

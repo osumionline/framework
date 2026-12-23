@@ -76,6 +76,69 @@ Datuak metodo estatikoak erabiliz berreskuratzea:
   }
 ```
 
+### Emaitzen cachea
+
+ORMak `findOne()`, `where()` eta `all()` metodoen bidez
+lortutako kontsulta-emaitzak cachean gorde ditzake.
+
+Emaitzen cachea lehenespenez gaituta dago, PHP prozesu
+bakoitzari dagokio eta muga konfiguragarriak ditu.
+
+Berreskuratze bakoitzean modeloaren instantzia berriak
+sortzen dira.
+
+Cacheko emaitzak erabili gabe eta emaitza berriak
+cachean gorde gabe kontsultak egiteko:
+
+```php
+$user = User::findOneFresh(['id' => 1]);
+
+$users = User::where(
+    ['active' => true],
+    ['cache' => false]
+);
+
+$users = User::all(['cache' => false]);
+```
+
+Kontsulta hauek aurretik cachean gordetako emaitzak
+ere baliogabetzen dituzte.
+
+Cachea esplizituki baliogabetu daiteke:
+
+```php
+use Osumi\OsumiFramework\ORM\OModel;
+
+OModel::invalidateResultsCache();
+```
+
+Konexioan, frameworkaren testuinguruan edo konfigurazio
+objektuan aldaketak hautematen direnean, emaitzen cachea
+baliogabetzen da.
+
+ORMaren idazketa-eragiketek ere cacheko emaitzak
+baliogabetzen dituzte.
+
+ORMak transakzio aktibo bat hautematen duenean, ez ditu
+cacheko emaitzak erabiltzen eta ez du emaitzarik gordetzen.
+
+SQL zuzenaren, beste konexio batzuen edo beste prozesu
+batzuen bidez egindako idazketek cachea esplizituki
+baliogabetzea edo cacherik gabeko kontsultak behar
+ditzakete.
+
+Cacheak ez du prozesuen arteko sinkronizaziorik eskaintzen.
+
+Cacherik gabeko kontsultek datu-baseko transakzioaren
+isolamendu-maila errespetatzen dute.
+
+Emaitzen cachea globalki desgaitzeko,
+`orm.results_cache_enabled` aukera `false` balioarekin
+konfigura daiteke.
+
+Emaitzen cachea desgaitzeak ez du modeloaren
+metadatuen cachea desgaitzen.
+
 ### Gordetzea eta eguneratzea
 
 `save()` metodoak automatikoki detektatzen du erregistro bat berria edo lehendik dagoen PK-an oinarrituta.

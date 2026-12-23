@@ -61,6 +61,43 @@ unless another precision is explicitly declared.
 Changing this configuration does not alter existing
 database columns.
 
+#### Result Cache
+
+Since Osumi Framework 10, ORM result caching can be
+configured:
+
+```json
+{
+    "orm": {
+        "results_cache_enabled": true,
+        "results_cache_max_entries": 128,
+        "results_cache_max_entry_bytes": 65536
+    }
+}
+```
+
+| Option | Default value | Description |
+| ------ | ------------: | ----------- |
+| `results_cache_enabled` | `true` | Enables result caching. |
+| `results_cache_max_entries` | `128` | Maximum number of cached query results. |
+| `results_cache_max_entry_bytes` | `65536` | Maximum estimated size of each entry, in bytes. |
+
+The first option must be a boolean. The remaining
+options must be positive integers.
+
+When the maximum number of entries is reached, the
+oldest entries are discarded using FIFO eviction.
+
+Results exceeding the estimated entry size limit are
+returned normally without being cached.
+
+These limits do not establish an absolute PHP process
+memory limit.
+
+Changing these settings through `OConfig` invalidates
+previously cached result rows without affecting model
+metadata caches.
+
 ### Database (`db`)
 
 ```json

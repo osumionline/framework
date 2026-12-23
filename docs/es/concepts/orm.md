@@ -76,6 +76,66 @@ Recuperación de datos mediante métodos estáticos:
   }
 ```
 
+### Caché de resultados
+
+El ORM puede almacenar los resultados de las consultas
+realizadas mediante `findOne()`, `where()` y `all()`.
+
+Esta caché está habilitada por defecto, es local al
+proceso PHP y tiene límites configurables.
+
+Los resultados se convierten en nuevas instancias
+de los modelos en cada recuperación.
+
+Para realizar una consulta sin utilizar ni alimentar
+la caché:
+
+```php
+$user = User::findOneFresh(['id' => 1]);
+
+$users = User::where(
+    ['active' => true],
+    ['cache' => false]
+);
+
+$users = User::all(['cache' => false]);
+```
+
+Estas consultas también invalidan los resultados
+previamente almacenados en la caché.
+
+Es posible realizar una invalidación explícita:
+
+```php
+use Osumi\OsumiFramework\ORM\OModel;
+
+OModel::invalidateResultsCache();
+```
+
+La caché se invalida al detectar cambios de conexión,
+contexto del framework u objeto de configuración.
+
+Las operaciones de escritura del ORM también invalidan
+los resultados almacenados.
+
+Cuando el ORM detecta una transacción activa, no utiliza
+ni alimenta la caché.
+
+Las escrituras realizadas mediante SQL directo, otras
+conexiones u otros procesos pueden requerir una
+invalidación explícita o una consulta sin caché.
+
+La caché no implementa sincronización entre procesos.
+Las consultas sin caché siguen respetando el nivel de
+aislamiento de la transacción de la base de datos.
+
+Para aplicaciones que requieran deshabilitar esta
+funcionalidad globalmente, se puede establecer
+`orm.results_cache_enabled` a `false`.
+
+Deshabilitar la caché de resultados no deshabilita la
+caché de metadatos de los modelos.
+
 ### Guardado y actualización
 
 El método `save()` detecta automáticamente si un registro es nuevo o existente según la clave primaria.
