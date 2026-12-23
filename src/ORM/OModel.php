@@ -682,6 +682,17 @@ abstract class OModel {
   }
 
   /**
+   * Obtain the current instant for ORM-managed timestamp values.
+   *
+   * The PHP default timezone is used, as in the previous date() calls.
+   *
+   * @return DateTimeImmutable Current instant including microseconds.
+   */
+  protected function getOrmTimestampNow(): DateTimeImmutable {
+    return new DateTimeImmutable();
+  }
+
+  /**
    * Apply configured default values to a new model instance.
    *
    * Defaults are applied only when the current field value is null. Automatic
@@ -695,6 +706,7 @@ abstract class OModel {
    */
   protected function applyDefaults(): void {
     $schema = self::$schema_cache[static::class];
+    $instant = null;
 
     foreach ($schema['fields'] as $field_name => $field) {
       if (
@@ -717,8 +729,15 @@ abstract class OModel {
           $field['default']
         )
       ) {
-        $this->$field_name = date(
-          'Y-m-d H:i:s'
+        $instant ??= $this->getOrmTimestampNow();
+
+        $this->$field_name = OTimestampPrecision::format(
+          $instant,
+          self::resolveTimestampPrecision(
+            $schema,
+            $field_name,
+            self::getConfiguredTimestampPrecision()
+          )
         );
 
         continue;
@@ -1004,6 +1023,7 @@ abstract class OModel {
   protected function validate(): void {
     $schema = self::$schema_cache[static::class];
     $fields = $schema['fields'];
+    $default_precision = self::getConfiguredTimestampPrecision();
 
     foreach ($fields as $field_name => $field) {
       $value = $this->$field_name;
@@ -1105,15 +1125,25 @@ abstract class OModel {
           break;
 
         case OField::DATETIME:
+          $timestamp_precision = self::resolveTimestampPrecision(
+            $schema,
+            $field_name,
+            $default_precision
+          );
+
           if (
             !is_string($value) ||
-            self::parseTemporalValue(
+            self::parseDateTimeValue(
               $value,
-              'Y-m-d H:i:s'
+              $timestamp_precision
             ) === null
           ) {
+            $format = $timestamp_precision === 0
+              ? 'Y-m-d H:i:s'
+              : "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+
             throw new Exception(
-              "The '{$field_name}' field must be in a valid date and time format (Y-m-d H:i:s)."
+              "The '{$field_name}' field must be in a valid date and time format ({$format})."
             );
           }
           break;
@@ -1885,12 +1915,19 @@ abstract class OModel {
         $params[":{$field_name}"] = $this->$field_name;
       }
 
+      $instant = $this->getOrmTimestampNow();
+      $default_precision = self::getConfiguredTimestampPrecision();
       $created_at_value = null;
       $updated_at_value = null;
       if ($schema['created_at'] !== null) {
         $created_at_field = $schema['created_at'];
-        $created_at_value = date(
-          'Y-m-d H:i:s'
+        $created_at_value = OTimestampPrecision::format(
+          $instant,
+          self::resolveTimestampPrecision(
+            $schema,
+            $created_at_field,
+            $default_precision
+          )
         );
 
         $params[":{$created_at_field}"] = $created_at_value;
@@ -1898,8 +1935,13 @@ abstract class OModel {
 
       if ($schema['updated_at'] !== null) {
         $updated_at_field = $schema['updated_at'];
-        $updated_at_value = date(
-          'Y-m-d H:i:s'
+        $updated_at_value = OTimestampPrecision::format(
+          $instant,
+          self::resolveTimestampPrecision(
+            $schema,
+            $updated_at_field,
+            $default_precision
+          )
         );
 
         $params[":{$updated_at_field}"] = $updated_at_value;
@@ -1986,8 +2028,13 @@ abstract class OModel {
 
     $updated_at_value = null;
     if ($updated_at_field !== null) {
-      $updated_at_value = date(
-        'Y-m-d H:i:s'
+      $updated_at_value = OTimestampPrecision::format(
+        $this->getOrmTimestampNow(),
+        self::resolveTimestampPrecision(
+          $schema,
+          $updated_at_field,
+          self::getConfiguredTimestampPrecision()
+        )
       );
 
       $updates[] = "`{$updated_at_field}` = :{$updated_at_field}";
@@ -2060,8 +2107,13 @@ abstract class OModel {
 
     if ($schema['deleted_at'] !== null) {
       $deleted_at_field = $schema['deleted_at'];
-      $deleted_at_value = date(
-        'Y-m-d H:i:s'
+      $deleted_at_value = OTimestampPrecision::format(
+        $this->getOrmTimestampNow(),
+        self::resolveTimestampPrecision(
+          $schema,
+          $deleted_at_field,
+          self::getConfiguredTimestampPrecision()
+        )
       );
 
       $sql = "UPDATE `{$table_name}` SET "
@@ -2194,14 +2246,16 @@ abstract class OModel {
         );
       }
 
-      $input_format = $field_schema['type'] === OField::DATE
-        ? 'Y-m-d'
-        : 'Y-m-d H:i:s';
-
-      $date = self::parseTemporalValue(
-        $value,
-        $input_format
-      );
+      $date = $field_schema['type'] === OField::DATE
+        ? self::parseTemporalValue($value, 'Y-m-d')
+        : self::parseDateTimeValue(
+          $value,
+          self::resolveTimestampPrecision(
+            $schema,
+            $field,
+            self::getConfiguredTimestampPrecision()
+          )
+        );
 
       if ($date === null) {
         throw new \UnexpectedValueException(
@@ -2588,6 +2642,51 @@ abstract class OModel {
     return (
       $field_type === OField::DATETIME &&
       $default === OField::CURRENT_TIMESTAMP
+    );
+  }
+
+  /**
+   * Parse a DATETIME value without losing fractional-second information.
+   *
+   * Missing fractional digits are treated as zeros. Additional digits are
+   * accepted only when they are zeros and therefore exactly representable
+   * at the requested precision.
+   *
+   * @param string $value DATETIME value.
+   * @param int $precision Effective fractional-second precision.
+   *
+   * @return DateTimeImmutable|null Parsed value, or null when invalid.
+   */
+  private static function parseDateTimeValue(
+    string $value,
+    int $precision
+  ): ?DateTimeImmutable {
+    if (strlen($value) === 19 && !str_contains($value, "\0")) {
+      return self::parseTemporalValue($value, 'Y-m-d H:i:s');
+    }
+
+    if (
+      preg_match(
+        '/\A([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?\z/',
+        $value,
+        $matches
+      ) !== 1
+    ) {
+      return null;
+    }
+
+    $fraction = $matches[2] ?? '';
+
+    if (
+      strlen($fraction) > $precision &&
+      trim(substr($fraction, $precision), '0') !== ''
+    ) {
+      return null;
+    }
+
+    return self::parseTemporalValue(
+      $matches[1] . '.' . str_pad($fraction, 6, '0'),
+      'Y-m-d H:i:s.u'
     );
   }
 

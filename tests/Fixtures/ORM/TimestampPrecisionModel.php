@@ -10,11 +10,15 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OPK;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
+use DateTimeImmutable;
 
 /**
  * ORM fixture combining explicit and inherited timestamp precisions.
  */
 final class TimestampPrecisionModel extends OModel {
+	private ?DateTimeImmutable $timestamp_for_test = null;
+	private int $clock_reads = 0;
+
 	#[OPK(type: OField::NUMBER, incr: true)]
 	public ?int $id = null;
 
@@ -59,4 +63,38 @@ final class TimestampPrecisionModel extends OModel {
 
 	#[ODeletedAt(timestamp_precision: 0)]
 	public ?string $deleted_at = null;
+
+	/**
+	 * Override the current instant for deterministic persistence tests.
+	 *
+	 * @param DateTimeImmutable $instant Fixed timestamp.
+	 *
+	 * @return void
+	 */
+	public function setTimestampForTest(
+		DateTimeImmutable $instant
+	): void {
+		$this->timestamp_for_test = $instant;
+	}
+
+	/**
+	 * Return the number of ORM clock reads.
+	 *
+	 * @return int Number of clock reads.
+	 */
+	public function getClockReadsForTest(): int {
+		return $this->clock_reads;
+	}
+
+	/**
+	 * Obtain a deterministic instant when configured for testing.
+	 *
+	 * @return DateTimeImmutable Current or fixed instant.
+	 */
+	protected function getOrmTimestampNow(): DateTimeImmutable {
+		$this->clock_reads++;
+
+		return $this->timestamp_for_test
+			?? parent::getOrmTimestampNow();
+	}
 }

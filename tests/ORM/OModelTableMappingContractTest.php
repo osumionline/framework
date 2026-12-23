@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\Tests\ORM;
 
-use Osumi\OsumiFramework\ORM\ODBContainer;
+use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
+use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Beta\Record as LegacyRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Gamma\Record as SecondLegacyRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
-use PDO;
-use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use stdClass;
@@ -33,170 +32,6 @@ final class SqlContractConfig {
      */
     public function getDB(string $key): string {
         return $key === 'driver' ? 'mysql' : '';
-    }
-}
-
-/**
- * A PDOStatement that captures bindings without accessing a database.
- */
-final class SqlContractStatement extends PDOStatement {
-    /** @var array<string, mixed> */
-    public array $bound = [];
-
-    /**
-     * Construct a detached PDO statement for SQL inspection.
-     *
-     * @return void
-     */
-    public function __construct() {
-    }
-
-    /**
-     * Capture a bound parameter and accept it.
-     *
-     * @param string|int $param Named or positional placeholder.
-     * @param mixed $value Bound value.
-     * @param int $type PDO parameter type.
-     *
-     * @return bool Whether the binding was accepted.
-     */
-    public function bindValue(
-        string|int $param,
-        mixed $value,
-        int $type = PDO::PARAM_STR
-    ): bool {
-        $this->bound[(string) $param] = $value;
-        return true;
-    }
-
-    /**
-     * Simulate successful statement execution.
-     *
-     * @param array<mixed>|null $params Execution parameters, if any.
-     *
-     * @return bool Always true for the spy.
-     */
-    public function execute(?array $params = null): bool {
-        return true;
-    }
-
-    /**
-     * Return no database rows for SELECT queries.
-     *
-     * @param int $mode Fetch mode.
-     * @param mixed ...$args Additional fetch options.
-     *
-     * @return array<array-key, mixed> Empty result set.
-     */
-    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
-        return [];
-    }
-
-    /**
-     * Return a deterministic COUNT result.
-     *
-     * @param int $mode Fetch mode.
-     * @param int $orientation Fetch direction.
-     * @param int $offset Fetch offset.
-     *
-     * @return array<string, int> Count result.
-     */
-    public function fetch(
-        int $mode = PDO::FETCH_DEFAULT,
-        int $orientation = PDO::FETCH_ORI_NEXT,
-        int $offset = 0
-    ): mixed {
-        return ['num' => 0];
-    }
-}
-
-/**
- * PDO spy that records SQL and binds without opening a network connection.
- */
-final class SqlContractPDO extends PDO {
-    /** @var list<string> */
-    public array $queries = [];
-
-    /** @var list<SqlContractStatement> */
-    public array $statements = [];
-
-    /**
-     * Do not connect to a real database.
-     *
-     * @return void
-     */
-    public function __construct() {
-    }
-
-    /**
-     * Record SQL and return a detached statement.
-     *
-     * @param string $query SQL query.
-     * @param array<mixed> $options Driver-specific statement options.
-     *
-     * @return PDOStatement Detached spy statement.
-     */
-    public function prepare(string $query, array $options = []): PDOStatement|false {
-        $statement = new SqlContractStatement();
-        $this->queries[] = $query;
-        $this->statements[] = $statement;
-        return $statement;
-    }
-
-    /**
-     * Simulate a generated auto-increment primary key.
-     *
-     * @param string|null $name Sequence name, if any.
-     *
-     * @return string Generated primary key.
-     */
-    public function lastInsertId(?string $name = null): string|false {
-        return '7';
-    }
-
-    /**
-     * Return the last SQL statement that was prepared.
-     *
-     * @return string SQL text, or empty string when no statement was prepared.
-     */
-    public function lastSql(): string {
-        return $this->queries[array_key_last($this->queries)] ?? '';
-    }
-}
-
-/**
- * Inject the same SQL-spy PDO instance through OFW's existing ODBContainer.
- */
-final class SqlContractConnectionContainer extends ODBContainer {
-    /**
-     * Create a container for the supplied spy connection.
-     *
-     * @param SqlContractPDO $connection SQL-spy connection.
-     */
-    public function __construct(private SqlContractPDO $connection) {
-    }
-
-    /**
-     * Provide the existing spy connection regardless of test credentials.
-     *
-     * @param string $driver PDO driver.
-     * @param string $host Database hostname.
-     * @param string $user Database username.
-     * @param string $pass Database password.
-     * @param string $name Database name.
-     * @param string $charset Connection charset.
-     *
-     * @return array{index: string, link: PDO} Connection record.
-     */
-    public function getConnection(
-        string $driver,
-        string $host,
-        string $user,
-        string $pass,
-        string $name,
-        string $charset
-    ): array {
-        return ['index' => 'sql-spy', 'link' => $this->connection];
     }
 }
 
