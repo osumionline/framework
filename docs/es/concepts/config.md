@@ -44,6 +44,41 @@ La configuración de Osumi Framework se gestiona mediante archivos JSON ubicados
 }
 ```
 
+### ORM (`orm`)
+
+Desde Osumi Framework 10 es posible configurar la precisión
+de los timestamps automáticos del ORM:
+
+```json
+{
+	"orm": {
+		"timestamp_precision": 3
+	}
+}
+```
+
+`timestamp_precision` acepta valores enteros entre 0 y 6,
+que representan el número de dígitos de la parte fraccionaria
+de los segundos.
+
+| Valor | Precisión     |
+| ----- | ------------- |
+| 0     | Segundos      |
+| 3     | Milisegundos  |
+| 6     | Microsegundos |
+
+El valor predeterminado es `0`.
+
+Esta configuración se aplica a los atributos `OCreatedAt`,
+`OUpdatedAt` y `ODeletedAt` que no declaran una precisión
+explícita.
+
+Los campos `OField::DATETIME` ordinarios mantienen precisión
+de segundos salvo que indiquen otra precisión explícitamente.
+
+La modificación de esta configuración no altera las columnas
+existentes de la base de datos.
+
 ### Logging (`log`)
 
 ```json
@@ -109,33 +144,33 @@ Cuando un valor existe tanto en `Config.json` como en el archivo del entorno sel
 
 `OConfig` define un conjunto de rutas predeterminadas:
 
-| Clave | Ruta | Descripción |
-| ----- | ---- | ----------- |
-| `base` | `/` | Ruta base de la aplicación |
-| `app` | `/src/` | Código de la aplicación |
-| `app_component` | `/src/Component/` | Componentes reutilizables |
-| `app_config` | `/src/Config/` | Archivos de configuración |
-| `app_dto` | `/src/DTO/` | Clases DTO |
-| `app_layout` | `/src/Layout/` | Componentes de layout |
-| `app_middleware` | `/src/Middleware/` | Clases Middleware y configuración global de Middlewares |
-| `app_model` | `/src/Model/` | Archivos de modelos de base de datos |
-| `app_routes` | `/src/Routes/` | Rutas de la aplicación |
-| `app_service` | `/src/Service/` | Servicios reutilizables |
-| `app_task` | `/src/Task/` | Tareas CLI de la aplicación |
-| `app_utils` | `/src/Utils/` | Clases de utilidad |
-| `ofw` | `/ofw/` | Archivos generados por el framework |
-| `ofw_cache` | `/ofw/cache/` | Archivos de caché |
-| `ofw_export` | `/ofw/export/` | Archivos exportados |
-| `ofw_tmp` | `/ofw/tmp/` | Archivos temporales |
-| `ofw_logs` | `/ofw/logs/` | Archivos de log |
-| `ofw_base` | `/vendor/osumionline/framework/` | Ruta base del framework |
-| `ofw_vendor` | `/vendor/osumionline/framework/src/` | Código del framework |
-| `ofw_assets` | `/vendor/osumionline/framework/src/Assets/` | Recursos del framework |
-| `ofw_locale` | `/vendor/osumionline/framework/src/Assets/locale/` | Archivos de idioma del framework |
-| `ofw_template` | `/vendor/osumionline/framework/src/Assets/template/` | Plantillas del framework |
-| `ofw_task` | `/vendor/osumionline/framework/src/Task/` | Tareas CLI del framework |
-| `ofw_tools` | `/vendor/osumionline/framework/src/Tools/` | Herramientas del framework |
-| `public` | `/public/` | Document root de la aplicación |
+| Clave            | Ruta                                                 | Descripción                                             |
+| ---------------- | ---------------------------------------------------- | ------------------------------------------------------- |
+| `base`           | `/`                                                  | Ruta base de la aplicación                              |
+| `app`            | `/src/`                                              | Código de la aplicación                                 |
+| `app_component`  | `/src/Component/`                                    | Componentes reutilizables                               |
+| `app_config`     | `/src/Config/`                                       | Archivos de configuración                               |
+| `app_dto`        | `/src/DTO/`                                          | Clases DTO                                              |
+| `app_layout`     | `/src/Layout/`                                       | Componentes de layout                                   |
+| `app_middleware` | `/src/Middleware/`                                   | Clases Middleware y configuración global de Middlewares |
+| `app_model`      | `/src/Model/`                                        | Archivos de modelos de base de datos                    |
+| `app_routes`     | `/src/Routes/`                                       | Rutas de la aplicación                                  |
+| `app_service`    | `/src/Service/`                                      | Servicios reutilizables                                 |
+| `app_task`       | `/src/Task/`                                         | Tareas CLI de la aplicación                             |
+| `app_utils`      | `/src/Utils/`                                        | Clases de utilidad                                      |
+| `ofw`            | `/ofw/`                                              | Archivos generados por el framework                     |
+| `ofw_cache`      | `/ofw/cache/`                                        | Archivos de caché                                       |
+| `ofw_export`     | `/ofw/export/`                                       | Archivos exportados                                     |
+| `ofw_tmp`        | `/ofw/tmp/`                                          | Archivos temporales                                     |
+| `ofw_logs`       | `/ofw/logs/`                                         | Archivos de log                                         |
+| `ofw_base`       | `/vendor/osumionline/framework/`                     | Ruta base del framework                                 |
+| `ofw_vendor`     | `/vendor/osumionline/framework/src/`                 | Código del framework                                    |
+| `ofw_assets`     | `/vendor/osumionline/framework/src/Assets/`          | Recursos del framework                                  |
+| `ofw_locale`     | `/vendor/osumionline/framework/src/Assets/locale/`   | Archivos de idioma del framework                        |
+| `ofw_template`   | `/vendor/osumionline/framework/src/Assets/template/` | Plantillas del framework                                |
+| `ofw_task`       | `/vendor/osumionline/framework/src/Task/`            | Tareas CLI del framework                                |
+| `ofw_tools`      | `/vendor/osumionline/framework/src/Tools/`           | Herramientas del framework                              |
+| `public`         | `/public/`                                           | Document root de la aplicación                          |
 
 ---
 

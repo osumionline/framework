@@ -241,6 +241,92 @@ The template `date` pipe also supports both formats. Without an explicit mask:
 - `DATE` uses `d/m/Y`;
 - `DATETIME` uses `d/m/Y H:i:s`.
 
+### DATETIME Field Precision
+
+Since Osumi Framework 10, DATETIME fields support between
+0 and 6 fractional-second digits.
+
+The previous examples use the default precision of 0.
+
+An explicit precision can be declared for each field:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+Automatic timestamp precision can also be overridden:
+
+```php
+#[OCreatedAt(timestamp_precision: 3)]
+public ?string $created_at = null;
+
+#[OUpdatedAt(timestamp_precision: 6)]
+public ?string $updated_at = null;
+
+#[ODeletedAt]
+public ?string $deleted_at = null;
+```
+
+In this example, `created_at` uses milliseconds,
+`updated_at` uses microseconds, and `deleted_at` inherits
+the global ORM configuration.
+
+Canonical value examples:
+
+| Precision | Value                        |
+| --------- | ---------------------------- |
+| 0         | `2026-10-14 15:30:45`        |
+| 3         | `2026-10-14 15:30:45.123`    |
+| 6         | `2026-10-14 15:30:45.123456` |
+
+Automatically generated timestamps are truncated to the
+corresponding precision rather than rounded.
+
+Application-provided values are normalized whenever they
+can be represented without information loss.
+Non-representable values are rejected.
+
+`OField::CURRENT_TIMESTAMP` also respects the declared
+precision:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	default: OField::CURRENT_TIMESTAMP,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+The resulting SQL definition is:
+
+```sql
+`processed_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+```
+
+Model generation from JSON and database introspection
+preserve timestamp precision.
+
+PHP date format masks can be used to display fractional
+seconds through `get()`:
+
+```php
+$model->get('processed_at', 'Y-m-d H:i:s.u');
+```
+
+Timestamp precision is independent of DECIMAL precision
+and scale.
+
+**Important:** enabling higher precision requires compatible
+database columns. The ORM does not automatically alter
+existing tables.
+
 ---
 
 ### BIGINT Fields

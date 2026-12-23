@@ -239,6 +239,94 @@ El pipe `date` de las plantillas también admite ambos formatos. Sin máscara ex
 - un `DATE` utiliza `d/m/Y`;
 - un `DATETIME` utiliza `d/m/Y H:i:s`.
 
+### Precisión de los campos DATETIME
+
+Desde Osumi Framework 10, los campos `DATETIME` admiten
+entre 0 y 6 dígitos fraccionarios.
+
+Los ejemplos anteriores corresponden a la precisión
+predeterminada de 0.
+
+Es posible declarar una precisión explícita por campo:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+También se puede sobrescribir la precisión de los timestamps
+automáticos:
+
+```php
+#[OCreatedAt(timestamp_precision: 3)]
+public ?string $created_at = null;
+
+#[OUpdatedAt(timestamp_precision: 6)]
+public ?string $updated_at = null;
+
+#[ODeletedAt]
+public ?string $deleted_at = null;
+```
+
+En este ejemplo, `created_at` utiliza milisegundos,
+`updated_at` utiliza microsegundos y `deleted_at` hereda
+la configuración global del ORM.
+
+Ejemplos de valores canónicos:
+
+| Precisión | Valor                        |
+| --------- | ---------------------------- |
+| 0         | `2026-10-14 15:30:45`        |
+| 3         | `2026-10-14 15:30:45.123`    |
+| 6         | `2026-10-14 15:30:45.123456` |
+
+Los timestamps generados automáticamente se truncan
+a la precisión correspondiente, sin redondear.
+
+Los valores proporcionados por la aplicación se normalizan
+siempre que puedan representarse sin perder información.
+Los valores no representables se rechazan.
+
+`OField::CURRENT_TIMESTAMP` también respeta la precisión
+declarada:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	default: OField::CURRENT_TIMESTAMP,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+La definición SQL resultante es:
+
+```sql
+`processed_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+```
+
+Los métodos de generación de modelos desde JSON y desde
+una base de datos conservan la precisión temporal.
+
+Para mostrar fracciones de segundo mediante `get()`,
+se pueden utilizar las máscaras de formato de PHP:
+
+```php
+$model->get('processed_at', 'Y-m-d H:i:s.u');
+```
+
+La precisión temporal es independiente de la precisión y
+escala de los campos DECIMAL.
+
+**Importante:** activar una precisión superior requiere
+columnas compatibles en la base de datos. El ORM no
+modifica automáticamente las tablas existentes.
+
 ---
 
 ### Campos BIGINT

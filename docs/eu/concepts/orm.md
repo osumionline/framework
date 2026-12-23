@@ -241,6 +241,92 @@ Txantiloietako `date` pipe-ak bi formatuak onartzen ditu. Maskara espliziturik g
 - `DATE` eremuak `d/m/Y` erabiltzen du;
 - `DATETIME` eremuak `d/m/Y H:i:s` erabiltzen du.
 
+### DATETIME eremuen zehaztasuna
+
+Osumi Framework 10 bertsiotik aurrera, DATETIME eremuek
+segundoaren zatiko 0 eta 6 arteko digitu kopurua onartzen dute.
+
+Aurreko adibideek 0 zehaztasun lehenetsia erabiltzen dute.
+
+Eremu bakoitzaren zehaztasuna esplizituki adieraz daiteke:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+Timestamp automatikoen zehaztasuna ere gainidatz daiteke:
+
+```php
+#[OCreatedAt(timestamp_precision: 3)]
+public ?string $created_at = null;
+
+#[OUpdatedAt(timestamp_precision: 6)]
+public ?string $updated_at = null;
+
+#[ODeletedAt]
+public ?string $deleted_at = null;
+```
+
+Adibide honetan, `created_at` eremuak milisegundoak
+erabiltzen ditu, `updated_at` eremuak mikrosegundoak
+eta `deleted_at` eremuak ORMaren konfigurazio globala.
+
+Balio kanonikoen adibideak:
+
+| Zehaztasuna | Balioa                       |
+| ----------- | ---------------------------- |
+| 0           | `2026-10-14 15:30:45`        |
+| 3           | `2026-10-14 15:30:45.123`    |
+| 6           | `2026-10-14 15:30:45.123456` |
+
+Automatikoki sortutako timestamp-ak dagokien zehaztasunera
+mozten dira, biribildu gabe.
+
+Aplikazioak emandako balioak informaziorik galdu gabe
+adieraz daitezkeenean normalizatzen dira.
+Adierazi ezin diren balioak baztertzen dira.
+
+`OField::CURRENT_TIMESTAMP` aukerak ere adierazitako
+zehaztasuna errespetatzen du:
+
+```php
+#[OField(
+	type: OField::DATETIME,
+	nullable: false,
+	default: OField::CURRENT_TIMESTAMP,
+	timestamp_precision: 6
+)]
+public ?string $processed_at = null;
+```
+
+Sortutako SQL definizioa hau da:
+
+```sql
+`processed_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+```
+
+JSON fitxategietatik eta datu-basetik modeloak sortzeko
+metodoek timestamp-en zehaztasuna mantentzen dute.
+
+`get()` metodoarekin segundoaren zatiak erakusteko,
+PHPren data-formatuen maskarak erabil daitezke:
+
+```php
+$model->get('processed_at', 'Y-m-d H:i:s.u');
+```
+
+Timestamp-en zehaztasuna DECIMAL eremuen zehaztasunetik
+eta eskalatik independentea da.
+
+**Garrantzitsua:** zehaztasun handiagoa erabiltzeko,
+datu-baseko zutabeek bateragarriak izan behar dute.
+ORMak ez ditu dauden taulak automatikoki aldatzen.
+
 ---
 
 ### BIGINT eremuak

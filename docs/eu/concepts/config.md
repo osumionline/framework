@@ -28,6 +28,41 @@ Osumi Framework-en konfigurazioa `src/Config/` barruko JSON fitxategien bidez ku
 }
 ```
 
+### ORM (`orm`)
+
+Osumi Framework 10 bertsiotik aurrera, ORMaren timestamp
+automatikoen zehaztasuna konfigura daiteke:
+
+```json
+{
+	"orm": {
+		"timestamp_precision": 3
+	}
+}
+```
+
+`timestamp_precision` aukerak 0 eta 6 arteko zenbaki osoak
+onartzen ditu, segundoaren zatiaren digitu kopurua adierazteko.
+
+| Balioa | Zehaztasuna    |
+| ------ | -------------- |
+| 0      | Segundoak      |
+| 3      | Milisegundoak  |
+| 6      | Mikrosegundoak |
+
+Balio lehenetsia `0` da.
+
+Konfigurazio hau zehaztasun espliziturik ez duten
+`OCreatedAt`, `OUpdatedAt` eta `ODeletedAt` atributuei
+aplikatzen zaie.
+
+`OField::DATETIME` eremu arruntek segundoen zehaztasuna
+mantentzen dute, beste zehaztasun bat esplizituki
+adierazten ez bada.
+
+Konfigurazio hau aldatzeak ez ditu datu-basean dauden
+zutabeak automatikoki aldatzen.
+
 ### Datu-basea (`db`)
 
 ```json
@@ -109,33 +144,33 @@ Balio bat `Config.json`-en eta hautatutako inguruneko fitxategian agertzen bada,
 
 `OConfig`-ek honako bide lehenetsi hauek definitzen ditu:
 
-| Giltza | Bidea | Deskribapena |
-| ------ | ----- | ------------ |
-| `base` | `/` | Aplikazioaren oinarrizko bidea |
-| `app` | `/src/` | Aplikazioaren kodea |
-| `app_component` | `/src/Component/` | Osagai berrerabilgarriak |
-| `app_config` | `/src/Config/` | Konfigurazio-fitxategiak |
-| `app_dto` | `/src/DTO/` | DTO klaseak |
-| `app_layout` | `/src/Layout/` | Layout osagaiak |
-| `app_middleware` | `/src/Middleware/` | Middleware klaseak eta Middleware globalen konfigurazioa |
-| `app_model` | `/src/Model/` | Datu-baseko modelo-fitxategiak |
-| `app_routes` | `/src/Routes/` | Aplikazioaren ibilbideak |
-| `app_service` | `/src/Service/` | Zerbitzu berrerabilgarriak |
-| `app_task` | `/src/Task/` | Aplikazioaren CLI zereginak |
-| `app_utils` | `/src/Utils/` | Erabilgarritasun-klaseak |
-| `ofw` | `/ofw/` | Framework-ak sortutako fitxategiak |
-| `ofw_cache` | `/ofw/cache/` | Cache fitxategiak |
-| `ofw_export` | `/ofw/export/` | Esportatutako fitxategiak |
-| `ofw_tmp` | `/ofw/tmp/` | Aldi baterako fitxategiak |
-| `ofw_logs` | `/ofw/logs/` | Log fitxategiak |
-| `ofw_base` | `/vendor/osumionline/framework/` | Framework-aren oinarrizko bidea |
-| `ofw_vendor` | `/vendor/osumionline/framework/src/` | Framework-aren kodea |
-| `ofw_assets` | `/vendor/osumionline/framework/src/Assets/` | Framework-aren baliabideak |
-| `ofw_locale` | `/vendor/osumionline/framework/src/Assets/locale/` | Framework-aren hizkuntza-fitxategiak |
-| `ofw_template` | `/vendor/osumionline/framework/src/Assets/template/` | Framework-aren txantiloiak |
-| `ofw_task` | `/vendor/osumionline/framework/src/Task/` | Framework-aren CLI zereginak |
-| `ofw_tools` | `/vendor/osumionline/framework/src/Tools/` | Framework-aren tresnak |
-| `public` | `/public/` | Aplikazioaren document root-a |
+| Giltza           | Bidea                                                | Deskribapena                                             |
+| ---------------- | ---------------------------------------------------- | -------------------------------------------------------- |
+| `base`           | `/`                                                  | Aplikazioaren oinarrizko bidea                           |
+| `app`            | `/src/`                                              | Aplikazioaren kodea                                      |
+| `app_component`  | `/src/Component/`                                    | Osagai berrerabilgarriak                                 |
+| `app_config`     | `/src/Config/`                                       | Konfigurazio-fitxategiak                                 |
+| `app_dto`        | `/src/DTO/`                                          | DTO klaseak                                              |
+| `app_layout`     | `/src/Layout/`                                       | Layout osagaiak                                          |
+| `app_middleware` | `/src/Middleware/`                                   | Middleware klaseak eta Middleware globalen konfigurazioa |
+| `app_model`      | `/src/Model/`                                        | Datu-baseko modelo-fitxategiak                           |
+| `app_routes`     | `/src/Routes/`                                       | Aplikazioaren ibilbideak                                 |
+| `app_service`    | `/src/Service/`                                      | Zerbitzu berrerabilgarriak                               |
+| `app_task`       | `/src/Task/`                                         | Aplikazioaren CLI zereginak                              |
+| `app_utils`      | `/src/Utils/`                                        | Erabilgarritasun-klaseak                                 |
+| `ofw`            | `/ofw/`                                              | Framework-ak sortutako fitxategiak                       |
+| `ofw_cache`      | `/ofw/cache/`                                        | Cache fitxategiak                                        |
+| `ofw_export`     | `/ofw/export/`                                       | Esportatutako fitxategiak                                |
+| `ofw_tmp`        | `/ofw/tmp/`                                          | Aldi baterako fitxategiak                                |
+| `ofw_logs`       | `/ofw/logs/`                                         | Log fitxategiak                                          |
+| `ofw_base`       | `/vendor/osumionline/framework/`                     | Framework-aren oinarrizko bidea                          |
+| `ofw_vendor`     | `/vendor/osumionline/framework/src/`                 | Framework-aren kodea                                     |
+| `ofw_assets`     | `/vendor/osumionline/framework/src/Assets/`          | Framework-aren baliabideak                               |
+| `ofw_locale`     | `/vendor/osumionline/framework/src/Assets/locale/`   | Framework-aren hizkuntza-fitxategiak                     |
+| `ofw_template`   | `/vendor/osumionline/framework/src/Assets/template/` | Framework-aren txantiloiak                               |
+| `ofw_task`       | `/vendor/osumionline/framework/src/Task/`            | Framework-aren CLI zereginak                             |
+| `ofw_tools`      | `/vendor/osumionline/framework/src/Tools/`           | Framework-aren tresnak                                   |
+| `public`         | `/public/`                                           | Aplikazioaren document root-a                            |
 
 ---
 

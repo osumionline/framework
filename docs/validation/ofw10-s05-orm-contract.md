@@ -20,14 +20,14 @@ explicit physical table name.
 
 ## Completed development blocks
 
-| Block | Description | Status |
-| --- | --- | --- |
-| C1.0 | ORM regression contract | PASS |
-| C1.1a | Effective table metadata | PASS |
-| C1.1b | Recursive model discovery | PASS |
-| C1.1c | Namespaced model resolution and component generation | PASS |
-| C1.1d | Result cache identity and composite primary keys | PASS |
-| C1.1e | Native MariaDB acceptance | PASS |
+| Block | Description                                          | Status |
+| ----- | ---------------------------------------------------- | ------ |
+| C1.0  | ORM regression contract                              | PASS   |
+| C1.1a | Effective table metadata                             | PASS   |
+| C1.1b | Recursive model discovery                            | PASS   |
+| C1.1c | Namespaced model resolution and component generation | PASS   |
+| C1.1d | Result cache identity and composite primary keys     | PASS   |
+| C1.1e | Native MariaDB acceptance                            | PASS   |
 
 ## Validated behavior
 
@@ -53,9 +53,9 @@ independent of application databases.
 
 The database contains two synthetic InnoDB tables:
 
-| Table | Primary key |
-| --- | --- |
-| orm_contract_records | Auto-increment integer |
+| Table                    | Primary key                  |
+| ------------------------ | ---------------------------- |
+| orm_contract_records     | Auto-increment integer       |
 | orm_contract_memberships | Composite integer and string |
 
 Both tables use the utf8mb4 character set.
@@ -63,8 +63,14 @@ Both tables use the utf8mb4 character set.
 The validated MariaDB environment uses the
 utf8mb4_uca1400_ai_ci collation.
 
-Timestamp columns use DATETIME(3), although the current
-ORM timestamp generation still uses second precision.
+Timestamp columns use DATETIME(3).
+
+At the time of the original S05 acceptance, ORM timestamp
+generation still used second precision.
+
+Configurable fractional-second precision was subsequently
+implemented and validated in
+[S01](ofw10-s01-orm-timestamp-precision.md).
 
 ## Security and isolation
 

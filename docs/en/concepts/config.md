@@ -28,6 +28,39 @@ The Osumi Framework configuration is managed through JSON files located in `src/
 }
 ```
 
+### ORM (`orm`)
+
+Since Osumi Framework 10, the precision of automatic ORM
+timestamps can be configured:
+
+```json
+{
+	"orm": {
+		"timestamp_precision": 3
+	}
+}
+```
+
+`timestamp_precision` accepts integer values between 0 and 6,
+representing the number of fractional-second digits.
+
+| Value | Precision    |
+| ----- | ------------ |
+| 0     | Seconds      |
+| 3     | Milliseconds |
+| 6     | Microseconds |
+
+The default value is `0`.
+
+This configuration applies to `OCreatedAt`, `OUpdatedAt`
+and `ODeletedAt` attributes without an explicit precision.
+
+Ordinary `OField::DATETIME` fields retain second precision
+unless another precision is explicitly declared.
+
+Changing this configuration does not alter existing
+database columns.
+
 ### Database (`db`)
 
 ```json
@@ -109,33 +142,33 @@ When a value exists in both `Config.json` and the selected environment file, the
 
 `OConfig` defines a set of default application paths:
 
-| Key | Path | Description |
-| --- | --- | --- |
-| `base` | `/` | Application base path |
-| `app` | `/src/` | Application code |
-| `app_component` | `/src/Component/` | Reusable components |
-| `app_config` | `/src/Config/` | Configuration files |
-| `app_dto` | `/src/DTO/` | DTO classes |
-| `app_layout` | `/src/Layout/` | Layout components |
-| `app_middleware` | `/src/Middleware/` | Middleware classes and global Middleware configuration |
-| `app_model` | `/src/Model/` | Database model files |
-| `app_routes` | `/src/Routes/` | Application routes |
-| `app_service` | `/src/Service/` | Reusable services |
-| `app_task` | `/src/Task/` | Application CLI tasks |
-| `app_utils` | `/src/Utils/` | Utility classes |
-| `ofw` | `/ofw/` | Framework-generated application files |
-| `ofw_cache` | `/ofw/cache/` | Cache files |
-| `ofw_export` | `/ofw/export/` | Exported files |
-| `ofw_tmp` | `/ofw/tmp/` | Temporary files |
-| `ofw_logs` | `/ofw/logs/` | Log files |
-| `ofw_base` | `/vendor/osumionline/framework/` | Framework base path |
-| `ofw_vendor` | `/vendor/osumionline/framework/src/` | Framework code |
-| `ofw_assets` | `/vendor/osumionline/framework/src/Assets/` | Framework assets |
-| `ofw_locale` | `/vendor/osumionline/framework/src/Assets/locale/` | Framework locale files |
-| `ofw_template` | `/vendor/osumionline/framework/src/Assets/template/` | Framework templates |
-| `ofw_task` | `/vendor/osumionline/framework/src/Task/` | Framework CLI tasks |
-| `ofw_tools` | `/vendor/osumionline/framework/src/Tools/` | Framework tools |
-| `public` | `/public/` | Application document root |
+| Key              | Path                                                 | Description                                            |
+| ---------------- | ---------------------------------------------------- | ------------------------------------------------------ |
+| `base`           | `/`                                                  | Application base path                                  |
+| `app`            | `/src/`                                              | Application code                                       |
+| `app_component`  | `/src/Component/`                                    | Reusable components                                    |
+| `app_config`     | `/src/Config/`                                       | Configuration files                                    |
+| `app_dto`        | `/src/DTO/`                                          | DTO classes                                            |
+| `app_layout`     | `/src/Layout/`                                       | Layout components                                      |
+| `app_middleware` | `/src/Middleware/`                                   | Middleware classes and global Middleware configuration |
+| `app_model`      | `/src/Model/`                                        | Database model files                                   |
+| `app_routes`     | `/src/Routes/`                                       | Application routes                                     |
+| `app_service`    | `/src/Service/`                                      | Reusable services                                      |
+| `app_task`       | `/src/Task/`                                         | Application CLI tasks                                  |
+| `app_utils`      | `/src/Utils/`                                        | Utility classes                                        |
+| `ofw`            | `/ofw/`                                              | Framework-generated application files                  |
+| `ofw_cache`      | `/ofw/cache/`                                        | Cache files                                            |
+| `ofw_export`     | `/ofw/export/`                                       | Exported files                                         |
+| `ofw_tmp`        | `/ofw/tmp/`                                          | Temporary files                                        |
+| `ofw_logs`       | `/ofw/logs/`                                         | Log files                                              |
+| `ofw_base`       | `/vendor/osumionline/framework/`                     | Framework base path                                    |
+| `ofw_vendor`     | `/vendor/osumionline/framework/src/`                 | Framework code                                         |
+| `ofw_assets`     | `/vendor/osumionline/framework/src/Assets/`          | Framework assets                                       |
+| `ofw_locale`     | `/vendor/osumionline/framework/src/Assets/locale/`   | Framework locale files                                 |
+| `ofw_template`   | `/vendor/osumionline/framework/src/Assets/template/` | Framework templates                                    |
+| `ofw_task`       | `/vendor/osumionline/framework/src/Task/`            | Framework CLI tasks                                    |
+| `ofw_tools`      | `/vendor/osumionline/framework/src/Tools/`           | Framework tools                                        |
+| `public`         | `/public/`                                           | Application document root                              |
 
 ---
 
