@@ -11,16 +11,19 @@ use ReflectionNamedType;
 use ReflectionProperty;
 use DateTimeImmutable;
 use Exception;
+use WeakReference;
 use Osumi\OsumiFramework\Core\OConfig;
 
 abstract class OModel {
   // Class properties
   protected bool $initialized = false;
   protected bool $is_new_record = true;
+
   /**
    * @var array<string, mixed>
    */
   protected array $original_values = [];
+
   /**
    * @var array<class-string, array{
    *     table_name: string,
@@ -46,6 +49,7 @@ abstract class OModel {
    * }>
    */
   protected static array $schema_cache = [];
+
   /**
    * Cache the most recently resolved effective schema for each model class.
    *
@@ -62,12 +66,31 @@ abstract class OModel {
    * @var array<class-string, bool>
    */
   protected static array $model_validated = [];
+
   /**
    * Cached database result rows indexed by query cache key.
    *
    * @var array<string, list<array<string, mixed>>>
    */
   protected static array $results_cache = [];
+
+  /**
+   * Weak reference to the PDO connection associated with
+   * the current result cache.
+   */
+  private static ?WeakReference $results_cache_connection = null;
+
+  /**
+   * Weak reference to the framework context associated
+   * with the current result cache.
+   */
+  private static ?WeakReference $results_cache_core = null;
+
+  /**
+   * Weak reference to the configuration associated
+   * with the current result cache.
+   */
+  private static ?WeakReference $results_cache_config = null;
 
   /**
    * Create a model instance.
@@ -1296,47 +1319,163 @@ abstract class OModel {
   }
 
   /**
-   * Resolve a query result cache key when caching is enabled.
+   * Check whether the active result cache belongs to
+   * the supplied connection and current framework context.
    *
-   * Disabled caching avoids both cache access and cache key
-   * generation.
+   * @param PDO $db Active database connection.
    *
-   * @param string $table Table name.
-   * @param string $method Query method.
+   * @return bool Whether the cache context matches.
+   */
+  private static function matchesResultsCacheContext(
+    PDO $db
+  ): bool {
+    $core = $GLOBALS['core'] ?? null;
+    $config = $core->config ?? null;
+
+    return is_object($core) &&
+      is_object($config) &&
+      self::$results_cache_connection?->get() === $db &&
+      self::$results_cache_core?->get() === $core &&
+      self::$results_cache_config?->get() === $config;
+  }
+
+  /**
+   * Synchronize the result cache with the active connection,
+   * framework context, configuration and transaction state.
+   *
+   * Result caching is not permitted during an active
+   * transaction.
+   *
+   * @param PDO $db Active database connection.
+   *
+   * @return bool Whether result caching is permitted.
+   */
+  private static function prepareResultsCacheContext(
+    PDO $db
+  ): bool {
+    $core = $GLOBALS['core'] ?? null;
+    $config = $core->config ?? null;
+
+    if (
+      !is_object($core) ||
+      !is_object($config) ||
+      (
+        $config instanceof OConfig &&
+        !$config->getOrmResultsCacheEnabled()
+      ) ||
+      $db->inTransaction()
+    ) {
+      self::clearResultsCache();
+
+      return false;
+    }
+
+    if (!self::matchesResultsCacheContext($db)) {
+      self::clearResultsCache();
+
+      self::$results_cache_connection = WeakReference::create(
+        $db
+      );
+
+      self::$results_cache_core = WeakReference::create(
+        $core
+      );
+
+      self::$results_cache_config = WeakReference::create(
+        $config
+      );
+    }
+
+    return true;
+  }
+
+  /**
+   * Execute an ORM result-producing query, optionally using
+   * the active result cache.
+   *
+   * Only successfully executed and hydrated results are
+   * eligible for caching.
+   *
+   * @param string $table Physical table name.
+   * @param string $method ORM query method.
    * @param array<string, mixed> $conditions Query conditions.
    * @param array{
    *     order_by?: string,
    *     limit?: int|string,
    *     offset?: int|string
    * } $options Query options.
+   * @param string $sql Prepared SQL query.
+   * @param array<string, mixed> $params Bound query parameters.
    *
-   * @return string|null Cache key, or null when caching is disabled.
+   * @return list<static> Hydrated model instances.
    *
-   * @throws \JsonException If conditions or options cannot be encoded.
+   * @throws \RuntimeException If the query cannot be executed.
+   * @throws \JsonException If a cache key cannot be encoded.
    */
-  private static function getResultsCacheKey(
+  private static function queryResults(
     string $table,
     string $method,
     array $conditions,
-    array $options = []
-  ): ?string {
-    $config = $GLOBALS['core']->config ?? null;
+    array $options,
+    string $sql,
+    array $params = []
+  ): array {
+    $db = ODB::getInstance();
+
+    $cache_key = self::prepareResultsCacheContext($db)
+      ? self::generateCacheKey(
+        $table,
+        $method,
+        $conditions,
+        $options
+      )
+      : null;
 
     if (
-      $config instanceof OConfig &&
-      !$config->getOrmResultsCacheEnabled()
+      $cache_key !== null &&
+      array_key_exists(
+        $cache_key,
+        self::$results_cache
+      )
     ) {
-      self::clearResultsCache();
-
-      return null;
+      return static::hydrateRows(
+        self::$results_cache[$cache_key]
+      );
     }
 
-    return self::generateCacheKey(
-      $table,
-      $method,
-      $conditions,
-      $options
+    $stmt = $db->prepare($sql);
+
+    if (
+      $stmt === false ||
+      !self::executeStatement(
+        $stmt,
+        $params
+      )
+    ) {
+      throw new \RuntimeException(
+        'ORM SELECT could not be executed.'
+      );
+    }
+
+    /** @var list<array<string, mixed>> $rows */
+    $rows = $stmt->fetchAll(
+      PDO::FETCH_ASSOC
     );
+
+    $models = static::hydrateRows($rows);
+
+    if (
+      $cache_key !== null &&
+      self::matchesResultsCacheContext($db)
+    ) {
+      if ($db->inTransaction()) {
+        self::clearResultsCache();
+      } else {
+        self::$results_cache[$cache_key] = $rows;
+      }
+    }
+
+    return $models;
   }
 
   /**
@@ -1361,7 +1500,8 @@ abstract class OModel {
   }
 
   /**
-   * Clear all cached ORM result rows.
+   * Clear all cached ORM result rows and release the
+   * associated cache context.
    *
    * Model schema metadata and validation caches are preserved.
    *
@@ -1369,6 +1509,9 @@ abstract class OModel {
    */
   protected static function clearResultsCache(): void {
     self::$results_cache = [];
+    self::$results_cache_connection = null;
+    self::$results_cache_core = null;
+    self::$results_cache_config = null;
   }
 
   /**
@@ -1848,6 +1991,7 @@ abstract class OModel {
    * @return list<static> Matching model instances.
    *
    * @throws \InvalidArgumentException If query options are invalid.
+   * @throws \RuntimeException If the query cannot be executed.
    */
   public static function where(
     array $conditions,
@@ -1871,25 +2015,6 @@ abstract class OModel {
 
     $table_name = self::$schema_cache[static::class]['table_name'];
 
-    $cache_key = self::getResultsCacheKey(
-      $table_name,
-      'where',
-      $conditions,
-      $options
-    );
-
-    if (
-      $cache_key !== null &&
-      array_key_exists(
-        $cache_key,
-        self::$results_cache
-      )
-    ) {
-      return static::hydrateRows(
-        self::$results_cache[$cache_key]
-      );
-    }
-
     $where = self::buildWhereClause(
       $conditions
     );
@@ -1902,30 +2027,16 @@ abstract class OModel {
       $options
     );
 
-    $db = ODB::getInstance();
-
-    $stmt = $db->prepare(
-      $sql
-    );
-
-    self::executeStatement(
-      $stmt,
+    return self::queryResults(
+      $table_name,
+      'where',
+      $conditions,
+      $options,
+      $sql,
       $where['params']
     );
-
-    /** @var list<array<string, mixed>> $rows */
-    $rows = $stmt->fetchAll(
-      PDO::FETCH_ASSOC
-    );
-
-    if ($cache_key !== null) {
-      self::$results_cache[$cache_key] = $rows;
-    }
-
-    return static::hydrateRows(
-      $rows
-    );
   }
+
 
   /**
    * Get all model records.
@@ -1939,6 +2050,7 @@ abstract class OModel {
    * @return list<static> Model instances.
    *
    * @throws \InvalidArgumentException If query options are invalid.
+   * @throws \RuntimeException If the query cannot be executed.
    */
   public static function all(
     array $options = []
@@ -1951,25 +2063,6 @@ abstract class OModel {
 
     $table_name = self::$schema_cache[static::class]['table_name'];
 
-    $cache_key = self::getResultsCacheKey(
-      $table_name,
-      'all',
-      [],
-      $options
-    );
-
-    if (
-      $cache_key !== null &&
-      array_key_exists(
-        $cache_key,
-        self::$results_cache
-      )
-    ) {
-      return static::hydrateRows(
-        self::$results_cache[$cache_key]
-      );
-    }
-
     $sql = "SELECT * FROM `{$table_name}`";
 
     $sql = self::applyQueryOptions(
@@ -1977,27 +2070,15 @@ abstract class OModel {
       $options
     );
 
-    $db = ODB::getInstance();
-
-    $stmt = $db->prepare(
+    return self::queryResults(
+      $table_name,
+      'all',
+      [],
+      $options,
       $sql
     );
-
-    $stmt->execute();
-
-    /** @var list<array<string, mixed>> $rows */
-    $rows = $stmt->fetchAll(
-      PDO::FETCH_ASSOC
-    );
-
-    if ($cache_key !== null) {
-      self::$results_cache[$cache_key] = $rows;
-    }
-
-    return static::hydrateRows(
-      $rows
-    );
   }
+
 
   /**
    * Count records matching the given conditions.
@@ -2017,6 +2098,7 @@ abstract class OModel {
 
     $table_name = self::$schema_cache[static::class]['table_name'];
     $db = ODB::getInstance();
+    self::prepareResultsCacheContext($db);
 
     // Build the base COUNT query
     $sql = "SELECT COUNT(*) as `num` FROM `{$table_name}`";
@@ -2064,6 +2146,10 @@ abstract class OModel {
     $fields = $schema['fields'];
 
     $db = ODB::getInstance();
+    if (self::$results_cache !== []) {
+      self::prepareResultsCacheContext($db);
+    }
+
     if ($this->is_new_record) {
       $columns = [];
       $placeholders = [];
@@ -2266,6 +2352,9 @@ abstract class OModel {
     $table_name = $schema['table_name'];
     $primary_keys = $schema['primary_key'];
     $db = ODB::getInstance();
+    if (self::$results_cache !== []) {
+      self::prepareResultsCacheContext($db);
+    }
 
     $where_clause = [];
     $params = [];

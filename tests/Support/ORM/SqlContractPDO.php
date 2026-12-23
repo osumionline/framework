@@ -22,6 +22,10 @@ final class SqlContractPDO extends PDO {
     /** @var list<array<string, mixed>> */
     public array $next_rows = [];
 
+    private bool $transaction_active = false;
+
+    public bool $next_prepare_result = true;
+
     /**
      * Do not connect to a real database.
      *
@@ -36,12 +40,22 @@ final class SqlContractPDO extends PDO {
      * @param string $query SQL query.
      * @param array<mixed> $options Driver-specific statement options.
      *
-     * @return PDOStatement Detached spy statement.
+     * @return PDOStatement|false Detached spy statement or failure.
      */
     public function prepare(
         string $query,
         array $options = []
     ): PDOStatement|false {
+        $this->queries[] = $query;
+
+        if (!$this->next_prepare_result) {
+            $this->next_prepare_result = true;
+            $this->next_execute_result = true;
+            $this->next_rows = [];
+
+            return false;
+        }
+
         $statement = new SqlContractStatement(
             $this->next_execute_result,
             $this->next_rows
@@ -50,7 +64,6 @@ final class SqlContractPDO extends PDO {
         $this->next_execute_result = true;
         $this->next_rows = [];
 
-        $this->queries[] = $query;
         $this->statements[] = $statement;
 
         return $statement;
@@ -74,5 +87,71 @@ final class SqlContractPDO extends PDO {
      */
     public function lastSql(): string {
         return $this->queries[array_key_last($this->queries)] ?? '';
+    }
+
+    /**
+     * Simulate the beginning of a database transaction.
+     *
+     * @return bool Whether the transaction was started.
+     *
+     * @throws \PDOException If a transaction is already active.
+     */
+    public function beginTransaction(): bool {
+        if ($this->transaction_active) {
+            throw new \PDOException(
+                'A transaction is already active.'
+            );
+        }
+
+        $this->transaction_active = true;
+
+        return true;
+    }
+
+    /**
+     * Simulate committing an active transaction.
+     *
+     * @return bool Whether the transaction was committed.
+     *
+     * @throws \PDOException If no transaction is active.
+     */
+    public function commit(): bool {
+        if (!$this->transaction_active) {
+            throw new \PDOException(
+                'No active transaction.'
+            );
+        }
+
+        $this->transaction_active = false;
+
+        return true;
+    }
+
+    /**
+     * Simulate rolling back an active transaction.
+     *
+     * @return bool Whether the transaction was rolled back.
+     *
+     * @throws \PDOException If no transaction is active.
+     */
+    public function rollBack(): bool {
+        if (!$this->transaction_active) {
+            throw new \PDOException(
+                'No active transaction.'
+            );
+        }
+
+        $this->transaction_active = false;
+
+        return true;
+    }
+
+    /**
+     * Report the simulated transaction state.
+     *
+     * @return bool Whether a transaction is active.
+     */
+    public function inTransaction(): bool {
+        return $this->transaction_active;
     }
 }
