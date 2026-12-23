@@ -11,6 +11,7 @@ use ReflectionNamedType;
 use ReflectionProperty;
 use DateTimeImmutable;
 use Exception;
+use Osumi\OsumiFramework\Core\OConfig;
 
 abstract class OModel {
   // Class properties
@@ -32,6 +33,7 @@ abstract class OModel {
    *         comment: string,
    *         precision: int|null,
    *         scale: int|null,
+   *         timestamp_precision: int|null,
    *         visible: bool,
    *         ref: string|null,
    *         primary?: bool,
@@ -772,6 +774,7 @@ abstract class OModel {
           'comment' => '',
           'precision' => null,
           'scale' => null,
+          'timestamp_precision' => null,
           'visible' => true,
           'ref' => null
         ];
@@ -800,6 +803,7 @@ abstract class OModel {
             $field_schema['visible'] = $attr_instance->visible;
             $field_schema['ref'] = $attr_instance->ref;
             $field_schema['comment'] = $attr_instance->comment;
+            $field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
             if ($attr_instance->type === OField::DECIMAL) {
               $field_schema['precision'] = $attr_instance->precision
                 ?? OField::DECIMAL_DEFAULT_PRECISION;
@@ -809,14 +813,17 @@ abstract class OModel {
           } elseif ($attr_instance instanceof OCreatedAt) {
             $field_schema['type'] = OField::DATETIME;
             $field_schema['comment'] = $attr_instance->comment;
+            $field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
             $schema['created_at'] = $field_name;
           } elseif ($attr_instance instanceof OUpdatedAt) {
             $field_schema['type'] = OField::DATETIME;
             $field_schema['comment'] = $attr_instance->comment;
+            $field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
             $schema['updated_at'] = $field_name;
           } elseif ($attr_instance instanceof ODeletedAt) {
             $field_schema['type'] = OField::DATETIME;
             $field_schema['comment'] = $attr_instance->comment;
+            $field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
             $schema['deleted_at'] = $field_name;
           }
         }
@@ -2270,7 +2277,62 @@ abstract class OModel {
   }
 
   /**
-   * Get the model schema definition.
+   * Get the active default precision for automatic ORM timestamps.
+   *
+   * @return int Configured precision, or zero when no configuration is loaded.
+   */
+  private static function getConfiguredTimestampPrecision(): int {
+    $config = $GLOBALS['core']->config ?? null;
+
+    return $config instanceof OConfig
+      ? $config->getOrmTimestampPrecision()
+      : OTimestampPrecision::DEFAULT_PRECISION;
+  }
+
+  /**
+   * Resolve the effective precision of a DATETIME field.
+   *
+   * The cached schema stores only the explicitly declared precision.
+   * Automatic timestamp fields without an override inherit the active
+   * configuration; ordinary DATETIME fields default to seconds.
+   *
+   * @param array{
+   *     fields: array<string, array{timestamp_precision: int|null}>,
+   *     created_at: string|null,
+   *     updated_at: string|null,
+   *     deleted_at: string|null
+   * } $schema Cached model schema.
+   * @param string $field_name DATETIME field name.
+   * @param int $default_precision Configured automatic timestamp precision.
+   *
+   * @return int Effective fractional-second precision.
+   */
+  private static function resolveTimestampPrecision(
+    array $schema,
+    string $field_name,
+    int $default_precision
+  ): int {
+    $precision = $schema['fields'][$field_name]['timestamp_precision'];
+
+    if ($precision !== null) {
+      return $precision;
+    }
+
+    if (
+      $field_name === $schema['created_at'] ||
+      $field_name === $schema['updated_at'] ||
+      $field_name === $schema['deleted_at']
+    ) {
+      return $default_precision;
+    }
+
+    return OTimestampPrecision::DEFAULT_PRECISION;
+  }
+
+  /**
+   * Get the model schema definition with effective timestamp precisions.
+   *
+   * The cached attribute metadata is not modified.
    *
    * @return array{
    *     table_name: string,
@@ -2281,6 +2343,9 @@ abstract class OModel {
    *         default: mixed,
    *         max: int|null,
    *         comment: string,
+   *         precision: int|null,
+   *         scale: int|null,
+   *         timestamp_precision: int|null,
    *         visible: bool,
    *         ref: string|null,
    *         primary?: bool,
@@ -2302,7 +2367,21 @@ abstract class OModel {
       );
     }
 
-    return self::$schema_cache[$class_name];
+    $schema = self::$schema_cache[$class_name];
+    $default_precision = self::getConfiguredTimestampPrecision();
+
+    foreach ($schema['fields'] as $field_name => $field) {
+      if ($field['type'] === OField::DATETIME) {
+        $schema['fields'][$field_name]['timestamp_precision'] =
+          self::resolveTimestampPrecision(
+            $schema,
+            $field_name,
+            $default_precision
+          );
+      }
+    }
+
+    return $schema;
   }
 
   /**
@@ -2351,6 +2430,7 @@ abstract class OModel {
     $schema = self::$schema_cache[$class_name];
     $table_name = $schema['table_name'];
     $fields = $schema['fields'];
+    $default_precision = self::getConfiguredTimestampPrecision();
 
     $sql_fields = [];
     $primary_key = [];
@@ -2359,6 +2439,7 @@ abstract class OModel {
 
     foreach ($fields as $field_name => $field) {
       $sql_field = "`{$field_name}`";
+      $timestamp_precision = 0;
 
       // Field type
       switch ($field['type']) {
@@ -2396,7 +2477,18 @@ abstract class OModel {
           break;
 
         case OField::DATETIME:
+          $timestamp_precision = self::resolveTimestampPrecision(
+            $schema,
+            $field_name,
+            $default_precision
+          );
+
           $sql_field .= " DATETIME";
+
+          if ($timestamp_precision > 0) {
+            $sql_field .= "({$timestamp_precision})";
+          }
+
           break;
       }
 
@@ -2415,6 +2507,10 @@ abstract class OModel {
           )
         ) {
           $sql_field .= 'CURRENT_TIMESTAMP';
+
+          if ($timestamp_precision > 0) {
+            $sql_field .= "({$timestamp_precision})";
+          }
         } elseif ($field['type'] === OField::DECIMAL) {
           $sql_field .= $field['default'];
         } else {

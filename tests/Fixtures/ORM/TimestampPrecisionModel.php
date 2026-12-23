@@ -30,6 +30,24 @@ final class TimestampPrecisionModel extends OModel {
 	#[OField(type: OField::DATETIME)]
 	public ?string $legacy_at = null;
 
+	#[OField(
+		type: OField::DATETIME,
+		nullable: false,
+		default: OField::CURRENT_TIMESTAMP,
+		timestamp_precision: 3
+	)]
+	public ?string $received_at = null;
+
+	#[OField(type: OField::DATE)]
+	public ?string $event_date = null;
+
+	#[OField(
+		type: OField::DECIMAL,
+		precision: 12,
+		scale: 4
+	)]
+	public ?string $amount = null;
+
 	#[OCreatedAt(
 		comment: 'Creation timestamp.',
 		timestamp_precision: 3
