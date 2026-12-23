@@ -47,6 +47,18 @@ abstract class OModel {
    */
   protected static array $schema_cache = [];
   /**
+   * Cache the most recently resolved effective schema for each model class.
+   *
+   * @var array<class-string, array{
+   *     precision: int,
+   *     timezone: string,
+   *     source: array<string, mixed>,
+   *     schema: array<string, mixed>
+   * }>
+   */
+  private static array $effective_schema_cache = [];
+
+  /**
    * @var array<class-string, bool>
    */
   protected static array $model_validated = [];
@@ -443,17 +455,21 @@ abstract class OModel {
     mixed $value,
     int $precision
   ): string {
-    $date = is_string($value)
-      ? OTimestampPrecision::parseDateTimeValue($value, $precision)
+    $normalized = is_string($value)
+      ? OTimestampPrecision::normalizeDateTimeValue(
+        $value,
+        $precision
+      )
       : null;
 
-    if ($date === null) {
+    if ($normalized === null) {
       throw new \UnexpectedValueException(
-        "DATETIME field '{$field_name}' must be a valid date and time representable at precision {$precision}."
+        "DATETIME field '{$field_name}' must be a valid "
+          . "date and time representable at precision {$precision}."
       );
     }
 
-    return OTimestampPrecision::format($date, $precision);
+    return $normalized;
   }
 
   /**
@@ -1212,24 +1228,25 @@ abstract class OModel {
             $default_precision
           );
 
-          $date = is_string($value)
-            ? OTimestampPrecision::parseDateTimeValue($value, $timestamp_precision)
+          $normalized = is_string($value)
+            ? OTimestampPrecision::normalizeDateTimeValue(
+              $value,
+              $timestamp_precision
+            )
             : null;
 
-          if ($date === null) {
+          if ($normalized === null) {
             $format = $timestamp_precision === 0
               ? 'Y-m-d H:i:s'
               : "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
             throw new Exception(
-              "The '{$field_name}' field must be in a valid date and time format ({$format})."
+              "The '{$field_name}' field must be in a valid "
+                . "date and time format ({$format})."
             );
           }
 
-          $this->$field_name = OTimestampPrecision::format(
-            $date,
-            $timestamp_precision
-          );
+          $this->$field_name = $normalized;
 
           break;
 
@@ -2498,19 +2515,36 @@ abstract class OModel {
    */
   public function getModel(): array {
     $class_name = static::class;
+
     if (!isset(self::$schema_cache[$class_name])) {
       throw new Exception(
         "Model schema '{$class_name}' has not been initialized."
       );
     }
 
-    $schema = self::$schema_cache[$class_name];
+    $source = self::$schema_cache[$class_name];
+
     $default_precision = self::getConfiguredTimestampPrecision();
+
+    $timezone = date_default_timezone_get();
+
+    $cached = self::$effective_schema_cache[$class_name] ?? null;
+
+    if (
+      $cached !== null &&
+      $cached['precision'] === $default_precision &&
+      $cached['timezone'] === $timezone &&
+      $cached['source'] === $source
+    ) {
+      return $cached['schema'];
+    }
+
+    $schema = $source;
 
     foreach ($schema['fields'] as $field_name => $field) {
       if ($field['type'] === OField::DATETIME) {
         $timestamp_precision = self::resolveTimestampPrecision(
-          $schema,
+          $source,
           $field_name,
           $default_precision
         );
@@ -2534,6 +2568,13 @@ abstract class OModel {
         }
       }
     }
+
+    self::$effective_schema_cache[$class_name] = [
+      'precision' => $default_precision,
+      'timezone' => $timezone,
+      'source' => $source,
+      'schema' => $schema
+    ];
 
     return $schema;
   }

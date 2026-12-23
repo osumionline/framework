@@ -58,19 +58,21 @@ final class OTimestampPrecision {
     ): string {
         self::assertValid($precision);
 
-        $value = $instant->format('Y-m-d H:i:s');
-
         if ($precision === 0) {
+            return $instant->format('Y-m-d H:i:s');
+        }
+
+        $value = $instant->format('Y-m-d H:i:s.u');
+
+        if ($precision === self::MAX_PRECISION) {
             return $value;
         }
 
-        return $value
-            . '.'
-            . substr(
-                $instant->format('u'),
-                0,
-                $precision
-            );
+        return substr(
+            $value,
+            0,
+            $precision - self::MAX_PRECISION
+        );
     }
 
     /**
@@ -100,6 +102,20 @@ final class OTimestampPrecision {
             );
         }
 
+        if ($precision === 3 && strlen($value) === 23) {
+            return self::parseTemporalValue(
+                $value,
+                'Y-m-d H:i:s.v'
+            );
+        }
+
+        if ($precision === 6 && strlen($value) === 26) {
+            return self::parseTemporalValue(
+                $value,
+                'Y-m-d H:i:s.u'
+            );
+        }
+
         if (
             preg_match(
                 '/\A([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,6}))?\z/',
@@ -122,6 +138,46 @@ final class OTimestampPrecision {
         return self::parseTemporalValue(
             $matches[1] . '.' . str_pad($fraction, 6, '0'),
             'Y-m-d H:i:s.u'
+        );
+    }
+
+    /**
+     * Normalize a valid DATETIME value to its canonical precision.
+     *
+     * Values already using the canonical representation are returned
+     * unchanged after validation, avoiding unnecessary formatting.
+     *
+     * @param string $value Raw DATETIME value.
+     * @param int $precision Effective fractional-second precision.
+     *
+     * @return string|null Canonical value, or null when invalid.
+     *
+     * @throws InvalidArgumentException If the precision is invalid.
+     */
+    public static function normalizeDateTimeValue(
+        string $value,
+        int $precision
+    ): ?string {
+        $date = self::parseDateTimeValue(
+            $value,
+            $precision
+        );
+
+        if ($date === null) {
+            return null;
+        }
+
+        $expected_length = $precision === 0
+            ? 19
+            : 20 + $precision;
+
+        if (strlen($value) === $expected_length) {
+            return $value;
+        }
+
+        return self::format(
+            $date,
+            $precision
         );
     }
 

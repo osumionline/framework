@@ -14,6 +14,7 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\TimestampPrecisionModel;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\TimestampTimezoneDefaultModel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -683,5 +684,102 @@ final class OTimestampPrecisionNormalizationTest extends TestCase {
             'SQL generation' => ['toSQL'],
             'persistence' => ['save']
         ];
+    }
+
+    /**
+     * Verify that effective schema cache entries cannot be modified by
+     * consumers of model metadata.
+     *
+     * @return void
+     */
+    public function testEffectiveSchemaCacheIsIsolated(): void {
+        $this->config->setOrmTimestampPrecision(3);
+
+        $model = new TimestampLiteralDefaultModel();
+
+        $first = $model->getModel();
+
+        $first['fields']['created_at']['timestamp_precision'] = 6;
+        $first['fields']['scheduled_at']['default'] = 'modified';
+
+        $second = $model->getModel();
+
+        self::assertSame(
+            3,
+            $second['fields']['created_at']['timestamp_precision']
+        );
+
+        self::assertSame(
+            '2026-12-23 10:34:12.100',
+            $second['fields']['scheduled_at']['default']
+        );
+
+        $this->config->setOrmTimestampPrecision(6);
+
+        $third = $model->getModel();
+
+        self::assertSame(
+            6,
+            $third['fields']['created_at']['timestamp_precision']
+        );
+
+        self::assertSame(
+            '2026-12-23 10:34:12.000000',
+            $third['fields']['created_at']['default']
+        );
+
+        $this->config->setOrmTimestampPrecision(3);
+
+        self::assertSame(
+            $second,
+            $model->getModel()
+        );
+    }
+
+    /**
+     * Verify that changing the active timezone invalidates effective
+     * metadata containing timezone-sensitive literal defaults.
+     *
+     * @return void
+     */
+    public function testEffectiveSchemaCacheRespectsTimezone(): void {
+        $previous_timezone = date_default_timezone_get();
+
+        try {
+            date_default_timezone_set('UTC');
+
+            $model = new TimestampTimezoneDefaultModel();
+
+            $schema = $model->getModel();
+
+            self::assertSame(
+                '2026-03-29 02:30:00.123',
+                $schema['fields']['scheduled_at']['default']
+            );
+
+            date_default_timezone_set('Europe/Madrid');
+
+            try {
+                $model->getModel();
+
+                self::fail(
+                    'A nonexistent local timestamp was expected to be rejected.'
+                );
+            } catch (UnexpectedValueException $e) {
+                self::assertStringContainsString(
+                    "DATETIME field 'scheduled_at'",
+                    $e->getMessage()
+                );
+            }
+
+            date_default_timezone_set('UTC');
+
+            self::assertSame(
+                $schema,
+                $model->getModel()
+            );
+        } finally {
+            date_default_timezone_set($previous_timezone);
+        }
     }
 }
