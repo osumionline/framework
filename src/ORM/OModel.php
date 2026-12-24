@@ -1136,9 +1136,14 @@ abstract class OModel {
   }
 
   /**
-   * Validate current record object before saving data
+   * Validate and normalize the current model values before persistence.
    *
    * @return void
+   *
+   * @throws Exception If a required field is missing or a field value does not
+   *                   satisfy its ORM schema definition.
+   * @throws \UnexpectedValueException If a numeric value cannot be represented
+   *                                   according to its ORM field contract.
    */
   protected function validate(): void {
     $schema = self::$schema_cache[static::class];
@@ -1189,10 +1194,19 @@ abstract class OModel {
           break;
 
         case OField::FLOAT:
-          if (!is_float($value) && !is_int($value)) {
-            throw new Exception("The '{$field_name}' field must be a decimal number.");
-          }
-          break;
+			if (!is_float($value) && !is_int($value)) {
+				throw new Exception(
+					"The '{$field_name}' field must be a decimal number."
+				);
+			}
+
+			if (!is_finite((float) $value)) {
+				throw new \UnexpectedValueException(
+					"The '{$field_name}' field must be a finite decimal number."
+				);
+			}
+
+			break;
 
         case OField::DECIMAL:
           if (!is_string($value)) {
