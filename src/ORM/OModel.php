@@ -374,6 +374,15 @@ abstract class OModel {
 
         break;
 
+      case OField::TINYINT:
+      case OField::SMALLINT:
+      case OField::MEDIUMINT:
+        return OIntegerType::normalizeNarrowValue(
+          $field_name,
+          $field_type,
+          $value
+        );
+
       case OField::FLOAT:
         if (is_int($value)) {
           return (float) $value;
@@ -623,20 +632,14 @@ abstract class OModel {
       );
     }
 
-    if ($field instanceof OPK) {
+        if ($field instanceof OPK) {
       if (
         $field->incr &&
-        !in_array(
-          $type,
-          [
-            OField::NUMBER,
-            OField::BIGINT
-          ],
-          true
-        )
+        !OIntegerType::isInteger($type)
       ) {
         throw new Exception(
-          "Auto-increment primary key '{$field_name}' must use OField::NUMBER or OField::BIGINT."
+          "Auto-increment primary key '{$field_name}' "
+            . 'must use an integer ORM field type.'
         );
       }
 
@@ -720,6 +723,9 @@ abstract class OModel {
     switch ($type) {
       case OField::NUMBER:
       case OField::BIGINT:
+      case OField::TINYINT:
+      case OField::SMALLINT:
+      case OField::MEDIUMINT:
         if ($property_type_name !== 'int') {
           throw new Exception(
             "The type of the property '{$field_name}' does not match the expected type '{$type}'."
@@ -1196,6 +1202,16 @@ abstract class OModel {
               "The '{$field_name}' field must be an integer."
             );
           }
+          break;
+
+        case OField::TINYINT:
+        case OField::SMALLINT:
+        case OField::MEDIUMINT:
+          OIntegerType::normalizeNarrowValue(
+            $field_name,
+            $field['type'],
+            $value
+          );
           break;
 
         case OField::FLOAT:
@@ -2851,6 +2867,8 @@ abstract class OModel {
  * @throws \LogicException If the model is new, its primary key is
  *                         incomplete or its generated identity could
  *                         not be recovered.
+  * @throws \UnexpectedValueException If a narrow integer primary key
+ *                                   is outside its supported range.
  */
     protected function assertPersisted(): void {
     $this->assertInsertIdentityAvailable();
@@ -2867,6 +2885,16 @@ abstract class OModel {
       if ($this->$primary_key === null) {
         throw new \LogicException(
           "Persisted model primary key field '{$primary_key}' cannot be null."
+        );
+      }
+
+      $field_type = $schema['fields'][$primary_key]['type'];
+
+      if (OIntegerType::isNarrow($field_type)) {
+        OIntegerType::normalizeNarrowValue(
+          $primary_key,
+          $field_type,
+          $this->$primary_key
         );
       }
     }
@@ -3086,6 +3114,18 @@ abstract class OModel {
 
         case OField::BIGINT:
           $sql_field .= " BIGINT";
+          break;
+
+        case OField::TINYINT:
+          $sql_field .= " TINYINT";
+          break;
+
+        case OField::SMALLINT:
+          $sql_field .= " SMALLINT";
+          break;
+
+        case OField::MEDIUMINT:
+          $sql_field .= " MEDIUMINT";
           break;
 
         case OField::FLOAT:

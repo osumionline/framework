@@ -225,8 +225,8 @@ final class OModelTest extends TestCase {
         $model->validateForTest();
     }
 
-    /**
-     * Test that an auto-increment primary key must be numeric.
+        /**
+     * Test that an auto-increment primary key must use an integer type.
      *
      * @return void
      */
@@ -236,7 +236,8 @@ final class OModelTest extends TestCase {
         );
 
         $this->expectExceptionMessageIs(
-            "Auto-increment primary key 'code' must use OField::NUMBER or OField::BIGINT."
+            "Auto-increment primary key 'code' "
+                . 'must use an integer ORM field type.'
         );
 
         new InvalidAutoIncrementModel();
