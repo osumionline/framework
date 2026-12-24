@@ -20,6 +20,11 @@ abstract class OModel {
   protected bool $is_new_record = true;
 
   /**
+   * Whether a successful INSERT could not provide a usable identity.
+   */
+  private bool $insert_identity_unavailable = false;
+
+  /**
    * @var array<string, mixed>
    */
   protected array $original_values = [];
@@ -2302,18 +2307,91 @@ abstract class OModel {
     return (int) ($result['num'] ?? 0);
   }
 
+    /**
+   * Recover and normalize an auto-increment primary key after a successful
+   * INSERT.
+   *
+   * @param PDO $db Active database connection.
+   * @param string $field_name Primary key field name.
+   * @param string $field_type ORM primary key type.
+   *
+   * @return int Positive generated primary key.
+   *
+   * @throws OInsertIdentityException If the generated primary key cannot
+   *                                  be recovered or represented safely.
+   */
+  private static function recoverGeneratedPrimaryKey(
+    PDO $db,
+    string $field_name,
+    string $field_type
+  ): int {
+    try {
+      $raw_id = $db->lastInsertId();
+
+      if ($raw_id === false) {
+        throw new \UnexpectedValueException(
+          'PDO did not return a generated primary key.'
+        );
+      }
+
+      $id = self::normalizeModelValue(
+        $field_name,
+        $field_type,
+        $raw_id
+      );
+
+      if (!is_int($id) || $id <= 0) {
+        throw new \UnexpectedValueException(
+          "Generated primary key '{$field_name}' must be a positive integer."
+        );
+      }
+
+      return $id;
+    } catch (\Throwable $exception) {
+      throw new OInsertIdentityException(
+        "INSERT executed successfully, but generated primary key "
+          . "'{$field_name}' could not be recovered. "
+          . 'The model cannot be used for further writes.',
+        0,
+        $exception
+      );
+    }
+  }
+
   /**
+   * Prevent writes using a model whose generated identity could not
+   * be recovered after a successful INSERT.
+   *
+   * @return void
+   *
+   * @throws \LogicException If the model has an unavailable generated
+   *                         primary key.
+   */
+  private function assertInsertIdentityAvailable(): void {
+    if ($this->insert_identity_unavailable) {
+      throw new \LogicException(
+        'The model cannot be used for writes because its generated '
+          . 'primary key could not be recovered after INSERT.'
+      );
+    }
+  }
+
+    /**
    * Save the model to the database.
    *
-   * New records are inserted and persisted records are updated only when their
-   * values have changed.
+   * New records are inserted and persisted records are updated only when
+   * their values have changed.
    *
    * @return bool Whether the database operation succeeded.
    *
-   * @throws \LogicException If an update is attempted on a non-persisted model.
+   * @throws \LogicException If the model cannot be used for persistence.
    * @throws \Exception If model validation fails.
+   * @throws OInsertIdentityException If an INSERT succeeds but its
+   *                                  generated identity cannot be recovered.
    */
   public function save(): bool {
+    $this->assertInsertIdentityAvailable();
+
     if ($this->is_new_record) {
       $this->applyDefaults();
     }
@@ -2395,8 +2473,43 @@ abstract class OModel {
         $stmt,
         $params
       );
-      if (!$result) {
+
+            if (!$result) {
         return false;
+      }
+
+      /*
+       * The INSERT has been executed successfully. Invalidate cached rows
+       * immediately, even if recovering the generated identity fails.
+       *
+       * This does not imply that an active transaction has been committed.
+       */
+      self::clearResultsCache();
+
+      $this->is_new_record = false;
+
+      foreach ($schema['primary_key'] as $primary_key_field) {
+        $field = $fields[$primary_key_field];
+
+        if (!empty($field['auto_increment'])) {
+          /*
+           * Do not retain an explicitly supplied value for an
+           * auto-increment field or allow another write if identity
+           * recovery fails.
+           */
+          $this->insert_identity_unavailable = true;
+          $this->$primary_key_field = null;
+
+          $this->$primary_key_field = self::recoverGeneratedPrimaryKey(
+            $db,
+            $primary_key_field,
+            $field['type']
+          );
+
+          $this->insert_identity_unavailable = false;
+
+          break;
+        }
       }
 
       if (
@@ -2413,18 +2526,6 @@ abstract class OModel {
         $this->{$schema['updated_at']} = $updated_at_value;
       }
 
-      foreach ($schema['primary_key'] as $primary_key_field) {
-        $field = $fields[$primary_key_field];
-
-        if (!empty($field['auto_increment'])) {
-          $this->$primary_key_field = (int) $db->lastInsertId();
-          break;
-        }
-      }
-
-      $this->is_new_record = false;
-
-      self::clearResultsCache();
       $this->syncOriginalValues();
 
       return true;
@@ -2742,14 +2843,18 @@ abstract class OModel {
   }
 
   /**
-   * Ensure that the model represents a persisted record with a complete primary
-   * key.
-   *
-   * @return void
-   *
-   * @throws \LogicException If the model is new or its primary key is incomplete.
-   */
-  protected function assertPersisted(): void {
+ * Ensure that the model represents a persisted record with a complete
+ * and usable primary key.
+ *
+ * @return void
+ *
+ * @throws \LogicException If the model is new, its primary key is
+ *                         incomplete or its generated identity could
+ *                         not be recovered.
+ */
+    protected function assertPersisted(): void {
+    $this->assertInsertIdentityAvailable();
+
     if ($this->is_new_record) {
       throw new \LogicException(
         'The operation requires an existing persisted model.'

@@ -26,6 +26,12 @@ final class SqlContractPDO extends PDO {
 
     public bool $next_prepare_result = true;
 
+    public string|false $last_insert_id_result = '7';
+
+    public ?\PDOException $last_insert_id_exception = null;
+
+    public int $last_insert_id_calls = 0;
+
     /**
      * Do not connect to a real database.
      *
@@ -69,15 +75,26 @@ final class SqlContractPDO extends PDO {
         return $statement;
     }
 
-    /**
-     * Simulate a generated auto-increment primary key.
+        /**
+     * Simulate recovery of a generated auto-increment primary key.
      *
      * @param string|null $name Sequence name, if any.
      *
-     * @return string Generated primary key.
+     * @return string|false Configured identity recovery result.
+     *
+     * @throws \PDOException If identity recovery is configured to fail
+     *                       with a database exception.
      */
-    public function lastInsertId(?string $name = null): string|false {
-        return '7';
+    public function lastInsertId(
+        ?string $name = null
+    ): string|false {
+        $this->last_insert_id_calls++;
+
+        if ($this->last_insert_id_exception !== null) {
+            throw $this->last_insert_id_exception;
+        }
+
+        return $this->last_insert_id_result;
     }
 
     /**
