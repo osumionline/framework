@@ -9,6 +9,7 @@ use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
+use Osumi\OsumiFramework\ORM\OIntegerType;
 
 /**
  * Generates all model files from a JSON file.
@@ -298,15 +299,20 @@ class GenerateModelFromTask extends OTask {
         !in_array(
           $field['type'],
           [
-            'OField::NUMBER',
+            'OField::TINYINT',
+            'OField::SMALLINT',
+            'OField::MEDIUMINT',
+            'OField::INT',
             'OField::BIGINT',
-            'OField::TEXT',
+            'OField::VARCHAR',
             'OField::LONGTEXT',
             'OField::FLOAT',
             'OField::BOOL',
             'OField::DATE',
             'OField::DATETIME',
-            'OField::DECIMAL'
+            'OField::DECIMAL',
+            'OField::NUMBER',
+            'OField::TEXT'
           ],
           true
         )
@@ -317,15 +323,35 @@ class GenerateModelFromTask extends OTask {
       }
     }
 
+    $field_type = $field['type'] ?? match ($field['decorator']) {
+      'OPK' => 'OField::INT',
+
+      'OField' => match ($field['attribute_type']) {
+        'int' => 'OField::INT',
+        'string' => 'OField::VARCHAR',
+        'float' => 'OField::FLOAT',
+        'bool' => 'OField::BOOL'
+      },
+
+      default => null
+    };
+
     if (
-      array_key_exists('type', $field) &&
+      $field_type !== null &&
       array_key_exists('attribute_type', $field)
     ) {
-      $expected_attribute_type = match ($field['type']) {
-        'OField::NUMBER',
-        'OField::BIGINT' => 'int',
+      $expected_attribute_type = match ($field_type) {
+        'OField::TINYINT',
+        'OField::SMALLINT',
+        'OField::MEDIUMINT',
+        'OField::INT',
+        'OField::BIGINT',
+        'OField::NUMBER' => 'int',
+
         'OField::FLOAT' => 'float',
         'OField::BOOL' => 'bool',
+
+        'OField::VARCHAR',
         'OField::TEXT',
         'OField::LONGTEXT',
         'OField::DATE',
@@ -338,13 +364,11 @@ class GenerateModelFromTask extends OTask {
         $expected_attribute_type
       ) {
         throw new \InvalidArgumentException(
-          "Field '{$field['name']}' type '{$field['type']}' is incompatible with PHP attribute type '{$field['attribute_type']}'."
+          "Field '{$field['name']}' type '{$field_type}' is incompatible with PHP attribute type '{$field['attribute_type']}'."
         );
       }
     }
 
-    $field_type = $field['type']
-      ?? null;
     $this->validateTimestampField($field);
 
     if (
@@ -449,25 +473,21 @@ class GenerateModelFromTask extends OTask {
     }
 
     if ($field['decorator'] === 'OPK') {
-      $field_type = $field['type']
-        ?? 'OField::NUMBER';
-
       $is_incremental = $field['incr']
         ?? true;
 
       if (
         $is_incremental &&
-        !in_array(
-          $field_type,
-          [
-            'OField::NUMBER',
-            'OField::BIGINT'
-          ],
-          true
+        !OIntegerType::isInteger(
+          substr(
+            $field_type,
+            strlen('OField::')
+          )
         )
       ) {
         throw new \InvalidArgumentException(
-          "Auto-increment primary key '{$field['name']}' must use OField::NUMBER or OField::BIGINT."
+          "Auto-increment primary key '{$field['name']}' "
+            . 'must use an integer ORM field type.'
         );
       }
 
@@ -548,6 +568,45 @@ class GenerateModelFromTask extends OTask {
       throw new \InvalidArgumentException(
         "Field '{$field['name']}' contains an unsupported default value."
       );
+    }
+
+    if (
+      $field_type !== null &&
+      isset($field['default'])
+    ) {
+      $orm_type = substr(
+        $field_type,
+        strlen('OField::')
+      );
+
+      if (
+        OIntegerType::hasExplicitSignedRange(
+          $orm_type
+        )
+      ) {
+        try {
+          OIntegerType::normalizeSignedValue(
+            $field['name'],
+            $orm_type,
+            $field['default']
+          );
+        } catch (\UnexpectedValueException $exception) {
+          throw new \InvalidArgumentException(
+            $exception->getMessage(),
+            0,
+            $exception
+          );
+        }
+      }
+
+      if (
+        $orm_type === OField::VARCHAR &&
+        !is_string($field['default'])
+      ) {
+        throw new \InvalidArgumentException(
+          "VARCHAR field '{$field['name']}' default value must be a string."
+        );
+      }
     }
   }
 

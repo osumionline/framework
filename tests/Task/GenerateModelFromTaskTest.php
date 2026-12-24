@@ -1343,4 +1343,533 @@ final class GenerateModelFromTaskTest extends TestCase {
 
         return $cases;
     }
+
+    /**
+     * Verify generation and SQL round-trip of canonical field types.
+     */
+    public function testGeneratesCanonicalFieldTypes(): void {
+        $file = $this->writeDefinition([
+            'model' => [
+                [
+                    'name' => 'generated_canonical_model_for_test',
+                    'fields' => [
+                        [
+                            'name' => 'id',
+                            'decorator' => 'OPK',
+                            'type' => 'OField::INT'
+                        ],
+                        [
+                            'name' => 'tiny',
+                            'decorator' => 'OField',
+                            'type' => 'OField::TINYINT',
+                            'attribute_type' => 'int',
+                            'default' => -128
+                        ],
+                        [
+                            'name' => 'small',
+                            'decorator' => 'OField',
+                            'type' => 'OField::SMALLINT',
+                            'attribute_type' => 'int',
+                            'default' => '32767'
+                        ],
+                        [
+                            'name' => 'medium',
+                            'decorator' => 'OField',
+                            'type' => 'OField::MEDIUMINT',
+                            'attribute_type' => 'int',
+                            'default' => 8388607
+                        ],
+                        [
+                            'name' => 'quantity',
+                            'decorator' => 'OField',
+                            'type' => 'OField::INT',
+                            'attribute_type' => 'int',
+                            'default' => '-2147483648'
+                        ],
+                        [
+                            'name' => 'label',
+                            'decorator' => 'OField',
+                            'type' => 'OField::VARCHAR',
+                            'attribute_type' => 'string',
+                            'max' => 100,
+                            'nullable' => false,
+                            'default' => 'Example'
+                        ],
+                        [
+                            'name' => 'inferred_int',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'int',
+                            'default' => 2147483647
+                        ],
+                        [
+                            'name' => 'inferred_text',
+                            'decorator' => 'OField',
+                            'attribute_type' => 'string',
+                            'max' => 30
+                        ],
+                        [
+                            'name' => 'legacy_number',
+                            'decorator' => 'OField',
+                            'type' => 'OField::NUMBER',
+                            'attribute_type' => 'int'
+                        ],
+                        [
+                            'name' => 'legacy_text',
+                            'decorator' => 'OField',
+                            'type' => 'OField::TEXT',
+                            'attribute_type' => 'string',
+                            'max' => 50
+                        ],
+                        [
+                            'name' => 'created_at',
+                            'decorator' => 'OCreatedAt'
+                        ],
+                        [
+                            'name' => 'updated_at',
+                            'decorator' => 'OUpdatedAt'
+                        ]
+                    ],
+                    'refs' => []
+                ]
+            ]
+        ]);
+
+        $this->runGenerator($file);
+
+        $generated_path = $this->project->getPath(
+            'src/Model/GeneratedCanonicalModelForTest.php'
+        );
+
+        self::assertFileExists($generated_path);
+
+        $content = file_get_contents($generated_path);
+
+        self::assertIsString($content);
+
+        foreach (
+            [
+                'TINYINT',
+                'SMALLINT',
+                'MEDIUMINT',
+                'INT',
+                'VARCHAR',
+                'NUMBER',
+                'TEXT'
+            ] as $type
+        ) {
+            self::assertStringContainsString(
+                'type: OField::' . $type,
+                $content
+            );
+        }
+
+        self::assertStringContainsString(
+            'public ?int $quantity;',
+            $content
+        );
+
+        self::assertStringContainsString(
+            'public ?string $label;',
+            $content
+        );
+
+        require_once $generated_path;
+
+        $class_name =
+            'Osumi\\OsumiFramework\\App\\Model\\GeneratedCanonicalModelForTest';
+
+        $model = new $class_name();
+
+        $fields = $model->getModel()['fields'];
+
+        self::assertSame(
+            OField::INT,
+            $fields['inferred_int']['type']
+        );
+
+        self::assertSame(
+            OField::VARCHAR,
+            $fields['inferred_text']['type']
+        );
+
+        self::assertSame(
+            -128,
+            $fields['tiny']['default']
+        );
+
+        self::assertSame(
+            32767,
+            $fields['small']['default']
+        );
+
+        self::assertSame(
+            8388607,
+            $fields['medium']['default']
+        );
+
+        self::assertSame(
+            -2147483647 - 1,
+            $fields['quantity']['default']
+        );
+
+        $sql = $model->toSQL();
+
+        foreach (
+            [
+                '`id` INT NOT NULL AUTO_INCREMENT',
+                '`tiny` TINYINT DEFAULT -128',
+                '`small` SMALLINT DEFAULT 32767',
+                '`medium` MEDIUMINT DEFAULT 8388607',
+                '`quantity` INT DEFAULT -2147483648',
+                '`label` VARCHAR(100)',
+                '`inferred_int` INT DEFAULT 2147483647',
+                '`inferred_text` VARCHAR(30)',
+                '`legacy_number` INT(11)',
+                '`legacy_text` VARCHAR(50)'
+            ] as $definition
+        ) {
+            self::assertStringContainsString(
+                $definition,
+                $sql
+            );
+        }
+    }
+
+    /**
+     * @return array<string, array{?string, bool, string}>
+     */
+    public static function canonicalPrimaryKeyProvider(): array {
+        return [
+            'inferred INT' => [
+                null,
+                true,
+                'int'
+            ],
+            'TINYINT' => [
+                'OField::TINYINT',
+                true,
+                'int'
+            ],
+            'SMALLINT' => [
+                'OField::SMALLINT',
+                true,
+                'int'
+            ],
+            'MEDIUMINT' => [
+                'OField::MEDIUMINT',
+                true,
+                'int'
+            ],
+            'INT' => [
+                'OField::INT',
+                true,
+                'int'
+            ],
+            'VARCHAR' => [
+                'OField::VARCHAR',
+                false,
+                'string'
+            ]
+        ];
+    }
+
+    /**
+     * Verify generation of canonical primary keys without an explicit
+     * PHP attribute type.
+     */
+    #[DataProvider('canonicalPrimaryKeyProvider')]
+    public function testGeneratesCanonicalPrimaryKeys(
+        ?string $type,
+        bool $incr,
+        string $attribute_type
+    ): void {
+        $primary_key = [
+            'name' => 'id',
+            'decorator' => 'OPK',
+            'incr' => $incr
+        ];
+
+        if ($type !== null) {
+            $primary_key['type'] = $type;
+        }
+
+        if ($type === 'OField::VARCHAR') {
+            $primary_key['max'] = 36;
+        }
+
+        $file = $this->writeDefinition([
+            'model' => [
+                [
+                    'name' => 'canonical_primary_key_test',
+                    'fields' => [
+                        $primary_key,
+                        [
+                            'name' => 'created_at',
+                            'decorator' => 'OCreatedAt'
+                        ],
+                        [
+                            'name' => 'updated_at',
+                            'decorator' => 'OUpdatedAt'
+                        ]
+                    ],
+                    'refs' => []
+                ]
+            ]
+        ]);
+
+        $this->runGenerator($file);
+
+        $generated_path = $this->project->getPath(
+            'src/Model/CanonicalPrimaryKeyTest.php'
+        );
+
+        self::assertFileExists($generated_path);
+
+        $content = file_get_contents($generated_path);
+
+        self::assertIsString($content);
+
+        self::assertStringContainsString(
+            'public ?' . $attribute_type . ' $id;',
+            $content
+        );
+
+        self::assertStringContainsString(
+            'incr: ' . ($incr ? 'true' : 'false'),
+            $content
+        );
+
+        if ($type !== null) {
+            self::assertStringContainsString(
+                'type: ' . $type,
+                $content
+            );
+        } else {
+            self::assertStringNotContainsString(
+                'type: OField::',
+                $content
+            );
+        }
+
+        if ($type === 'OField::VARCHAR') {
+            self::assertStringContainsString(
+                'max: 36',
+                $content
+            );
+        }
+    }
+
+    /**
+     * Provide invalid canonical field definitions.
+     *
+     * @return array<string, array{
+     *     array<string, mixed>,
+     *     string
+     * }>
+     */
+    public static function invalidCanonicalFieldProvider(): array {
+        $cases = [];
+
+        $integer_ranges = [
+            'TINYINT' => [-129, 128],
+            'SMALLINT' => [-32769, 32768],
+            'MEDIUMINT' => [-8388609, 8388608],
+            'INT' => ['-2147483649', '2147483648']
+        ];
+
+        foreach (
+            $integer_ranges as $type => [$underflow, $overflow]
+        ) {
+            $field = [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'type' => 'OField::' . $type,
+                'attribute_type' => 'int'
+            ];
+
+            foreach (
+                [
+                    'underflow' => $underflow,
+                    'overflow' => $overflow,
+                    'boolean' => true,
+                    'float' => 1.5,
+                    'integer as float' => 1.0,
+                    'fractional string' => '1.5',
+                    'scientific notation' => '1e3',
+                    'empty string' => ''
+                ] as $name => $default
+            ) {
+                $cases[$type . ' ' . $name] = [
+                    [
+                        ...$field,
+                        'default' => $default
+                    ],
+                    'signed ' . $type . ' range'
+                ];
+            }
+
+            $cases[$type . ' incompatible property'] = [
+                [
+                    ...$field,
+                    'attribute_type' => 'string'
+                ],
+                'incompatible with PHP attribute type'
+            ];
+        }
+
+        $cases['inferred INT overflow'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'attribute_type' => 'int',
+                'default' => '2147483648'
+            ],
+            'signed INT range'
+        ];
+
+        $cases['inferred INT primary key overflow'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OPK',
+                'incr' => false,
+                'default' => '2147483648'
+            ],
+            'signed INT range'
+        ];
+
+        $cases['inferred INT incompatible primary key'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OPK',
+                'attribute_type' => 'string'
+            ],
+            'incompatible with PHP attribute type'
+        ];
+
+        $cases['VARCHAR incompatible property'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'type' => 'OField::VARCHAR',
+                'attribute_type' => 'int'
+            ],
+            'incompatible with PHP attribute type'
+        ];
+
+        $cases['VARCHAR invalid default'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'type' => 'OField::VARCHAR',
+                'attribute_type' => 'string',
+                'default' => 123
+            ],
+            'default value must be a string'
+        ];
+
+        $cases['inferred VARCHAR invalid default'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'attribute_type' => 'string',
+                'default' => 123
+            ],
+            'default value must be a string'
+        ];
+
+        $cases['VARCHAR invalid length'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OField',
+                'type' => 'OField::VARCHAR',
+                'attribute_type' => 'string',
+                'max' => 0
+            ],
+            'must be a positive integer'
+        ];
+
+        $cases['VARCHAR auto-increment'] = [
+            [
+                'name' => 'invalid',
+                'decorator' => 'OPK',
+                'type' => 'OField::VARCHAR',
+                'incr' => true,
+                'max' => 36
+            ],
+            'must use an integer ORM field type'
+        ];
+
+        return $cases;
+    }
+
+    /**
+     * Verify rejection of invalid canonical definitions before
+     * generating any model file.
+     *
+     * @param array<string, mixed> $invalid_field Invalid field definition.
+     * @param string $expected_message Expected validation error.
+     */
+    #[DataProvider('invalidCanonicalFieldProvider')]
+    public function testRejectsInvalidCanonicalDefinitions(
+        array $invalid_field,
+        string $expected_message
+    ): void {
+        $base_fields = [
+            [
+                'name' => 'id',
+                'decorator' => 'OPK'
+            ],
+            [
+                'name' => 'created_at',
+                'decorator' => 'OCreatedAt'
+            ],
+            [
+                'name' => 'updated_at',
+                'decorator' => 'OUpdatedAt'
+            ]
+        ];
+
+        $file = $this->writeDefinition([
+            'model' => [
+                [
+                    'name' => 'valid_canonical_document_first',
+                    'fields' => $base_fields,
+                    'refs' => []
+                ],
+                [
+                    'name' => 'invalid_canonical_document_second',
+                    'fields' => [
+                        ...$base_fields,
+                        $invalid_field
+                    ],
+                    'refs' => []
+                ]
+            ]
+        ]);
+
+        try {
+            $this->runGenerator($file);
+
+            self::fail(
+                'Invalid canonical definition was expected to be rejected.'
+            );
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString(
+                $expected_message,
+                $exception->getMessage()
+            );
+        }
+
+        self::assertFileDoesNotExist(
+            $this->project->getPath(
+                'src/Model/ValidCanonicalDocumentFirst.php'
+            )
+        );
+
+        self::assertFileDoesNotExist(
+            $this->project->getPath(
+                'src/Model/InvalidCanonicalDocumentSecond.php'
+            )
+        );
+    }
 }
