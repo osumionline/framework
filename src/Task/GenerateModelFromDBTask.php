@@ -9,6 +9,7 @@ use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OIntegerType;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 
 /**
@@ -174,6 +175,34 @@ class GenerateModelFromDBTask extends OTask {
 				return $value;
 
 			case 'int':
+				$orm_type = $field_type === null
+					? null
+					: substr(
+						$field_type,
+						strlen('OField::')
+					);
+
+				if (
+					$orm_type !== null &&
+					OIntegerType::hasExplicitSignedRange(
+						$orm_type
+					)
+				) {
+					try {
+						return OIntegerType::normalizeSignedValue(
+							$field_name,
+							$orm_type,
+							$value
+						);
+					} catch (\UnexpectedValueException $exception) {
+						throw new \RuntimeException(
+							$exception->getMessage(),
+							0,
+							$exception
+						);
+					}
+				}
+
 				if (
 					preg_match(
 						'/^[+-]?\d+$/D',
@@ -312,7 +341,7 @@ class GenerateModelFromDBTask extends OTask {
 
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::TEXT',
+					'type' => 'OField::VARCHAR',
 					'attribute_type' => 'string',
 					'max' => $character_maximum_length
 				];
@@ -400,7 +429,7 @@ class GenerateModelFromDBTask extends OTask {
 			case 'tinyint':
 				if (
 					preg_match(
-						'/^tinyint\(1\)/D',
+						'/^tinyint\(1\)$/D',
 						$column_type
 					) === 1
 				) {
@@ -413,17 +442,29 @@ class GenerateModelFromDBTask extends OTask {
 
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::NUMBER',
+					'type' => 'OField::TINYINT',
 					'attribute_type' => 'int'
 				];
 
 			case 'smallint':
+				return [
+					'decorator' => 'OField',
+					'type' => 'OField::SMALLINT',
+					'attribute_type' => 'int'
+				];
+
 			case 'mediumint':
+				return [
+					'decorator' => 'OField',
+					'type' => 'OField::MEDIUMINT',
+					'attribute_type' => 'int'
+				];
+
 			case 'int':
 			case 'integer':
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::NUMBER',
+					'type' => 'OField::INT',
 					'attribute_type' => 'int'
 				];
 
@@ -673,31 +714,19 @@ class GenerateModelFromDBTask extends OTask {
 				}
 
 				$attribute_type = $field['attribute_type'] ?? null;
+				$field_type = $field['type'] ?? null;
 
-				if (!is_string($attribute_type)) {
+				if (
+					!is_string($attribute_type) ||
+					!is_string($field_type) ||
+					!str_starts_with($field_type, 'OField::')
+				) {
 					throw new \RuntimeException(
-						"Could not determine PHP type for primary key '{$field['name']}'."
+						"Could not determine ORM type for primary key '{$field['name']}'."
 					);
 				}
 
 				$field['decorator'] = 'OPK';
-
-				$field['type'] = match ($attribute_type) {
-					'int' => match ($field['type'] ?? 'OField::NUMBER') {
-						'OField::BIGINT' => 'OField::BIGINT',
-						default => 'OField::NUMBER'
-					},
-
-					'float' => 'OField::FLOAT',
-					'bool' => 'OField::BOOL',
-
-					'string' => $field['type']
-						?? 'OField::TEXT',
-
-					default => throw new \RuntimeException(
-						"Unsupported PHP type '{$attribute_type}' for primary key '{$field['name']}'."
-					)
-				};
 
 				$field['incr'] = str_contains(
 					strtolower(
@@ -705,6 +734,36 @@ class GenerateModelFromDBTask extends OTask {
 					),
 					'auto_increment'
 				);
+
+				/*
+				 * MariaDB represents BOOLEAN using TINYINT(1).
+				 * An auto-increment primary key must preserve its
+				 * numeric identity instead of being treated as boolean.
+				 */
+				if (
+					$field['incr'] &&
+					$field_type === 'OField::BOOL'
+				) {
+					$field_type = 'OField::TINYINT';
+
+					$field['type'] = $field_type;
+					$field['attribute_type'] = 'int';
+				}
+
+				if (
+					$field['incr'] &&
+					!OIntegerType::isInteger(
+						substr(
+							$field_type,
+							strlen('OField::')
+						)
+					)
+				) {
+					throw new \RuntimeException(
+						"Auto-increment primary key '{$field['name']}' "
+							. 'must use an integer ORM field type.'
+					);
+				}
 
 				$field['nullable'] = false;
 

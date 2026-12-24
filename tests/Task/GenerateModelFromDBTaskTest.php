@@ -409,4 +409,317 @@ final class GenerateModelFromDBTaskTest extends TestCase {
         /** @var array<string, string|int> $result */
         return $result;
     }
+
+    /**
+     * @return array<string, array{
+     *     string,
+     *     string,
+     *     ?int,
+     *     string,
+     *     string
+     * }>
+     */
+    public static function canonicalColumnTypeProvider(): array {
+        return [
+            'TINYINT' => [
+                'tinyint',
+                'tinyint(4)',
+                null,
+                'OField::TINYINT',
+                'int'
+            ],
+            'TINYINT without display width' => [
+                'tinyint',
+                'tinyint',
+                null,
+                'OField::TINYINT',
+                'int'
+            ],
+            'SMALLINT' => [
+                'smallint',
+                'smallint(6)',
+                null,
+                'OField::SMALLINT',
+                'int'
+            ],
+            'MEDIUMINT' => [
+                'mediumint',
+                'mediumint(9)',
+                null,
+                'OField::MEDIUMINT',
+                'int'
+            ],
+            'INT' => [
+                'int',
+                'int(11)',
+                null,
+                'OField::INT',
+                'int'
+            ],
+            'INT without display width' => [
+                'int',
+                'int',
+                null,
+                'OField::INT',
+                'int'
+            ],
+            'INTEGER alias' => [
+                'integer',
+                'integer',
+                null,
+                'OField::INT',
+                'int'
+            ],
+            'BIGINT' => [
+                'bigint',
+                'bigint(20)',
+                null,
+                'OField::BIGINT',
+                'int'
+            ],
+            'VARCHAR' => [
+                'varchar',
+                'varchar(100)',
+                100,
+                'OField::VARCHAR',
+                'string'
+            ],
+            'uppercase VARCHAR metadata' => [
+                'VARCHAR',
+                'VARCHAR(255)',
+                255,
+                'OField::VARCHAR',
+                'string'
+            ],
+            'legacy CHAR mapping' => [
+                'char',
+                'char(36)',
+                36,
+                'OField::VARCHAR',
+                'string'
+            ],
+            'boolean convention' => [
+                'tinyint',
+                'tinyint(1)',
+                null,
+                'OField::BOOL',
+                'bool'
+            ]
+        ];
+    }
+
+    /**
+     * Verify canonical SQL-to-ORM type mappings.
+     */
+    #[DataProvider('canonicalColumnTypeProvider')]
+    public function testCanonicalColumnTypes(
+        string $data_type,
+        string $column_type,
+        ?int $maximum_length,
+        string $expected_type,
+        string $attribute_type
+    ): void {
+        $expected = [
+            'decorator' => 'OField',
+            'type' => $expected_type,
+            'attribute_type' => $attribute_type
+        ];
+
+        if ($maximum_length !== null) {
+            $expected['max'] = $maximum_length;
+        }
+
+        self::assertSame(
+            $expected,
+            $this->getColumnTypeDefinition(
+                $data_type,
+                $column_type,
+                $maximum_length
+            )
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string, int}>
+     */
+    public static function canonicalIntegerDefaultProvider(): array {
+        return [
+            'TINYINT minimum' => [
+                'OField::TINYINT',
+                '-128',
+                -128
+            ],
+            'TINYINT maximum' => [
+                'OField::TINYINT',
+                '127',
+                127
+            ],
+            'SMALLINT minimum' => [
+                'OField::SMALLINT',
+                '-32768',
+                -32768
+            ],
+            'SMALLINT maximum' => [
+                'OField::SMALLINT',
+                '32767',
+                32767
+            ],
+            'MEDIUMINT minimum' => [
+                'OField::MEDIUMINT',
+                '-8388608',
+                -8388608
+            ],
+            'MEDIUMINT maximum' => [
+                'OField::MEDIUMINT',
+                '8388607',
+                8388607
+            ],
+            'INT minimum' => [
+                'OField::INT',
+                '-2147483648',
+                -2147483647 - 1
+            ],
+            'INT maximum' => [
+                'OField::INT',
+                '2147483647',
+                2147483647
+            ],
+            'INT zero' => [
+                'OField::INT',
+                '0',
+                0
+            ]
+        ];
+    }
+
+    /**
+     * Verify normalization of canonical signed integer defaults.
+     */
+    #[DataProvider('canonicalIntegerDefaultProvider')]
+    public function testCanonicalIntegerDefaults(
+        string $type,
+        string $default,
+        int $expected
+    ): void {
+        self::assertSame(
+            $expected,
+            $this->parseColumnDefault(
+                'field',
+                'int',
+                $default,
+                $type
+            )
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function invalidCanonicalDefaultProvider(): array {
+        $ranges = [
+            'TINYINT' => ['-129', '128'],
+            'SMALLINT' => ['-32769', '32768'],
+            'MEDIUMINT' => ['-8388609', '8388608'],
+            'INT' => ['-2147483649', '2147483648']
+        ];
+
+        $cases = [];
+
+        foreach (
+            $ranges as $type => [$underflow, $overflow]
+        ) {
+            foreach (
+                [
+                    'underflow' => $underflow,
+                    'overflow' => $overflow,
+                    'fractional' => '1.5',
+                    'scientific notation' => '1e3',
+                    'SQL expression' => 'uuid()',
+                    'empty string' => '',
+                    'PHP integer overflow' => '9223372036854775808'
+                ] as $name => $default
+            ) {
+                $cases[$type . ' ' . $name] = [
+                    'OField::' . $type,
+                    $default
+                ];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * Verify rejection of invalid canonical integer defaults.
+     */
+    #[DataProvider('invalidCanonicalDefaultProvider')]
+    public function testRejectsInvalidCanonicalIntegerDefaults(
+        string $type,
+        string $default
+    ): void {
+        $this->expectException(\RuntimeException::class);
+
+        $this->expectExceptionMessage(
+            'signed ' . substr($type, strlen('OField::')) . ' range'
+        );
+
+        $this->parseColumnDefault(
+            'field',
+            'int',
+            $default,
+            $type
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function unsupportedNumericModifierProvider(): array {
+        return [
+            'unsigned TINYINT' => [
+                'tinyint',
+                'tinyint(4) unsigned'
+            ],
+            'unsigned BOOLEAN width' => [
+                'tinyint',
+                'tinyint(1) unsigned'
+            ],
+            'unsigned SMALLINT' => [
+                'smallint',
+                'smallint(6) unsigned'
+            ],
+            'unsigned MEDIUMINT' => [
+                'mediumint',
+                'mediumint(9) unsigned'
+            ],
+            'unsigned INT' => [
+                'int',
+                'int(11) unsigned'
+            ],
+            'zerofill INT' => [
+                'int',
+                'int(11) unsigned zerofill'
+            ]
+        ];
+    }
+
+    /**
+     * Verify that unsupported numeric modifiers remain rejected.
+     */
+    #[DataProvider('unsupportedNumericModifierProvider')]
+    public function testRejectsUnsupportedNumericModifiers(
+        string $data_type,
+        string $column_type
+    ): void {
+        $this->expectException(\RuntimeException::class);
+
+        $this->expectExceptionMessage(
+            'unsupported numeric modifiers'
+        );
+
+        $this->getColumnTypeDefinition(
+            $data_type,
+            $column_type
+        );
+    }
 }
