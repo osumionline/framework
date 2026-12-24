@@ -34,7 +34,7 @@ final class NarrowIntegerModel extends OModel {
     )]
     public ?int $medium = null;
 
-    #[OField]
+    #[OField(type: OField::NUMBER)]
     public ?int $legacy_number = null;
 
     #[OField(

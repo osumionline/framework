@@ -484,10 +484,15 @@ class OBuild {
 		}
 
 		$text_fields = [
+			OField::VARCHAR,
 			OField::TEXT,
 			OField::LONGTEXT
 		];
 		$number_fields = [
+			OField::TINYINT,
+			OField::SMALLINT,
+			OField::MEDIUMINT,
+			OField::INT,
 			OField::NUMBER,
 			OField::BIGINT,
 			OField::FLOAT
@@ -758,15 +763,20 @@ class OBuild {
 				)
 			) {
 				$field_type = $field['type']
-					?? 'OField::NUMBER';
+					?? 'OField::INT';
 
 				$field['attribute_type'] = match ($field_type) {
+					'OField::TINYINT',
+					'OField::SMALLINT',
+					'OField::MEDIUMINT',
+					'OField::INT',
 					'OField::NUMBER',
 					'OField::BIGINT' => 'int',
 
 					'OField::FLOAT' => 'float',
 					'OField::BOOL' => 'bool',
 
+					'OField::VARCHAR',
 					'OField::TEXT',
 					'OField::LONGTEXT',
 					'OField::DATE',

@@ -290,6 +290,23 @@ final class OBuildModelResolutionTest extends TestCase {
             'use Osumi\\OsumiFramework\\App\\Component\\Model\\ResolverInventory\\Product\\ProductComponent;',
             $template
         );
+
+        $component_template = file_get_contents(
+            $values['component_folder']
+                . $values['component_template_file']
+        );
+
+        self::assertIsString($component_template);
+
+        self::assertStringContainsString(
+            '{{ product.name | string }}',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '{{ product.quantity | number }}',
+            $component_template
+        );
     }
 
     /**
@@ -326,10 +343,17 @@ use Osumi\OsumiFramework\ORM\OCreatedAt;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OPK;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
+use Osumi\OsumiFramework\ORM\OField;
 
 final class {{CLASS}} extends OModel {
     #[OPK]
     public ?int $id = null;
+
+    #[OField(max: 100)]
+    public ?string $name = null;
+
+    #[OField]
+    public ?int $quantity = null;
 
     #[OCreatedAt]
     public ?string $created_at = null;

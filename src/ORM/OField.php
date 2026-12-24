@@ -5,22 +5,33 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\ORM;
 
 use Attribute;
+use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 class OField {
     // Field types
-    public const NUMBER    = 'NUMBER';
-    public const BIGINT    = 'BIGINT';
     public const TINYINT   = 'TINYINT';
     public const SMALLINT  = 'SMALLINT';
     public const MEDIUMINT = 'MEDIUMINT';
-    public const TEXT      = 'TEXT';
+    public const INT       = 'INT';
+    public const BIGINT    = 'BIGINT';
+    public const VARCHAR   = 'VARCHAR';
     public const LONGTEXT  = 'LONGTEXT';
     public const FLOAT     = 'FLOAT';
     public const BOOL      = 'BOOL';
     public const DATE      = 'DATE';
     public const DATETIME  = 'DATETIME';
     public const DECIMAL   = 'DECIMAL';
+
+    /**
+     * @deprecated Use OField::INT instead.
+     */
+    public const NUMBER = 'NUMBER';
+
+    /**
+     * @deprecated Use OField::VARCHAR instead.
+     */
+    public const TEXT = 'TEXT';
 
     public const CURRENT_TIMESTAMP = '__OFW_CURRENT_TIMESTAMP__';
 
@@ -57,11 +68,11 @@ class OField {
      *                            DECIMAL fields use the framework default precision.
      * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
      *                        DECIMAL fields use the framework default scale.
-      * @param int|null $timestamp_precision Fractional-second precision for DATETIME
-	 *                                     fields. Null uses second precision.
-	 *
-	 * @throws \InvalidArgumentException If the timestamp precision is invalid or
-	 *                                   used with an unsupported field type.
+     * @param int|null $timestamp_precision Fractional-second precision for DATETIME
+     *                                     fields. Null uses second precision.
+     *
+     * @throws \InvalidArgumentException If the timestamp precision is invalid or
+     *                                   used with an unsupported field type.
      */
     public function __construct(
         ?string $type = null,
@@ -71,22 +82,22 @@ class OField {
         string $comment = '',
         bool $visible = true,
         string $ref = '',
-		?int $precision = null,
-		?int $scale = null,
-		?int $timestamp_precision = null
+        ?int $precision = null,
+        ?int $scale = null,
+        ?int $timestamp_precision = null
     ) {
         if ($timestamp_precision !== null) {
-			if ($type !== self::DATETIME) {
-				throw new \InvalidArgumentException(
-					'Timestamp precision can only be defined for OField::DATETIME.'
-				);
-			}
+            if ($type !== self::DATETIME) {
+                throw new \InvalidArgumentException(
+                    'Timestamp precision can only be defined for OField::DATETIME.'
+                );
+            }
 
-		OTimestampPrecision::assertValid(
-				$timestamp_precision
-			);
-		}
-		$this->type = $type;
+            OTimestampPrecision::assertValid(
+                $timestamp_precision
+            );
+        }
+        $this->type = $type;
         $this->nullable = $nullable;
         $this->default = $default;
         $this->max = $max;

@@ -225,7 +225,7 @@ final class OModelTest extends TestCase {
         $model->validateForTest();
     }
 
-        /**
+    /**
      * Test that an auto-increment primary key must use an integer type.
      *
      * @return void
@@ -336,7 +336,7 @@ final class OModelTest extends TestCase {
         $sql = $model->toSQL();
 
         self::assertStringContainsString(
-            '`id` INT(11) NOT NULL AUTO_INCREMENT',
+            '`id` INT NOT NULL AUTO_INCREMENT',
             $sql
         );
 

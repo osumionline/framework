@@ -377,7 +377,8 @@ abstract class OModel {
       case OField::TINYINT:
       case OField::SMALLINT:
       case OField::MEDIUMINT:
-        return OIntegerType::normalizeNarrowValue(
+      case OField::INT:
+        return OIntegerType::normalizeSignedValue(
           $field_name,
           $field_type,
           $value
@@ -454,6 +455,7 @@ abstract class OModel {
 
         break;
 
+      case OField::VARCHAR:
       case OField::TEXT:
       case OField::LONGTEXT:
       case OField::DATE:
@@ -602,8 +604,8 @@ abstract class OModel {
       $field->type === null
     ) {
       $field->type = match ($property_type_name) {
-        'string' => OField::TEXT,
-        'int' => OField::NUMBER,
+        'string' => OField::VARCHAR,
+        'int' => OField::INT,
         'float' => OField::FLOAT,
         'bool' => OField::BOOL,
         default => throw new Exception(
@@ -632,7 +634,7 @@ abstract class OModel {
       );
     }
 
-        if ($field instanceof OPK) {
+    if ($field instanceof OPK) {
       if (
         $field->incr &&
         !OIntegerType::isInteger($type)
@@ -662,7 +664,10 @@ abstract class OModel {
     }
 
     if (
-      $type === OField::TEXT &&
+      (
+        $type === OField::VARCHAR ||
+        $type === OField::TEXT
+      ) &&
       $field->max <= 0
     ) {
       throw new Exception(
@@ -726,6 +731,7 @@ abstract class OModel {
       case OField::TINYINT:
       case OField::SMALLINT:
       case OField::MEDIUMINT:
+      case OField::INT:
         if ($property_type_name !== 'int') {
           throw new Exception(
             "The type of the property '{$field_name}' does not match the expected type '{$type}'."
@@ -749,6 +755,7 @@ abstract class OModel {
         }
         break;
 
+      case OField::VARCHAR:
       case OField::TEXT:
       case OField::LONGTEXT:
         if ($property_type_name !== 'string') {
@@ -985,10 +992,10 @@ abstract class OModel {
             $type_name = $property_type->getName();
             switch ($type_name) {
               case 'string':
-                $field_schema['type'] = OField::TEXT;
+                $field_schema['type'] = OField::VARCHAR;
                 break;
               case 'int':
-                $field_schema['type'] = OField::NUMBER;
+                $field_schema['type'] = OField::INT;
                 break;
               case 'float':
                 $field_schema['type'] = OField::FLOAT;
@@ -1207,7 +1214,8 @@ abstract class OModel {
         case OField::TINYINT:
         case OField::SMALLINT:
         case OField::MEDIUMINT:
-          OIntegerType::normalizeNarrowValue(
+        case OField::INT:
+          OIntegerType::normalizeSignedValue(
             $field_name,
             $field['type'],
             $value
@@ -1215,19 +1223,19 @@ abstract class OModel {
           break;
 
         case OField::FLOAT:
-			if (!is_float($value) && !is_int($value)) {
-				throw new Exception(
-					"The '{$field_name}' field must be a decimal number."
-				);
-			}
+          if (!is_float($value) && !is_int($value)) {
+            throw new Exception(
+              "The '{$field_name}' field must be a decimal number."
+            );
+          }
 
-			if (!is_finite((float) $value)) {
-				throw new \UnexpectedValueException(
-					"The '{$field_name}' field must be a finite decimal number."
-				);
-			}
+          if (!is_finite((float) $value)) {
+            throw new \UnexpectedValueException(
+              "The '{$field_name}' field must be a finite decimal number."
+            );
+          }
 
-			break;
+          break;
 
         case OField::DECIMAL:
           if (!is_string($value)) {
@@ -1244,6 +1252,7 @@ abstract class OModel {
           );
           break;
 
+        case OField::VARCHAR:
         case OField::TEXT:
           if (!is_string($value)) {
             throw new Exception("The '{$field_name}' field must be a text string.");
@@ -2323,7 +2332,7 @@ abstract class OModel {
     return (int) ($result['num'] ?? 0);
   }
 
-    /**
+  /**
    * Recover and normalize an auto-increment primary key after a successful
    * INSERT.
    *
@@ -2392,7 +2401,7 @@ abstract class OModel {
     }
   }
 
-    /**
+  /**
    * Save the model to the database.
    *
    * New records are inserted and persisted records are updated only when
@@ -2490,7 +2499,7 @@ abstract class OModel {
         $params
       );
 
-            if (!$result) {
+      if (!$result) {
         return false;
       }
 
@@ -2859,18 +2868,18 @@ abstract class OModel {
   }
 
   /**
- * Ensure that the model represents a persisted record with a complete
- * and usable primary key.
- *
- * @return void
- *
- * @throws \LogicException If the model is new, its primary key is
- *                         incomplete or its generated identity could
- *                         not be recovered.
-  * @throws \UnexpectedValueException If a narrow integer primary key
- *                                   is outside its supported range.
- */
-    protected function assertPersisted(): void {
+   * Ensure that the model represents a persisted record with a complete
+   * and usable primary key.
+   *
+   * @return void
+   *
+   * @throws \LogicException If the model is new, its primary key is
+   *                         incomplete or its generated identity could
+   *                         not be recovered.
+   * @throws \UnexpectedValueException If an integer primary key
+   *                                   is outside its supported range.
+   */
+  protected function assertPersisted(): void {
     $this->assertInsertIdentityAvailable();
 
     if ($this->is_new_record) {
@@ -2890,8 +2899,8 @@ abstract class OModel {
 
       $field_type = $schema['fields'][$primary_key]['type'];
 
-      if (OIntegerType::isNarrow($field_type)) {
-        OIntegerType::normalizeNarrowValue(
+      if (OIntegerType::hasExplicitSignedRange($field_type)) {
+        OIntegerType::normalizeSignedValue(
           $primary_key,
           $field_type,
           $this->$primary_key
@@ -3112,6 +3121,10 @@ abstract class OModel {
           $sql_field .= " INT(11)";
           break;
 
+        case OField::INT:
+          $sql_field .= " INT";
+          break;
+
         case OField::BIGINT:
           $sql_field .= " BIGINT";
           break;
@@ -3136,6 +3149,7 @@ abstract class OModel {
           $sql_field .= " DECIMAL({$field['precision']},{$field['scale']})";
           break;
 
+        case OField::VARCHAR:
         case OField::TEXT:
           $sql_field .= " VARCHAR({$field['max']})";
           $sql_field .= " COLLATE utf8mb4_unicode_ci";

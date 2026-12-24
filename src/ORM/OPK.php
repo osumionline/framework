@@ -19,7 +19,7 @@ class OPK {
     /**
      * Create a primary key field definition.
      *
-     * @param string $type Field type.
+     * @param string $type Field type. Defaults to OField::INT.
      * @param bool $incr Whether the field is auto-incremental.
      * @param string $comment Database column comment.
      * @param string $ref Foreign key reference.
@@ -29,7 +29,7 @@ class OPK {
      * @param int $max Maximum field size for textual primary keys.
      */
     public function __construct(
-        string $type = OField::NUMBER,
+        string $type = OField::INT,
         bool $incr = true,
         string $comment = '',
         string $ref = '',
