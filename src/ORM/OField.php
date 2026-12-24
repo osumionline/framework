@@ -50,6 +50,7 @@ class OField {
     public ?int $precision;
     public ?int $scale;
     public ?int $timestamp_precision;
+    public bool $unsigned;
 
     /**
      * OField constructor.
@@ -69,6 +70,7 @@ class OField {
      * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
      *                        DECIMAL fields use the framework default scale.
      * @param int|null $timestamp_precision Fractional-second precision for DATETIME
+     * @param bool $unsigned Whether the integer field is unsigned.
      *                                     fields. Null uses second precision.
      *
      * @throws \InvalidArgumentException If the timestamp precision is invalid or
@@ -84,7 +86,8 @@ class OField {
         string $ref = '',
         ?int $precision = null,
         ?int $scale = null,
-        ?int $timestamp_precision = null
+        ?int $timestamp_precision = null,
+        bool $unsigned = false
     ) {
         if ($timestamp_precision !== null) {
             if ($type !== self::DATETIME) {
@@ -107,5 +110,6 @@ class OField {
         $this->precision = $precision;
         $this->scale = $scale;
         $this->timestamp_precision = $timestamp_precision;
+        $this->unsigned = $unsigned;
     }
 }

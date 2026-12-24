@@ -19,6 +19,19 @@ final class OIntegerType {
     ];
 
     /**
+     * Unsigned maximum values represented as decimal strings to
+     * avoid platform-dependent integer constant overflow.
+     *
+     * @var array<string, string>
+     */
+    private const array UNSIGNED_MAXIMUMS = [
+        OField::TINYINT => '255',
+        OField::SMALLINT => '65535',
+        OField::MEDIUMINT => '16777215',
+        OField::INT => '4294967295'
+    ];
+
+    /**
      * Prevent instantiation of this utility class.
      */
     private function __construct() {
@@ -41,6 +54,23 @@ final class OIntegerType {
     }
 
     /**
+     * Determine whether an ORM field type supports UNSIGNED.
+     *
+     * Platform-specific integer restrictions are checked separately.
+     *
+     * @param string $field_type ORM field type.
+     *
+     * @return bool Whether the type supports UNSIGNED.
+     */
+    public static function supportsUnsigned(
+        string $field_type
+    ): bool {
+        return isset(
+            self::UNSIGNED_MAXIMUMS[$field_type]
+        );
+    }
+
+    /**
      * Determine whether a field type represents an SQL integer.
      *
      * @param string $field_type ORM field type.
@@ -58,20 +88,14 @@ final class OIntegerType {
     /**
      * Normalize a signed integer without rounding or truncation.
      *
-     * Native PHP integers and supported decimal integer strings are
-     * accepted. Floating-point values, booleans and values outside the
-     * SQL integer range are rejected.
-     *
      * @param string $field_name ORM field name.
      * @param string $field_type Signed integer field type.
      * @param mixed $value Raw field value.
      *
      * @return int Normalized integer value.
      *
-     * @throws \InvalidArgumentException If the field type does not
-     *                                   have an explicit signed range.
-     * @throws \UnexpectedValueException If the value cannot be represented
-     *                                   by the selected SQL integer type.
+     * @throws \InvalidArgumentException If the type is unsupported.
+     * @throws \UnexpectedValueException If the value is invalid.
      */
     public static function normalizeSignedValue(
         string $field_name,
@@ -87,8 +111,88 @@ final class OIntegerType {
             );
         }
 
-        [$minimum, $maximum] = $range;
+        return self::normalizeValue(
+            $field_name,
+            $field_type,
+            $value,
+            $range[0],
+            $range[1],
+            false
+        );
+    }
 
+    /**
+     * Normalize an unsigned integer without rounding or truncation.
+     *
+     * @param string $field_name ORM field name.
+     * @param string $field_type Unsigned integer field type.
+     * @param mixed $value Raw field value.
+     *
+     * @return int Normalized integer value.
+     *
+     * @throws \InvalidArgumentException If the type or platform
+     *                                   is unsupported.
+     * @throws \UnexpectedValueException If the value is invalid.
+     */
+    public static function normalizeUnsignedValue(
+        string $field_name,
+        string $field_type,
+        mixed $value
+    ): int {
+        $maximum = self::UNSIGNED_MAXIMUMS[$field_type]
+            ?? null;
+
+        if ($maximum === null) {
+            throw new \InvalidArgumentException(
+                "Unsupported unsigned integer type '{$field_type}'."
+            );
+        }
+
+        if (
+            $field_type === OField::INT &&
+            PHP_INT_SIZE < 8
+        ) {
+            throw new \InvalidArgumentException(
+                "INT UNSIGNED field '{$field_name}' requires "
+                    . 'a 64-bit PHP integer environment.'
+            );
+        }
+
+        return self::normalizeValue(
+            $field_name,
+            $field_type,
+            $value,
+            0,
+            (int) $maximum,
+            true
+        );
+    }
+
+    /**
+     * Normalize an integer and enforce its supported range.
+     *
+     * Native PHP integers and supported decimal integer strings are
+     * accepted. Floating-point values and booleans are rejected.
+     *
+     * @param string $field_name ORM field name.
+     * @param string $field_type Integer field type.
+     * @param mixed $value Raw field value.
+     * @param int $minimum Minimum supported value.
+     * @param int $maximum Maximum supported value.
+     * @param bool $unsigned Whether the range is unsigned.
+     *
+     * @return int Normalized integer value.
+     *
+     * @throws \UnexpectedValueException If the value cannot be represented.
+     */
+    private static function normalizeValue(
+        string $field_name,
+        string $field_type,
+        mixed $value,
+        int $minimum,
+        int $maximum,
+        bool $unsigned
+    ): int {
         $normalized = false;
 
         if (is_int($value)) {
@@ -111,9 +215,13 @@ final class OIntegerType {
             $normalized < $minimum ||
             $normalized > $maximum
         ) {
+            $range_type = $unsigned
+                ? 'unsigned'
+                : 'signed';
+
             throw new \UnexpectedValueException(
                 "Value for field '{$field_name}' must be an integer "
-                    . "within the signed {$field_type} range "
+                    . "within the {$range_type} {$field_type} range "
                     . "[{$minimum}, {$maximum}]."
             );
         }

@@ -35,6 +35,7 @@ abstract class OModel {
    *     fields: array<string, array{
    *         name: string,
    *         type: string,
+   *         unsigned: bool,
    *         nullable: bool,
    *         default: mixed,
    *         max: int|null,
@@ -517,6 +518,7 @@ abstract class OModel {
    * @param array{
    *     fields: array<string, array{
    *         type: string,
+   *         unsigned: bool,
    *         precision: int|null,
    *         scale: int|null,
    *         timestamp_precision: int|null
@@ -540,6 +542,17 @@ abstract class OModel {
     int $default_precision
   ): string|int|float|bool|null {
     $field = $schema['fields'][$field_name];
+    
+    if (
+      $field['unsigned'] &&
+      $value !== null
+    ) {
+      return OIntegerType::normalizeUnsignedValue(
+        $field_name,
+        $field['type'],
+        $value
+      );
+    }
 
     if ($field['type'] === OField::DATETIME && $value !== null) {
       return self::normalizeDateTimeValue(
@@ -615,6 +628,27 @@ abstract class OModel {
     }
 
     $type = $field->type;
+    
+    if (
+      $field->unsigned &&
+      !OIntegerType::supportsUnsigned($type)
+    ) {
+      throw new Exception(
+        "ORM field '{$field_name}' of type '{$type}' "
+          . 'does not support UNSIGNED.'
+      );
+    }
+
+    if (
+      $field->unsigned &&
+      $type === OField::INT &&
+      PHP_INT_SIZE < 8
+    ) {
+      throw new Exception(
+        "INT UNSIGNED field '{$field_name}' requires "
+          . 'a 64-bit PHP integer environment.'
+      );
+    }
 
     if (
       $field->default === OField::CURRENT_TIMESTAMP &&
@@ -925,6 +959,7 @@ abstract class OModel {
         $field_schema = [
           'name' => $field_name,
           'type' => null,
+          'unsigned' => false,
           'nullable' => true,
           'default' => null,
           'max' => null,
@@ -943,6 +978,7 @@ abstract class OModel {
 
           if ($attr_instance instanceof OPK) {
             $field_schema['type'] = $attr_instance->type;
+            $field_schema['unsigned'] = $attr_instance->unsigned;
             $field_schema['nullable'] = $attr_instance->nullable;
             $field_schema['default'] = $attr_instance->default;
             $field_schema['max'] = $attr_instance->max;
@@ -954,6 +990,7 @@ abstract class OModel {
             $schema['primary_key'][] = $field_name;
           } elseif ($attr_instance instanceof OField) {
             $field_schema['type'] = $attr_instance->type;
+            $field_schema['unsigned'] = $attr_instance->unsigned;
             $field_schema['nullable'] = $attr_instance->nullable;
             $field_schema['default'] = $attr_instance->default;
             $field_schema['max'] = $attr_instance->max;
@@ -1030,13 +1067,19 @@ abstract class OModel {
             $field_schema['default']
           )
         ) {
-          $field_schema['default'] = self::normalizeModelValue(
-            $field_name,
-            $field_schema['type'],
-            $field_schema['default'],
-            $field_schema['precision'],
-            $field_schema['scale']
-          );
+        $field_schema['default'] = $field_schema['unsigned']
+            ? OIntegerType::normalizeUnsignedValue(
+              $field_name,
+              $field_schema['type'],
+              $field_schema['default']
+            )
+            : self::normalizeModelValue(
+              $field_name,
+              $field_schema['type'],
+              $field_schema['default'],
+              $field_schema['precision'],
+              $field_schema['scale']
+            );
         }
 
         $schema['fields'][$field_name] = $field_schema;
@@ -1215,11 +1258,19 @@ abstract class OModel {
         case OField::SMALLINT:
         case OField::MEDIUMINT:
         case OField::INT:
-          OIntegerType::normalizeSignedValue(
-            $field_name,
-            $field['type'],
-            $value
-          );
+          if ($field['unsigned']) {
+            OIntegerType::normalizeUnsignedValue(
+              $field_name,
+              $field['type'],
+              $value
+            );
+          } else {
+            OIntegerType::normalizeSignedValue(
+              $field_name,
+              $field['type'],
+              $value
+            );
+          }
           break;
 
         case OField::FLOAT:
@@ -2339,6 +2390,7 @@ abstract class OModel {
    * @param PDO $db Active database connection.
    * @param string $field_name Primary key field name.
    * @param string $field_type ORM primary key type.
+   * @param bool $unsigned Whether the primary key is unsigned.
    *
    * @return int Positive generated primary key.
    *
@@ -2348,7 +2400,8 @@ abstract class OModel {
   private static function recoverGeneratedPrimaryKey(
     PDO $db,
     string $field_name,
-    string $field_type
+    string $field_type,
+    bool $unsigned
   ): int {
     try {
       $raw_id = $db->lastInsertId();
@@ -2359,11 +2412,17 @@ abstract class OModel {
         );
       }
 
-      $id = self::normalizeModelValue(
-        $field_name,
-        $field_type,
-        $raw_id
-      );
+      $id = $unsigned
+        ? OIntegerType::normalizeUnsignedValue(
+          $field_name,
+          $field_type,
+          $raw_id
+        )
+        : self::normalizeModelValue(
+          $field_name,
+          $field_type,
+          $raw_id
+        );
 
       if (!is_int($id) || $id <= 0) {
         throw new \UnexpectedValueException(
@@ -2528,7 +2587,8 @@ abstract class OModel {
           $this->$primary_key_field = self::recoverGeneratedPrimaryKey(
             $db,
             $primary_key_field,
-            $field['type']
+            $field['type'],
+            $field['unsigned']
           );
 
           $this->insert_identity_unavailable = false;
@@ -2897,9 +2957,18 @@ abstract class OModel {
         );
       }
 
-      $field_type = $schema['fields'][$primary_key]['type'];
+      $field = $schema['fields'][$primary_key];
+      $field_type = $field['type'];
 
-      if (OIntegerType::hasExplicitSignedRange($field_type)) {
+      if ($field['unsigned']) {
+        OIntegerType::normalizeUnsignedValue(
+          $primary_key,
+          $field_type,
+          $this->$primary_key
+        );
+      } elseif (
+        OIntegerType::hasExplicitSignedRange($field_type)
+      ) {
         OIntegerType::normalizeSignedValue(
           $primary_key,
           $field_type,
@@ -2972,6 +3041,7 @@ abstract class OModel {
    *     fields: array<string, array{
    *         name: string,
    *         type: string,
+   *         unsigned: bool,
    *         nullable: bool,
    *         default: mixed,
    *         max: int|null,
@@ -3181,6 +3251,10 @@ abstract class OModel {
           }
 
           break;
+      }
+      
+      if ($field['unsigned']) {
+        $sql_field .= " UNSIGNED";
       }
 
       if (!$field['nullable']) {

@@ -15,6 +15,7 @@ class OPK {
     public bool $nullable;
     public mixed $default;
     public int $max;
+    public bool $unsigned;
 
     /**
      * Create a primary key field definition.
@@ -27,6 +28,7 @@ class OPK {
      * @param mixed $default Default value applied to new records when the field
      *                       is null and used when generating the SQL column.
      * @param int $max Maximum field size for textual primary keys.
+     * @param bool $unsigned Whether the integer primary key is unsigned.
      */
     public function __construct(
         string $type = OField::INT,
@@ -35,7 +37,8 @@ class OPK {
         string $ref = '',
         bool $nullable = false,
         mixed $default = null,
-        int $max = 50
+        int $max = 50,
+        bool $unsigned = false
     ) {
         $this->type = $type;
         $this->incr = $incr;
@@ -44,5 +47,6 @@ class OPK {
         $this->nullable = $nullable;
         $this->default = $default;
         $this->max = $max;
+        $this->unsigned = $unsigned;
     }
 }
