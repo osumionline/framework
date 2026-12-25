@@ -48,6 +48,7 @@ final class OFloatType {
 	 * @param string $field_name ORM field name.
 	 * @param string $field_type ORM field type.
 	 * @param mixed $value Raw field value.
+	 * @param bool $unsigned Whether negative values are forbidden.
 	 *
 	 * @return float Normalized value.
 	 *
@@ -57,7 +58,8 @@ final class OFloatType {
 	public static function normalizeValue(
 		string $field_name,
 		string $field_type,
-		mixed $value
+		mixed $value,
+		bool $unsigned = false
 	): float {
 		if (!self::isFloatingPoint($field_type)) {
 			throw new \InvalidArgumentException("Unsupported floating-point type '{$field_type}'.");
@@ -93,6 +95,12 @@ final class OFloatType {
 			);
 		}
 
+		if ($unsigned && $normalized < 0.0) {
+			throw new \UnexpectedValueException(
+				"Value for field '{$field_name}' " . "must be non-negative for unsigned {$field_type}."
+			);
+		}
+
 		if ($field_type === OField::FLOAT) {
 			$magnitude = abs($normalized);
 
@@ -109,7 +117,8 @@ final class OFloatType {
 			}
 		}
 
-		return $normalized;
+		// Canonicalize negative zero for unsigned fields.
+		return $unsigned && $normalized === 0.0 ? 0.0 : $normalized;
 	}
 
 	/**

@@ -54,6 +54,19 @@ class OField {
 	public bool $unsigned;
 
 	/**
+	 * Determine whether a field type supports UNSIGNED.
+	 *
+	 * @param string $field_type ORM field type.
+	 *
+	 * @return bool Whether the type supports UNSIGNED.
+	 */
+	public static function supportsUnsigned(string $field_type): bool {
+		return OIntegerType::supportsUnsigned($field_type) ||
+			OFloatType::isFloatingPoint($field_type) ||
+			$field_type === self::DECIMAL;
+	}
+
+	/**
 	 * OField constructor.
 	 *
 	 * @param string|null $type Field type.
@@ -71,8 +84,8 @@ class OField {
 	 * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
 	 *                        DECIMAL fields use the framework default scale.
 	 * @param int|null $timestamp_precision Fractional-second precision for DATETIME
-	 * @param bool $unsigned Whether the integer field is unsigned.
 	 *                                     fields. Null uses second precision.
+	 * @param bool $unsigned Whether the numeric field is unsigned.                  fields. Null uses second precision.
 	 *
 	 * @throws \InvalidArgumentException If the timestamp precision is invalid or
 	 *                                   used with an unsupported field type.

@@ -13,6 +13,7 @@ use DateTimeImmutable;
 use Exception;
 use WeakReference;
 use Osumi\OsumiFramework\Core\OConfig;
+use Osumi\OsumiFramework\ORM\OFloatType;
 
 abstract class OModel {
 	// Class properties
@@ -423,6 +424,54 @@ abstract class OModel {
 	}
 
 	/**
+	 * Normalize a non-null unsigned numeric value.
+	 *
+	 * @param string $field_name Field name.
+	 * @param string $field_type ORM field type.
+	 * @param mixed $value Raw field value.
+	 * @param int|null $precision DECIMAL precision when applicable.
+	 * @param int|null $scale DECIMAL scale when applicable.
+	 *
+	 * @return string|int|float Normalized unsigned value.
+	 *
+	 * @throws \InvalidArgumentException If the type is unsupported.
+	 * @throws \UnexpectedValueException If the value is invalid.
+	 */
+	private static function normalizeUnsignedModelValue(
+		string $field_name,
+		string $field_type,
+		mixed $value,
+		?int $precision = null,
+		?int $scale = null
+	): string|int|float {
+		if (OIntegerType::supportsUnsigned($field_type)) {
+			return OIntegerType::normalizeUnsignedValue($field_name, $field_type, $value);
+		}
+
+		if (OFloatType::isFloatingPoint($field_type)) {
+			return OFloatType::normalizeValue($field_name, $field_type, $value, true);
+		}
+
+		if ($field_type === OField::DECIMAL) {
+			$normalized = self::normalizeModelValue($field_name, $field_type, $value, $precision, $scale);
+
+			if (!is_string($normalized)) {
+				throw new \UnexpectedValueException("Field '{$field_name}' must be a decimal string.");
+			}
+
+			if (str_starts_with($normalized, '-')) {
+				throw new \UnexpectedValueException(
+					"Value for field '{$field_name}' " . 'must be non-negative for unsigned DECIMAL.'
+				);
+			}
+
+			return $normalized;
+		}
+
+		throw new \InvalidArgumentException("Unsupported unsigned ORM type '{$field_type}'.");
+	}
+
+	/**
 	 * Normalize a value using its schema and the active timestamp precision.
 	 *
 	 * @param array{
@@ -454,7 +503,13 @@ abstract class OModel {
 		$field = $schema['fields'][$field_name];
 
 		if ($field['unsigned'] && $value !== null) {
-			return OIntegerType::normalizeUnsignedValue($field_name, $field['type'], $value);
+			return self::normalizeUnsignedModelValue(
+				$field_name,
+				$field['type'],
+				$value,
+				$field['precision'],
+				$field['scale']
+			);
 		}
 
 		if ($field['type'] === OField::DATETIME && $value !== null) {
@@ -515,7 +570,7 @@ abstract class OModel {
 
 		$type = $field->type;
 
-		if ($field->unsigned && !OIntegerType::supportsUnsigned($type)) {
+		if ($field->unsigned && !OField::supportsUnsigned($type)) {
 			throw new Exception(
 				"ORM field '{$field_name}' of type '{$type}' " . 'does not support UNSIGNED.'
 			);
@@ -883,10 +938,12 @@ abstract class OModel {
 					!self::isCurrentTimestampDefault($field_schema['type'], $field_schema['default'])
 				) {
 					$field_schema['default'] = $field_schema['unsigned']
-						? OIntegerType::normalizeUnsignedValue(
+						? self::normalizeUnsignedModelValue(
 							$field_name,
 							$field_schema['type'],
-							$field_schema['default']
+							$field_schema['default'],
+							$field_schema['precision'],
+							$field_schema['scale']
 						)
 						: self::normalizeModelValue(
 							$field_name,
@@ -1039,21 +1096,22 @@ abstract class OModel {
 				continue;
 			}
 
-			// Validate the data type
+			// Validate unsigned numeric fields.
+			if ($field['unsigned']) {
+				$this->$field_name = self::normalizeUnsignedModelValue(
+					$field_name,
+					$field['type'],
+					$value,
+					$field['precision'],
+					$field['scale']
+				);
+
+				continue;
+			}
+
+			// Validate the data type.
 			switch ($field['type']) {
 				case OField::BIGINT:
-					if ($field['unsigned']) {
-						$this->$field_name = OIntegerType::normalizeUnsignedValue(
-							$field_name,
-							$field['type'],
-							$value
-						);
-
-						break;
-					}
-
-				// Fall through for signed BIGINT values.
-
 				case OField::NUMBER:
 					if (!is_int($value)) {
 						throw new Exception("The '{$field_name}' field must be an integer.");
@@ -1064,11 +1122,7 @@ abstract class OModel {
 				case OField::SMALLINT:
 				case OField::MEDIUMINT:
 				case OField::INT:
-					if ($field['unsigned']) {
-						OIntegerType::normalizeUnsignedValue($field_name, $field['type'], $value);
-					} else {
-						OIntegerType::normalizeSignedValue($field_name, $field['type'], $value);
-					}
+					OIntegerType::normalizeSignedValue($field_name, $field['type'], $value);
 					break;
 
 				case OField::FLOAT:
@@ -2483,10 +2537,12 @@ abstract class OModel {
 			$field_type = $field['type'];
 
 			if ($field['unsigned']) {
-				$this->$primary_key = OIntegerType::normalizeUnsignedValue(
+				$this->$primary_key = self::normalizeUnsignedModelValue(
 					$primary_key,
 					$field_type,
-					$this->$primary_key
+					$this->$primary_key,
+					$field['precision'],
+					$field['scale']
 				);
 			} elseif (OIntegerType::hasExplicitSignedRange($field_type)) {
 				OIntegerType::normalizeSignedValue($primary_key, $field_type, $this->$primary_key);
