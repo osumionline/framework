@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Osumi\OsumiFramework\Tools;
 
-use Osumi\OsumiFramework\Tools\OTools;
-use Osumi\OsumiFramework\ORM\OField;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
 use RuntimeException;
+use Osumi\OsumiFramework\Tools\OTools;
+use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
+use Osumi\OsumiFramework\ORM\OFloatType;
 
 /**
  * OBuild - Utility class with tools to build framework components
@@ -426,7 +427,8 @@ class OBuild {
 			OField::INT,
 			OField::NUMBER,
 			OField::BIGINT,
-			OField::FLOAT
+			OField::FLOAT,
+			OField::DOUBLE
 		];
 		$date_fields = [OField::DATE, OField::DATETIME];
 		$cont = 0;
@@ -477,8 +479,18 @@ class OBuild {
 			$cont++;
 			$str_fields .= "	\"" . OTools::underscoresToCamelCase($field_name) . "\": ";
 
-			if ($field['type'] === OField::BIGINT && ($field['unsigned'] ?? false)) {
-				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | plain }}';
+			if (
+				$field['type'] === OField::DECIMAL ||
+				(
+					$field['type'] === OField::BIGINT &&
+					($field['unsigned'] ?? false)
+				)
+			) {
+				$str_fields .= '{{ ' .
+					$values['model_name_lower'] .
+					'.' .
+					$field_name .
+					' | plain }}';
 			} elseif (array_key_exists('primary', $field) && $field['primary'] === true) {
 				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' }}';
 			} elseif ($field['type'] === OField::BOOL) {
@@ -495,7 +507,7 @@ class OBuild {
 				}
 			}
 
-			if ($cont < count($values['model'])) {
+			if ($cont < count($values['model']['fields'])) {
 				$str_fields .= ',';
 			}
 
@@ -689,11 +701,13 @@ class OBuild {
 					'OField::MEDIUMINT',
 					'OField::INT',
 					'OField::NUMBER'
-						=> 'int',
+					=> 'int',
 
 					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
-					'OField::FLOAT' => 'float',
+					'OField::FLOAT',
+					'OField::DOUBLE' => 'float',
+
 					'OField::BOOL' => 'bool',
 
 					'OField::VARCHAR',
@@ -701,7 +715,7 @@ class OBuild {
 					'OField::LONGTEXT',
 					'OField::DATE',
 					'OField::DATETIME'
-						=> 'string',
+					=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -728,6 +742,17 @@ class OBuild {
 							$field_value = var_export($value, true);
 						} else {
 							$field_value = $value;
+						}
+					} elseif (is_float($value)) {
+						$field_value = OFloatType::formatSqlValue($value);
+
+						if ($value === 0.0 && fdiv(1.0, $value) === -INF) {
+							$field_value = '-0.0';
+						} elseif (
+							!str_contains($field_value, '.') &&
+							strpbrk($field_value, 'eE') === false
+						) {
+							$field_value .= '.0';
 						}
 					} else {
 						$field_value = (string) $value;

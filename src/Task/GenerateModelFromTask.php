@@ -10,6 +10,7 @@ use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 use Osumi\OsumiFramework\ORM\OIntegerType;
+use Osumi\OsumiFramework\ORM\OFloatType;
 
 /**
  * Generates all model files from a JSON file.
@@ -42,25 +43,35 @@ class GenerateModelFromTask extends OTask {
 	 * @param string $value Decimal value.
 	 * @param int $precision Maximum total number of digits.
 	 * @param int $scale Maximum number of fractional digits.
+	 * @param bool $unsigned Whether negative values are forbidden.
 	 *
 	 * @return void
 	 *
 	 * @throws \InvalidArgumentException If the value has an invalid format or
-	 *                                   exceeds the configured precision or scale.
+	 *                                   exceeds the configured range.
 	 */
 	private function validateDecimalValue(
 		string $field_name,
 		string $value,
 		int $precision,
-		int $scale
+		int $scale,
+		bool $unsigned = false
 	): void {
 		$matches = [];
 
-		if (preg_match('/^([+-]?)(\d+)(?:[.,](\d+))?$/D', $value, $matches) !== 1) {
+		if (
+			preg_match(
+				'/^([+-]?)(\d+)(?:[.,](\d+))?$/D',
+				$value,
+				$matches
+			) !== 1
+		) {
 			throw new \InvalidArgumentException(
 				"DECIMAL default for field '{$field_name}' has an invalid format."
 			);
 		}
+
+		$sign = $matches[1];
 
 		$integer_part = ltrim($matches[2], '0');
 
@@ -78,11 +89,24 @@ class GenerateModelFromTask extends OTask {
 
 		$maximum_integer_digits = $precision - $scale;
 
-		$integer_digits = $integer_part === '0' ? 0 : strlen($integer_part);
+		$integer_digits = $integer_part === '0'
+			? 0
+			: strlen($integer_part);
 
 		if ($integer_digits > $maximum_integer_digits) {
 			throw new \InvalidArgumentException(
-				"DECIMAL default for field '{$field_name}' exceeds precision {$precision} with scale {$scale}."
+				"DECIMAL default for field '{$field_name}' " .
+					"exceeds precision {$precision} with scale {$scale}."
+			);
+		}
+
+		$is_zero = $integer_part === '0'
+			&& trim($fractional_part, '0') === '';
+
+		if ($unsigned && $sign === '-' && !$is_zero) {
+			throw new \InvalidArgumentException(
+				"DECIMAL default for field '{$field_name}' " .
+					'must be non-negative for unsigned DECIMAL.'
 			);
 		}
 	}
@@ -259,6 +283,7 @@ class GenerateModelFromTask extends OTask {
 						'OField::VARCHAR',
 						'OField::LONGTEXT',
 						'OField::FLOAT',
+						'OField::DOUBLE',
 						'OField::BOOL',
 						'OField::DATE',
 						'OField::DATETIME',
@@ -300,7 +325,7 @@ class GenerateModelFromTask extends OTask {
 
 		$orm_type = $field_type === null ? null : substr($field_type, strlen('OField::'));
 
-		if ($unsigned && ($orm_type === null || !OIntegerType::supportsUnsigned($orm_type))) {
+		if ($unsigned && ($orm_type === null || !OField::supportsUnsigned($orm_type))) {
 			throw new \InvalidArgumentException(
 				"ORM field '{$field['name']}' of type '{$orm_type}' " . 'does not support UNSIGNED.'
 			);
@@ -319,11 +344,13 @@ class GenerateModelFromTask extends OTask {
 				'OField::MEDIUMINT',
 				'OField::INT',
 				'OField::NUMBER'
-					=> 'int',
+				=> 'int',
 
 				'OField::BIGINT' => $unsigned ? 'string' : 'int',
 
-				'OField::FLOAT' => 'float',
+				'OField::FLOAT',
+				'OField::DOUBLE' => 'float',
+
 				'OField::BOOL' => 'bool',
 
 				'OField::VARCHAR',
@@ -332,7 +359,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::DATE',
 				'OField::DATETIME',
 				'OField::DECIMAL'
-					=> 'string'
+				=> 'string'
 			};
 
 			if ($field['attribute_type'] !== $expected_attribute_type) {
@@ -404,7 +431,13 @@ class GenerateModelFromTask extends OTask {
 					);
 				}
 
-				$this->validateDecimalValue($field['name'], $field['default'], $precision, $scale);
+				$this->validateDecimalValue(
+					$field['name'],
+					$field['default'],
+					$precision,
+					$scale,
+					$unsigned
+				);
 			}
 		} elseif ($has_precision || $has_scale) {
 			throw new \InvalidArgumentException(
@@ -479,25 +512,46 @@ class GenerateModelFromTask extends OTask {
 		}
 
 		if ($orm_type !== null && isset($field['default'])) {
-			if ($unsigned || OIntegerType::hasExplicitSignedRange($orm_type)) {
-				try {
-					if ($unsigned) {
-						OIntegerType::normalizeUnsignedValue($field['name'], $orm_type, $field['default']);
-					} else {
-						OIntegerType::normalizeSignedValue($field['name'], $orm_type, $field['default']);
-					}
-				} catch (\UnexpectedValueException $exception) {
-					throw new \InvalidArgumentException($exception->getMessage(), 0, $exception);
+			try {
+				if (
+					$unsigned &&
+					OIntegerType::supportsUnsigned($orm_type)
+				) {
+					OIntegerType::normalizeUnsignedValue(
+						$field['name'],
+						$orm_type,
+						$field['default']
+					);
+				} elseif (
+					OIntegerType::hasExplicitSignedRange($orm_type)
+				) {
+					OIntegerType::normalizeSignedValue(
+						$field['name'],
+						$orm_type,
+						$field['default']
+					);
+				} elseif (
+					OFloatType::isFloatingPoint($orm_type)
+				) {
+					OFloatType::normalizeValue(
+						$field['name'],
+						$orm_type,
+						$field['default'],
+						$unsigned
+					);
 				}
-			}
-
-			if ($orm_type === OField::VARCHAR && !is_string($field['default'])) {
+			} catch (\UnexpectedValueException $exception) {
 				throw new \InvalidArgumentException(
-					"VARCHAR field '{$field['name']}' default value must be a string."
+					$exception->getMessage(),
+					0,
+					$exception
 				);
 			}
 
-			if ($orm_type === OField::VARCHAR && !is_string($field['default'])) {
+			if (
+				$orm_type === OField::VARCHAR &&
+				!is_string($field['default'])
+			) {
 				throw new \InvalidArgumentException(
 					"VARCHAR field '{$field['name']}' default value must be a string."
 				);

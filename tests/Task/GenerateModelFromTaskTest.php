@@ -1462,8 +1462,6 @@ final class GenerateModelFromTaskTest extends TestCase {
 				'NUMBER' => 'int',
 				'VARCHAR' => 'string',
 				'BOOL' => 'bool',
-				'FLOAT' => 'float',
-				'DECIMAL' => 'string',
 				'DATETIME' => 'string'
 			]
 			as $type => $attribute_type
@@ -1544,6 +1542,174 @@ final class GenerateModelFromTaskTest extends TestCase {
 				'unsigned' => true
 			],
 			'does not support UNSIGNED'
+		];
+
+		foreach (['FLOAT', 'DOUBLE'] as $type) {
+			$field = [
+				'name' => 'invalid',
+				'decorator' => 'OField',
+				'type' => 'OField::' . $type,
+				'attribute_type' => 'float'
+			];
+
+			foreach (
+				[
+					'boolean' => [
+						true,
+						'cannot be converted'
+					],
+					'invalid string' => [
+						'abc',
+						'cannot be converted'
+					],
+					'overflow string' => [
+						'1e999',
+						'must be a finite'
+					],
+					'underflow string' => [
+						'1e-999',
+						'underflows the supported'
+					]
+				]
+				as $name => [$default, $message]
+			) {
+				$cases["{$type} {$name}"] = [
+					[
+						...$field,
+						'default' => $default
+					],
+					$message
+				];
+			}
+
+			$cases["{$type} incompatible property"] = [
+				[
+					...$field,
+					'attribute_type' => 'string'
+				],
+				'incompatible with PHP attribute type'
+			];
+
+			$cases["UNSIGNED {$type} negative"] = [
+				[
+					...$field,
+					'unsigned' => true,
+					'default' => -12.5
+				],
+				'must be non-negative'
+			];
+
+			$cases["UNSIGNED {$type} negative string"] = [
+				[
+					...$field,
+					'unsigned' => true,
+					'default' => '-12.5'
+				],
+				'must be non-negative'
+			];
+
+			$cases["UNSIGNED {$type} auto-increment"] = [
+				[
+					'name' => 'invalid',
+					'decorator' => 'OPK',
+					'type' => 'OField::' . $type,
+					'unsigned' => true,
+					'incr' => true
+				],
+				'must use an integer ORM field type'
+			];
+		}
+
+		$cases['FLOAT physical overflow'] = [
+			[
+				'name' => 'invalid',
+				'decorator' => 'OField',
+				'type' => 'OField::FLOAT',
+				'attribute_type' => 'float',
+				'default' => '1e39'
+			],
+			'exceeds the supported FLOAT range'
+		];
+
+		$cases['FLOAT physical underflow'] = [
+			[
+				'name' => 'invalid',
+				'decorator' => 'OField',
+				'type' => 'OField::FLOAT',
+				'attribute_type' => 'float',
+				'default' => '1e-50'
+			],
+			'underflows the supported FLOAT range'
+		];
+
+		$cases['Inferred UNSIGNED FLOAT negative'] = [
+			[
+				'name' => 'invalid',
+				'decorator' => 'OField',
+				'attribute_type' => 'float',
+				'unsigned' => true,
+				'default' => -1.0
+			],
+			'must be non-negative'
+		];
+
+		$decimal_field = [
+			'name' => 'invalid',
+			'decorator' => 'OField',
+			'type' => 'OField::DECIMAL',
+			'attribute_type' => 'string',
+			'unsigned' => true,
+			'precision' => 24,
+			'scale' => 4
+		];
+
+		foreach (
+			[
+				'negative' => [
+					'-12.5000',
+					'must be non-negative'
+				],
+				'negative fraction' => [
+					'-0.0001',
+					'must be non-negative'
+				],
+				'negative comma' => [
+					'-0,0001',
+					'must be non-negative'
+				],
+				'floating-point default' => [
+					12.5,
+					'default value must be a string'
+				],
+				'precision overflow' => [
+					'100000000000000000000.0000',
+					'exceeds precision'
+				],
+				'scale overflow' => [
+					'0.00001',
+					'exceeds scale'
+				]
+			]
+			as $name => [$default, $message]
+		) {
+			$cases["UNSIGNED DECIMAL {$name}"] = [
+				[
+					...$decimal_field,
+					'default' => $default
+				],
+				$message
+			];
+		}
+
+		$cases['UNSIGNED DECIMAL primary key'] = [
+			[
+				'name' => 'invalid',
+				'decorator' => 'OPK',
+				'type' => 'OField::DECIMAL',
+				'unsigned' => true,
+				'incr' => false
+			],
+			'cannot use OField::DECIMAL'
 		];
 
 		return $cases;
@@ -1813,6 +1979,364 @@ final class GenerateModelFromTaskTest extends TestCase {
 			self::assertStringContainsString('type: ' . $type, $content);
 		} else {
 			self::assertStringNotContainsString('type: OField::', $content);
+		}
+	}
+
+	/**
+	 * Verify floating-point and unsigned decimal model generation.
+	 */
+	public function testGeneratesFloatingPointAndDecimalDefinitions(): void {
+		$previous_precision = ini_get('precision');
+		$previous_serialize_precision = ini_get('serialize_precision');
+
+		self::assertIsString($previous_precision);
+		self::assertIsString($previous_serialize_precision);
+
+		try {
+			ini_set('serialize_precision', '-1');
+
+			$file = $this->writeDefinition([
+				'model' => [
+					[
+						'name' => 'generated_numeric_model_for_test',
+						'fields' => [
+							[
+								'name' => 'id',
+								'decorator' => 'OPK'
+							],
+							[
+								'name' => 'signed_float',
+								'decorator' => 'OField',
+								'type' => 'OField::FLOAT',
+								'attribute_type' => 'float',
+								'default' => -12.5
+							],
+							[
+								'name' => 'unsigned_float',
+								'decorator' => 'OField',
+								'type' => 'OField::FLOAT',
+								'attribute_type' => 'float',
+								'unsigned' => true,
+								'default' => 12.5
+							],
+							[
+								'name' => 'signed_double',
+								'decorator' => 'OField',
+								'type' => 'OField::DOUBLE',
+								'attribute_type' => 'float',
+								'default' => -1.2345678901234567
+							],
+							[
+								'name' => 'unsigned_double',
+								'decorator' => 'OField',
+								'type' => 'OField::DOUBLE',
+								'attribute_type' => 'float',
+								'unsigned' => true,
+								'default' => 1.2345678901234567
+							],
+							[
+								'name' => 'inferred_float',
+								'decorator' => 'OField',
+								'attribute_type' => 'float',
+								'unsigned' => true,
+								'default' => '2.5'
+							],
+							[
+								'name' => 'whole_double',
+								'decorator' => 'OField',
+								'type' => 'OField::DOUBLE',
+								'attribute_type' => 'float',
+								'default' => 42.0
+							],
+							[
+								'name' => 'balance',
+								'decorator' => 'OField',
+								'type' => 'OField::DECIMAL',
+								'attribute_type' => 'string',
+								'unsigned' => true,
+								'precision' => 24,
+								'scale' => 4,
+								'default' => '12345678901234567890.1234'
+							],
+							[
+								'name' => 'zero_balance',
+								'decorator' => 'OField',
+								'type' => 'OField::DECIMAL',
+								'attribute_type' => 'string',
+								'unsigned' => true,
+								'precision' => 24,
+								'scale' => 4,
+								'default' => '-0.0000'
+							],
+							[
+								'name' => 'created_at',
+								'decorator' => 'OCreatedAt'
+							],
+							[
+								'name' => 'updated_at',
+								'decorator' => 'OUpdatedAt'
+							]
+						],
+						'refs' => []
+					]
+				]
+			]);
+
+			/*
+		 * Generation must retain the original floating-point values
+		 * even with reduced PHP precision settings.
+		 */
+			ini_set('precision', '6');
+			ini_set('serialize_precision', '6');
+
+			$this->runGenerator($file);
+
+			$generated_path = $this->project->getPath(
+				'src/Model/GeneratedNumericModelForTest.php'
+			);
+
+			self::assertFileExists($generated_path);
+
+			$content = file_get_contents($generated_path);
+
+			self::assertIsString($content);
+
+			self::assertStringContainsString(
+				'type: OField::DOUBLE',
+				$content
+			);
+
+			self::assertStringContainsString(
+				'default: 1.2345678901234567',
+				$content
+			);
+
+			self::assertStringContainsString(
+				'default: -1.2345678901234567',
+				$content
+			);
+
+			self::assertStringContainsString(
+				'default: 42.0',
+				$content
+			);
+
+			self::assertStringContainsString(
+				"default: '12345678901234567890.1234'",
+				$content
+			);
+
+			self::assertStringContainsString(
+				'public ?float $unsigned_double;',
+				$content
+			);
+
+			self::assertStringContainsString(
+				'public ?string $balance;',
+				$content
+			);
+
+			require_once $generated_path;
+
+			$class_name =
+				'Osumi\\OsumiFramework\\App\\Model\\GeneratedNumericModelForTest';
+
+			$model = new $class_name();
+
+			$fields = $model->getModel()['fields'];
+
+			self::assertFalse(
+				$fields['signed_float']['unsigned']
+			);
+
+			self::assertTrue(
+				$fields['unsigned_float']['unsigned']
+			);
+
+			self::assertSame(
+				-12.5,
+				$fields['signed_float']['default']
+			);
+
+			self::assertSame(
+				12.5,
+				$fields['unsigned_float']['default']
+			);
+
+			self::assertSame(
+				-1.2345678901234567,
+				$fields['signed_double']['default']
+			);
+
+			self::assertSame(
+				1.2345678901234567,
+				$fields['unsigned_double']['default']
+			);
+
+			self::assertTrue(
+				$fields['unsigned_double']['unsigned']
+			);
+
+			self::assertSame(
+				OField::FLOAT,
+				$fields['inferred_float']['type']
+			);
+
+			self::assertSame(
+				2.5,
+				$fields['inferred_float']['default']
+			);
+
+			self::assertSame(
+				42.0,
+				$fields['whole_double']['default']
+			);
+
+			self::assertSame(
+				'12345678901234567890.1234',
+				$fields['balance']['default']
+			);
+
+			self::assertTrue(
+				$fields['balance']['unsigned']
+			);
+
+			self::assertSame(
+				'0.0000',
+				$fields['zero_balance']['default']
+			);
+
+			$sql = $model->toSQL();
+
+			self::assertStringContainsString(
+				'`signed_float` FLOAT DEFAULT -12.5',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`unsigned_float` FLOAT UNSIGNED DEFAULT 12.5',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`signed_double` DOUBLE DEFAULT -1.2345678901234567',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`unsigned_double` DOUBLE UNSIGNED DEFAULT 1.2345678901234567',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`inferred_float` FLOAT UNSIGNED DEFAULT 2.5',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`balance` DECIMAL(24,4) UNSIGNED DEFAULT 12345678901234567890.1234',
+				$sql
+			);
+
+			self::assertStringContainsString(
+				'`zero_balance` DECIMAL(24,4) UNSIGNED DEFAULT 0.0000',
+				$sql
+			);
+		} finally {
+			ini_set('precision', $previous_precision);
+
+			ini_set(
+				'serialize_precision',
+				$previous_serialize_precision
+			);
+		}
+	}
+
+	/**
+	 * Verify manual floating-point primary key generation.
+	 */
+	public function testGeneratesFloatingPointPrimaryKeys(): void {
+		$definitions = [];
+
+		foreach (['FLOAT', 'DOUBLE'] as $type) {
+			$definitions[] = [
+				'name' => 'generated_' . strtolower($type) . '_key_test',
+				'fields' => [
+					[
+						'name' => 'id',
+						'decorator' => 'OPK',
+						'type' => 'OField::' . $type,
+						'unsigned' => true,
+						'incr' => false,
+						'default' => 1.25
+					],
+					[
+						'name' => 'created_at',
+						'decorator' => 'OCreatedAt'
+					],
+					[
+						'name' => 'updated_at',
+						'decorator' => 'OUpdatedAt'
+					]
+				],
+				'refs' => []
+			];
+		}
+
+		$file = $this->writeDefinition([
+			'model' => $definitions
+		]);
+
+		$this->runGenerator($file);
+
+		foreach (['FLOAT', 'DOUBLE'] as $type) {
+			$class = 'Generated' .
+				ucfirst(strtolower($type)) .
+				'KeyTest';
+
+			$generated_path = $this->project->getPath(
+				'src/Model/' . $class . '.php'
+			);
+
+			self::assertFileExists($generated_path);
+
+			$content = file_get_contents($generated_path);
+
+			self::assertIsString($content);
+
+			self::assertStringContainsString(
+				'public ?float $id;',
+				$content
+			);
+
+			require_once $generated_path;
+
+			$class_name =
+				'Osumi\\OsumiFramework\\App\\Model\\' . $class;
+
+			$model = new $class_name();
+
+			$field = $model->getModel()['fields']['id'];
+
+			self::assertSame($type, $field['type']);
+
+			self::assertTrue($field['unsigned']);
+
+			self::assertFalse($field['auto_increment']);
+
+			self::assertSame(1.25, $field['default']);
+
+			$sql = $model->toSQL();
+
+			self::assertStringContainsString(
+				"`id` {$type} UNSIGNED NOT NULL DEFAULT 1.25",
+				$sql
+			);
+
+			self::assertStringNotContainsString(
+				'AUTO_INCREMENT',
+				$sql
+			);
 		}
 	}
 }

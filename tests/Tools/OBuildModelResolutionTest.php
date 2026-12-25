@@ -307,7 +307,7 @@ final class OBuildModelResolutionTest extends TestCase {
             '{{ product.quantity | number }}',
             $component_template
         );
-        
+
         self::assertStringContainsString(
             '{{ product.id | plain }}',
             $component_template
@@ -315,6 +315,31 @@ final class OBuildModelResolutionTest extends TestCase {
 
         self::assertStringContainsString(
             '{{ product.large_value | plain }}',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '{{ product.double_value | number }}',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '{{ product.balance | plain }}',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '"doubleValue": {{ product.double_value | number }},',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '"balance": {{ product.balance | plain }},',
+            $component_template
+        );
+
+        self::assertStringNotContainsString(
+            '"updatedAt": {{ product.updated_at | date }},',
             $component_template
         );
     }
@@ -367,12 +392,26 @@ final class {{CLASS}} extends OModel {
 
     #[OField]
     public ?int $quantity = null;
-    
+
     #[OField(
         type: OField::BIGINT,
         unsigned: true
     )]
     public ?string $large_value = null;
+
+    #[OField(
+        type: OField::DOUBLE,
+        unsigned: true
+    )]
+    public ?float $double_value = null;
+
+    #[OField(
+        type: OField::DECIMAL,
+        precision: 24,
+        scale: 4,
+        unsigned: true
+    )]
+    public ?string $balance = null;
 
     #[OCreatedAt]
     public ?string $created_at = null;
