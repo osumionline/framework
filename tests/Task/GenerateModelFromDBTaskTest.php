@@ -18,7 +18,9 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 	 * @param string $attribute_type PHP field type.
 	 * @param mixed $column_default Raw MariaDB COLUMN_DEFAULT value.
 	 * @param string|null $field_type ORM field type when relevant.
-	 * @param bool $unsigned Whether the integer field is unsigned.
+	 * @param bool $unsigned Whether the numeric field is unsigned.
+	 * @param int|null $precision DECIMAL precision when applicable.
+	 * @param int|null $scale DECIMAL scale when applicable.
 	 *
 	 * @return string|int|float|bool|null Parsed default.
 	 */
@@ -27,11 +29,16 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 		string $attribute_type,
 		mixed $column_default,
 		?string $field_type = null,
-		bool $unsigned = false
+		bool $unsigned = false,
+		?int $precision = null,
+		?int $scale = null
 	): string|int|float|bool|null {
 		$task = new GenerateModelFromDBTask();
 
-		$method = new ReflectionMethod($task, 'parseColumnDefault');
+		$method = new ReflectionMethod(
+			$task,
+			'parseColumnDefault'
+		);
 
 		/** @var string|int|float|bool|null $result */
 		$result = $method->invoke(
@@ -41,7 +48,9 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 			$column_default,
 			$field_type,
 			0,
-			$unsigned
+			$unsigned,
+			$precision,
+			$scale
 		);
 
 		return $result;
@@ -501,14 +510,43 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 		$this->parseColumnDefault('field', 'int', $default, $type);
 	}
 
+	/**
+	 * @return array<string, array{string, string}>
+	 */
 	public static function unsupportedNumericModifierProvider(): array {
 		return [
-			'ZEROFILL INT' => ['int', 'int(11) unsigned zerofill'],
-			'ZEROFILL BIGINT' => ['bigint', 'bigint(20) unsigned zerofill'],
-			'ZEROFILL without explicit UNSIGNED' => ['int', 'int(10) zerofill'],
-			'UNSIGNED FLOAT' => ['float', 'float unsigned'],
-			'UNSIGNED DOUBLE' => ['double', 'double unsigned'],
-			'UNSIGNED DECIMAL' => ['decimal', 'decimal(10,2) unsigned']
+			'ZEROFILL INT' => [
+				'int',
+				'int(11) unsigned zerofill'
+			],
+			'ZEROFILL BIGINT' => [
+				'bigint',
+				'bigint(20) unsigned zerofill'
+			],
+			'ZEROFILL without explicit UNSIGNED' => [
+				'int',
+				'int(10) zerofill'
+			],
+			'ZEROFILL FLOAT' => [
+				'float',
+				'float unsigned zerofill'
+			],
+			'ZEROFILL DOUBLE' => [
+				'double',
+				'double unsigned zerofill'
+			],
+			'ZEROFILL DECIMAL' => [
+				'decimal',
+				'decimal(10,2) unsigned zerofill'
+			],
+			'UNSIGNED VARCHAR' => [
+				'varchar',
+				'varchar(100) unsigned'
+			],
+			'UNSIGNED DATETIME' => [
+				'datetime',
+				'datetime unsigned'
+			]
 		];
 	}
 
@@ -580,6 +618,489 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 			$default,
 			'OField::' . $type,
 			true
+		);
+	}
+
+	/**
+	 * @return array<string, array{string, string, string, bool}>
+	 */
+	public static function floatingPointColumnTypeProvider(): array {
+		return [
+			'FLOAT' => [
+				'float',
+				'float',
+				OField::FLOAT,
+				false
+			],
+			'FLOAT UNSIGNED' => [
+				'float',
+				'float unsigned',
+				OField::FLOAT,
+				true
+			],
+			'DOUBLE' => [
+				'double',
+				'double',
+				OField::DOUBLE,
+				false
+			],
+			'DOUBLE UNSIGNED' => [
+				'double',
+				'double unsigned',
+				OField::DOUBLE,
+				true
+			],
+			'uppercase metadata' => [
+				'DOUBLE',
+				'DOUBLE UNSIGNED',
+				OField::DOUBLE,
+				true
+			]
+		];
+	}
+
+	#[DataProvider('floatingPointColumnTypeProvider')]
+	public function testFloatingPointColumnTypes(
+		string $data_type,
+		string $column_type,
+		string $expected_type,
+		bool $unsigned
+	): void {
+		$expected = [
+			'decorator' => 'OField',
+			'type' => 'OField::' . $expected_type,
+			'attribute_type' => 'float'
+		];
+
+		if ($unsigned) {
+			$expected['unsigned'] = true;
+		}
+
+		self::assertSame(
+			$expected,
+			$this->getColumnTypeDefinition(
+				$data_type,
+				$column_type
+			)
+		);
+	}
+
+	/**
+	 * @return array<string, array{string, string}>
+	 */
+	public static function unsupportedFloatingPointDefinitionProvider(): array {
+		return [
+			'FLOAT precision and scale' => [
+				'float',
+				'float(10,2)'
+			],
+			'FLOAT UNSIGNED precision and scale' => [
+				'float',
+				'float(10,2) unsigned'
+			],
+			'DOUBLE precision and scale' => [
+				'double',
+				'double(20,8)'
+			],
+			'DOUBLE UNSIGNED precision and scale' => [
+				'double',
+				'double(20,8) unsigned'
+			]
+		];
+	}
+
+	#[DataProvider('unsupportedFloatingPointDefinitionProvider')]
+	public function testRejectsUnsupportedFloatingPointDefinitions(
+		string $data_type,
+		string $column_type
+	): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			'unsupported floating-point column definition'
+		);
+
+		$this->getColumnTypeDefinition(
+			$data_type,
+			$column_type
+		);
+	}
+
+	/**
+	 * @return array<string, array{
+	 *     string,
+	 *     string|null,
+	 *     bool,
+	 *     float|null
+	 * }>
+	 */
+	public static function floatingPointDefaultProvider(): array {
+		return [
+			'FLOAT positive' => [
+				OField::FLOAT,
+				'12.5',
+				false,
+				12.5
+			],
+			'FLOAT negative' => [
+				OField::FLOAT,
+				'-12.5',
+				false,
+				-12.5
+			],
+			'FLOAT unsigned' => [
+				OField::FLOAT,
+				'12.5',
+				true,
+				12.5
+			],
+			'FLOAT unsigned zero' => [
+				OField::FLOAT,
+				'0',
+				true,
+				0.0
+			],
+			'FLOAT unsigned negative zero' => [
+				OField::FLOAT,
+				'-0.0',
+				true,
+				0.0
+			],
+			'FLOAT exponent' => [
+				OField::FLOAT,
+				'1.25e2',
+				true,
+				125.0
+			],
+			'FLOAT maximum' => [
+				OField::FLOAT,
+				'3.4028234663852886e38',
+				true,
+				3.4028234663852886e38
+			],
+			'DOUBLE precision' => [
+				OField::DOUBLE,
+				'1.2345678901234567',
+				false,
+				1.2345678901234567
+			],
+			'DOUBLE quoted precision' => [
+				OField::DOUBLE,
+				"'1.2345678901234567'",
+				true,
+				1.2345678901234567
+			],
+			'DOUBLE negative' => [
+				OField::DOUBLE,
+				'-1.2345678901234567',
+				false,
+				-1.2345678901234567
+			],
+			'DOUBLE unsigned negative zero' => [
+				OField::DOUBLE,
+				'-0.0',
+				true,
+				0.0
+			],
+			'DOUBLE maximum' => [
+				OField::DOUBLE,
+				'1.7976931348623157e308',
+				true,
+				PHP_FLOAT_MAX
+			],
+			'DOUBLE small value' => [
+				OField::DOUBLE,
+				'1e-300',
+				true,
+				1.0e-300
+			],
+			'FLOAT SQL null' => [
+				OField::FLOAT,
+				'NULL',
+				true,
+				null
+			],
+			'DOUBLE null' => [
+				OField::DOUBLE,
+				null,
+				true,
+				null
+			]
+		];
+	}
+
+	#[DataProvider('floatingPointDefaultProvider')]
+	public function testFloatingPointDefaults(
+		string $type,
+		?string $default,
+		bool $unsigned,
+		?float $expected
+	): void {
+		self::assertSame(
+			$expected,
+			$this->parseColumnDefault(
+				'value',
+				'float',
+				$default,
+				'OField::' . $type,
+				$unsigned
+			)
+		);
+	}
+
+	/**
+	 * @return array<string, array{string, string, bool}>
+	 */
+	public static function invalidFloatingPointDefaultProvider(): array {
+		$cases = [];
+
+		foreach ([OField::FLOAT, OField::DOUBLE] as $type) {
+			foreach (
+				[
+					'invalid text' => 'abc',
+					'invalid expression' => 'uuid()',
+					'empty string' => '',
+					'quoted NULL' => "'NULL'",
+					'overflow' => '1e999',
+					'underflow' => '1e-999'
+				]
+				as $name => $default
+			) {
+				$cases["{$type} signed {$name}"] = [
+					$type,
+					$default,
+					false
+				];
+
+				$cases["{$type} unsigned {$name}"] = [
+					$type,
+					$default,
+					true
+				];
+			}
+
+			$cases["{$type} unsigned negative"] = [
+				$type,
+				'-1.25',
+				true
+			];
+		}
+
+		$cases['FLOAT physical overflow'] = [
+			OField::FLOAT,
+			'1e39',
+			false
+		];
+
+		$cases['FLOAT physical underflow'] = [
+			OField::FLOAT,
+			'1e-50',
+			false
+		];
+
+		return $cases;
+	}
+
+	#[DataProvider('invalidFloatingPointDefaultProvider')]
+	public function testRejectsInvalidFloatingPointDefaults(
+		string $type,
+		string $default,
+		bool $unsigned
+	): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage('value');
+
+		$this->parseColumnDefault(
+			'value',
+			'float',
+			$default,
+			'OField::' . $type,
+			$unsigned
+		);
+	}
+
+	public function testUnsignedDecimalColumnType(): void {
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => 'OField::DECIMAL',
+				'attribute_type' => 'string',
+				'precision' => 24,
+				'scale' => 4,
+				'unsigned' => true
+			],
+			$this->getColumnTypeDefinition(
+				'decimal',
+				'decimal(24,4) unsigned',
+				numeric_precision: 24,
+				numeric_scale: 4
+			)
+		);
+	}
+
+	public function testSignedDecimalColumnType(): void {
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => 'OField::DECIMAL',
+				'attribute_type' => 'string',
+				'precision' => 24,
+				'scale' => 4
+			],
+			$this->getColumnTypeDefinition(
+				'decimal',
+				'decimal(24,4)',
+				numeric_precision: 24,
+				numeric_scale: 4
+			)
+		);
+	}
+
+	/**
+	 * @return array<string, array{?string, bool, ?string}>
+	 */
+	public static function decimalDefaultProvider(): array {
+		return [
+			'signed negative' => [
+				'-12.5000',
+				false,
+				'-12.5000'
+			],
+			'unsigned positive' => [
+				'12.5000',
+				true,
+				'12.5000'
+			],
+			'unsigned exact maximum' => [
+				'99999999999999999999.9999',
+				true,
+				'99999999999999999999.9999'
+			],
+			'unsigned quoted maximum' => [
+				"'99999999999999999999.9999'",
+				true,
+				'99999999999999999999.9999'
+			],
+			'unsigned zero' => [
+				'0.0000',
+				true,
+				'0.0000'
+			],
+			'unsigned negative zero' => [
+				'-0.0000',
+				true,
+				'0.0000'
+			],
+			'unsigned minimum positive' => [
+				'0.0001',
+				true,
+				'0.0001'
+			],
+			'unsigned SQL null' => [
+				'NULL',
+				true,
+				null
+			],
+			'unsigned null' => [
+				null,
+				true,
+				null
+			]
+		];
+	}
+
+	#[DataProvider('decimalDefaultProvider')]
+	public function testDecimalDefaults(
+		?string $default,
+		bool $unsigned,
+		?string $expected
+	): void {
+		self::assertSame(
+			$expected,
+			$this->parseColumnDefault(
+				'amount',
+				'string',
+				$default,
+				'OField::DECIMAL',
+				$unsigned,
+				24,
+				4
+			)
+		);
+	}
+
+	/**
+	 * @return array<string, array{string, bool, string}>
+	 */
+	public static function invalidDecimalDefaultProvider(): array {
+		return [
+			'unsigned negative' => [
+				'-12.5000',
+				true,
+				'must be non-negative'
+			],
+			'unsigned negative fraction' => [
+				'-0.0001',
+				true,
+				'must be non-negative'
+			],
+			'unsigned precision overflow' => [
+				'100000000000000000000.0000',
+				true,
+				'exceeds precision'
+			],
+			'signed precision overflow' => [
+				'-100000000000000000000.0000',
+				false,
+				'exceeds precision'
+			],
+			'unsigned scale overflow' => [
+				'0.00001',
+				true,
+				'exceeds scale'
+			],
+			'signed scale overflow' => [
+				'-0.00001',
+				false,
+				'exceeds scale'
+			],
+			'scientific notation' => [
+				'1e3',
+				true,
+				'is invalid'
+			],
+			'decimal comma' => [
+				'12,50',
+				true,
+				'is invalid'
+			],
+			'SQL expression' => [
+				'abs(-12)',
+				true,
+				'is invalid'
+			]
+		];
+	}
+
+	#[DataProvider('invalidDecimalDefaultProvider')]
+	public function testRejectsInvalidDecimalDefaults(
+		string $default,
+		bool $unsigned,
+		string $message
+	): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage($message);
+
+		$this->parseColumnDefault(
+			'amount',
+			'string',
+			$default,
+			'OField::DECIMAL',
+			$unsigned,
+			24,
+			4
 		);
 	}
 }

@@ -69,7 +69,9 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 		?int $maximum_length = null,
 		?string $default = null,
 		bool $nullable = true,
-		?int $datetime_precision = null
+		?int $datetime_precision = null,
+		?int $numeric_precision = null,
+		?int $numeric_scale = null
 	): array {
 		return [
 			'COLUMN_NAME' => $name,
@@ -79,8 +81,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 			'DATA_TYPE' => $data_type,
 			'COLUMN_TYPE' => $column_type,
 			'CHARACTER_MAXIMUM_LENGTH' => $maximum_length,
-			'NUMERIC_PRECISION' => null,
-			'NUMERIC_SCALE' => null,
+			'NUMERIC_PRECISION' => $numeric_precision,
+			'NUMERIC_SCALE' => $numeric_scale,
 			'DATETIME_PRECISION' => $datetime_precision,
 			'GENERATION_EXPRESSION' => ''
 		];
@@ -286,8 +288,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 
 		$key_sql_type =
 			$expected_type === OField::VARCHAR
-				? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
-				: $expected_type;
+			? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
+			: $expected_type;
 
 		$sql = $model->toSQL();
 
@@ -534,5 +536,356 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 		self::assertSame('OField::BIGINT', $by_name['record_id']['type']);
 
 		self::assertSame('string', $by_name['record_id']['attribute_type']);
+	}
+
+	/**
+	 * Verify floating-point and decimal metadata, PHP and SQL round trip.
+	 */
+	public function testFloatingPointAndDecimalRoundTrip(): void {
+		$fields = $this->readColumns([
+			$this->column(
+				'id',
+				'double',
+				'double unsigned',
+				default: '1.25',
+				nullable: false
+			),
+			$this->column(
+				'signed_float',
+				'float',
+				'float',
+				default: '-12.5'
+			),
+			$this->column(
+				'unsigned_float',
+				'float',
+				'float unsigned',
+				default: '12.5'
+			),
+			$this->column(
+				'signed_double',
+				'double',
+				'double',
+				default: '-1.2345678901234567'
+			),
+			$this->column(
+				'unsigned_double',
+				'double',
+				'double unsigned',
+				default: '1.2345678901234567'
+			),
+			$this->column(
+				'signed_decimal',
+				'decimal',
+				'decimal(24,4)',
+				default: '-12345678901234567890.1234',
+				numeric_precision: 24,
+				numeric_scale: 4
+			),
+			$this->column(
+				'unsigned_decimal',
+				'decimal',
+				'decimal(24,4) unsigned',
+				default: '99999999999999999999.9999',
+				numeric_precision: 24,
+				numeric_scale: 4
+			),
+			$this->column(
+				'zero_decimal',
+				'decimal',
+				'decimal(24,4) unsigned',
+				default: '-0.0000',
+				numeric_precision: 24,
+				numeric_scale: 4
+			),
+			$this->column(
+				'nullable_double',
+				'double',
+				'double unsigned',
+				default: 'NULL'
+			),
+			$this->column(
+				'created_at',
+				'datetime',
+				'datetime',
+				datetime_precision: 0
+			),
+			$this->column(
+				'updated_at',
+				'datetime',
+				'datetime',
+				datetime_precision: 0
+			)
+		]);
+
+		$definition = $this->applyPrimaryKeys($fields, [
+			[
+				'COLUMN_NAME' => 'id',
+				'EXTRA' => ''
+			]
+		]);
+
+		$by_name = array_column(
+			$definition['fields'],
+			null,
+			'name'
+		);
+
+		self::assertSame('OPK', $by_name['id']['decorator']);
+
+		self::assertSame(
+			'OField::DOUBLE',
+			$by_name['id']['type']
+		);
+
+		self::assertSame(
+			'float',
+			$by_name['id']['attribute_type']
+		);
+
+		self::assertTrue($by_name['id']['unsigned']);
+
+		self::assertFalse($by_name['id']['incr']);
+
+		self::assertSame(
+			24,
+			$by_name['unsigned_decimal']['precision']
+		);
+
+		self::assertSame(
+			4,
+			$by_name['unsigned_decimal']['scale']
+		);
+
+		self::assertSame(
+			'99999999999999999999.9999',
+			$by_name['unsigned_decimal']['default']
+		);
+
+		self::assertArrayNotHasKey(
+			'default',
+			$by_name['nullable_double']
+		);
+
+		$short_class_name = 'GeneratedDbNumericModelForTest';
+
+		$path = $this->project->getPath(
+			$short_class_name . '.php'
+		);
+
+		self::assertSame(
+			'ok',
+			OBuild::addModelClass([
+				'table_name' => $short_class_name,
+				'class_file' => $path,
+				'fields' => $definition['fields'],
+				'refs' => []
+			])
+		);
+
+		self::assertFileExists($path);
+
+		$content = file_get_contents($path);
+
+		self::assertIsString($content);
+
+		self::assertStringContainsString(
+			'public ?float $id;',
+			$content
+		);
+
+		self::assertStringContainsString(
+			'public ?float $unsigned_double;',
+			$content
+		);
+
+		self::assertStringContainsString(
+			'public ?string $unsigned_decimal;',
+			$content
+		);
+
+		self::assertStringContainsString(
+			"default: '99999999999999999999.9999'",
+			$content
+		);
+
+		require_once $path;
+
+		$class_name =
+			'Osumi\\OsumiFramework\\App\\Model\\' .
+			$short_class_name;
+
+		$model = new $class_name();
+
+		$schema = $model->getModel()['fields'];
+
+		$expected_fields = [
+			'id' => [
+				OField::DOUBLE,
+				true,
+				1.25
+			],
+			'signed_float' => [
+				OField::FLOAT,
+				false,
+				-12.5
+			],
+			'unsigned_float' => [
+				OField::FLOAT,
+				true,
+				12.5
+			],
+			'signed_double' => [
+				OField::DOUBLE,
+				false,
+				-1.2345678901234567
+			],
+			'unsigned_double' => [
+				OField::DOUBLE,
+				true,
+				1.2345678901234567
+			],
+			'signed_decimal' => [
+				OField::DECIMAL,
+				false,
+				'-12345678901234567890.1234'
+			],
+			'unsigned_decimal' => [
+				OField::DECIMAL,
+				true,
+				'99999999999999999999.9999'
+			],
+			'zero_decimal' => [
+				OField::DECIMAL,
+				true,
+				'0.0000'
+			],
+			'nullable_double' => [
+				OField::DOUBLE,
+				true,
+				null
+			]
+		];
+
+		foreach (
+			$expected_fields
+			as $name => [$type, $unsigned, $default]
+		) {
+			self::assertSame(
+				$type,
+				$schema[$name]['type']
+			);
+
+			self::assertSame(
+				$unsigned,
+				$schema[$name]['unsigned']
+			);
+
+			self::assertSame(
+				$default,
+				$schema[$name]['default']
+			);
+		}
+
+		self::assertSame(
+			24,
+			$schema['unsigned_decimal']['precision']
+		);
+
+		self::assertSame(
+			4,
+			$schema['unsigned_decimal']['scale']
+		);
+
+		$sql = $model->toSQL();
+
+		foreach (
+			[
+				'`id` DOUBLE UNSIGNED NOT NULL DEFAULT 1.25',
+				'`signed_float` FLOAT DEFAULT -12.5',
+				'`unsigned_float` FLOAT UNSIGNED DEFAULT 12.5',
+				'`signed_double` DOUBLE DEFAULT -1.2345678901234567',
+				'`unsigned_double` DOUBLE UNSIGNED DEFAULT 1.2345678901234567',
+				'`signed_decimal` DECIMAL(24,4) DEFAULT -12345678901234567890.1234',
+				'`unsigned_decimal` DECIMAL(24,4) UNSIGNED DEFAULT 99999999999999999999.9999',
+				'`zero_decimal` DECIMAL(24,4) UNSIGNED DEFAULT 0.0000',
+				'`nullable_double` DOUBLE UNSIGNED',
+				'PRIMARY KEY (`id`)'
+			]
+			as $expected_sql
+		) {
+			self::assertStringContainsString(
+				$expected_sql,
+				$sql
+			);
+		}
+
+		self::assertStringNotContainsString(
+			'AUTO_INCREMENT',
+			$sql
+		);
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function floatingPointPrimaryKeyProvider(): array {
+		return [
+			'FLOAT' => ['float'],
+			'DOUBLE' => ['double']
+		];
+	}
+
+	#[DataProvider('floatingPointPrimaryKeyProvider')]
+	public function testRejectsAutoIncrementFloatingPoint(
+		string $type
+	): void {
+		$fields = $this->readColumns([
+			$this->column(
+				'id',
+				$type,
+				$type . ' unsigned',
+				nullable: false
+			)
+		]);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			'must use an integer ORM field type'
+		);
+
+		$this->applyPrimaryKeys($fields, [
+			[
+				'COLUMN_NAME' => 'id',
+				'EXTRA' => 'auto_increment'
+			]
+		]);
+	}
+
+	public function testRejectsUnsignedDecimalPrimaryKey(): void {
+		$fields = $this->readColumns([
+			$this->column(
+				'id',
+				'decimal',
+				'decimal(24,4) unsigned',
+				nullable: false,
+				numeric_precision: 24,
+				numeric_scale: 4
+			)
+		]);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			'cannot be used as a primary key by the ORM'
+		);
+
+		$this->applyPrimaryKeys($fields, [
+			[
+				'COLUMN_NAME' => 'id',
+				'EXTRA' => ''
+			]
+		]);
 	}
 }

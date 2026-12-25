@@ -11,6 +11,7 @@ use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OIntegerType;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
+use Osumi\OsumiFramework\ORM\OFloatType;
 
 /**
  * Generates all model files from a database connection
@@ -62,7 +63,9 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param mixed $column_default Raw COLUMN_DEFAULT metadata value.
 	 * @param string|null $field_type ORM field type when relevant.
 	 * @param int $timestamp_precision Fractional-second precision for DATETIME fields.
-	 * @param bool $unsigned Whether the integer field is unsigned.
+	 * @param bool $unsigned Whether the numeric field is unsigned.
+	 * @param int|null $precision DECIMAL precision when applicable.
+	 * @param int|null $scale DECIMAL scale when applicable.
 	 *
 	 * @return string|int|float|bool|null Parsed default value.
 	 *
@@ -75,7 +78,9 @@ class GenerateModelFromDBTask extends OTask {
 		mixed $column_default,
 		?string $field_type = null,
 		int $timestamp_precision = 0,
-		bool $unsigned = false
+		bool $unsigned = false,
+		?int $precision = null,
+		?int $scale = null
 	): string|int|float|bool|null {
 		if ($column_default === null) {
 			return null;
@@ -108,19 +113,38 @@ class GenerateModelFromDBTask extends OTask {
 			$value = str_replace("''", "'", $value);
 		}
 
+		$orm_type = $field_type !== null &&
+			str_starts_with($field_type, 'OField::')
+			? substr($field_type, strlen('OField::'))
+			: null;
+
 		if ($unsigned) {
-			if ($field_type === null || !str_starts_with($field_type, 'OField::')) {
+			if (
+				$orm_type === null ||
+				!OField::supportsUnsigned($orm_type)
+			) {
 				throw new \RuntimeException(
 					"Could not determine unsigned ORM type for field '{$field_name}'."
 				);
 			}
 
-			$orm_type = substr($field_type, strlen('OField::'));
-
-			try {
-				return OIntegerType::normalizeUnsignedValue($field_name, $orm_type, $value);
-			} catch (\InvalidArgumentException | \UnexpectedValueException $exception) {
-				throw new \RuntimeException($exception->getMessage(), 0, $exception);
+			if (OIntegerType::supportsUnsigned($orm_type)) {
+				try {
+					return OIntegerType::normalizeUnsignedValue(
+						$field_name,
+						$orm_type,
+						$value
+					);
+				} catch (
+					\InvalidArgumentException |
+					\UnexpectedValueException $exception
+				) {
+					throw new \RuntimeException(
+						$exception->getMessage(),
+						0,
+						$exception
+					);
+				}
 			}
 		}
 
@@ -144,11 +168,56 @@ class GenerateModelFromDBTask extends OTask {
 			return OField::CURRENT_TIMESTAMP;
 		}
 
-		if ($field_type === 'OField::DECIMAL') {
-			if (preg_match('/^[+-]?\d+(?:\.\d+)?$/D', $value) !== 1) {
+		if ($orm_type === OField::DECIMAL) {
+			$matches = [];
+
+			if (
+				preg_match(
+					'/^([+-]?)(\d+)(?:\.(\d+))?$/D',
+					$value,
+					$matches
+				) !== 1
+			) {
 				throw new \RuntimeException(
-					"SQL default '{$column_default}' for DECIMAL field '{$field_name}' is invalid."
+					"SQL default '{$column_default}' " .
+						"for DECIMAL field '{$field_name}' is invalid."
 				);
+			}
+
+			$sign = $matches[1];
+
+			$integer_part = ltrim($matches[2], '0');
+
+			$fractional_part = $matches[3] ?? '';
+
+			if ($precision !== null && $scale !== null) {
+				if (strlen($fractional_part) > $scale) {
+					throw new \RuntimeException(
+						"DECIMAL default for field '{$field_name}' " .
+							"exceeds scale {$scale}."
+					);
+				}
+
+				if (strlen($integer_part) > $precision - $scale) {
+					throw new \RuntimeException(
+						"DECIMAL default for field '{$field_name}' " .
+							"exceeds precision {$precision} with scale {$scale}."
+					);
+				}
+			}
+
+			$is_zero = $integer_part === ''
+				&& trim($fractional_part, '0') === '';
+
+			if ($unsigned && $sign === '-') {
+				if (!$is_zero) {
+					throw new \RuntimeException(
+						"Value for field '{$field_name}' " .
+							'must be non-negative for unsigned DECIMAL.'
+					);
+				}
+
+				return substr($value, 1);
 			}
 
 			return $value;
@@ -165,8 +234,6 @@ class GenerateModelFromDBTask extends OTask {
 				return $value;
 
 			case 'int':
-				$orm_type = $field_type === null ? null : substr($field_type, strlen('OField::'));
-
 				if ($orm_type !== null && OIntegerType::hasExplicitSignedRange($orm_type)) {
 					try {
 						return OIntegerType::normalizeSignedValue($field_name, $orm_type, $value);
@@ -192,15 +259,23 @@ class GenerateModelFromDBTask extends OTask {
 				return $normalized;
 
 			case 'float':
-				$normalized = filter_var($value, FILTER_VALIDATE_FLOAT);
-
-				if ($normalized === false || !is_finite((float) $normalized)) {
+				try {
+					return OFloatType::normalizeValue(
+						$field_name,
+						$orm_type ?? OField::FLOAT,
+						$value,
+						$unsigned
+					);
+				} catch (
+					\InvalidArgumentException |
+					\UnexpectedValueException $exception
+				) {
 					throw new \RuntimeException(
-						"SQL default expression '{$column_default}' for field '{$field_name}' cannot be represented as a float ORM default."
+						$exception->getMessage(),
+						0,
+						$exception
 					);
 				}
-
-				return (float) $normalized;
 
 			case 'bool':
 				if ($value !== '0' && $value !== '1') {
@@ -260,14 +335,14 @@ class GenerateModelFromDBTask extends OTask {
 
 		if (
 			preg_match('/\bzerofill\b/', $column_type) === 1 ||
-			($unsigned && !OIntegerType::supportsUnsigned($orm_type))
+			($unsigned && !OField::supportsUnsigned($orm_type))
 		) {
 			throw new \RuntimeException(
 				"Database column '{$field_name}' uses unsupported numeric modifiers '{$column_type}'."
 			);
 		}
 
-		if ($unsigned) {
+		if ($unsigned && OIntegerType::supportsUnsigned($orm_type)) {
 			if ($orm_type === OField::INT && PHP_INT_SIZE < 8) {
 				throw new \RuntimeException(
 					"INT UNSIGNED field '{$field_name}' requires " . 'a 64-bit PHP integer environment.'
@@ -307,10 +382,24 @@ class GenerateModelFromDBTask extends OTask {
 				];
 
 			case 'float':
+			case 'double':
+				if (
+					preg_match(
+						'/^' . $data_type . '(?:\s+(?:signed|unsigned))?$/D',
+						$column_type
+					) !== 1
+				) {
+					throw new \RuntimeException(
+						"Database column '{$field_name}' uses an unsupported " .
+							"floating-point column definition '{$column_type}'."
+					);
+				}
+
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::FLOAT',
-					'attribute_type' => 'float'
+					'type' => 'OField::' . $orm_type,
+					'attribute_type' => 'float',
+					...($unsigned ? ['unsigned' => true] : [])
 				];
 
 			case 'decimal':
@@ -345,7 +434,8 @@ class GenerateModelFromDBTask extends OTask {
 					'type' => 'OField::DECIMAL',
 					'attribute_type' => 'string',
 					'precision' => $numeric_precision,
-					'scale' => $numeric_scale
+					'scale' => $numeric_scale,
+					...($unsigned ? ['unsigned' => true] : [])
 				];
 
 			case 'date':
@@ -547,7 +637,9 @@ class GenerateModelFromDBTask extends OTask {
 				$res['COLUMN_DEFAULT'],
 				$field['type'] ?? null,
 				$field['timestamp_precision'] ?? 0,
-				$field['unsigned'] ?? false
+				$field['unsigned'] ?? false,
+				$field['precision'] ?? null,
+				$field['scale'] ?? null
 			);
 
 			if ($default !== null) {
