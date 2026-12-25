@@ -31,72 +31,45 @@ class OBuild {
 	public static function getModelList(): array {
 		global $core;
 
-		$model_directory = rtrim(
-			$core->config->getDir('app_model'),
-			'/\\'
-		);
+		$model_directory = rtrim($core->config->getDir('app_model'), '/\\');
 
 		if (!is_dir($model_directory)) {
 			return [];
 		}
 
 		if (!is_readable($model_directory)) {
-			throw new RuntimeException(
-				"Model directory '{$model_directory}' is not readable."
-			);
+			throw new RuntimeException("Model directory '{$model_directory}' is not readable.");
 		}
 
 		$iterator = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator(
-				$model_directory,
-				FilesystemIterator::SKIP_DOTS
-			)
+			new RecursiveDirectoryIterator($model_directory, FilesystemIterator::SKIP_DOTS)
 		);
 
 		/** @var array<class-string<OModel>, class-string<OModel>> $classes */
 		$classes = [];
 
 		foreach ($iterator as $file) {
-			if (
-				$file->isLink() ||
-				!$file->isFile() ||
-				strtolower($file->getExtension()) !== 'php'
-			) {
+			if ($file->isLink() || !$file->isFile() || strtolower($file->getExtension()) !== 'php') {
 				continue;
 			}
 
 			$path = $file->getPathname();
 
-			$relative_path = substr(
-				$path,
-				strlen($model_directory) + 1,
-				-4
-			);
+			$relative_path = substr($path, strlen($model_directory) + 1, -4);
 
-			$segments = explode(
-				'/',
-				str_replace('\\', '/', $relative_path)
-			);
+			$segments = explode('/', str_replace('\\', '/', $relative_path));
 
 			foreach ($segments as $segment) {
-				if (
-					preg_match(
-						'/^[A-Za-z_][A-Za-z0-9_]*$/D',
-						$segment
-					) !== 1
-				) {
+				if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $segment) !== 1) {
 					continue 2;
 				}
 			}
 
 			if (!is_readable($path)) {
-				throw new RuntimeException(
-					"Model file '{$path}' is not readable."
-				);
+				throw new RuntimeException("Model file '{$path}' is not readable.");
 			}
 
-			$class = 'Osumi\\OsumiFramework\\App\\Model\\'
-				. implode('\\', $segments);
+			$class = 'Osumi\\OsumiFramework\\App\\Model\\' . implode('\\', $segments);
 
 			if (!class_exists($class)) {
 				throw new RuntimeException(
@@ -107,19 +80,13 @@ class OBuild {
 			$reflection = new ReflectionClass($class);
 			$declared_file = $reflection->getFileName();
 
-			if (
-				$declared_file === false ||
-				realpath($declared_file) !== realpath($path)
-			) {
+			if ($declared_file === false || realpath($declared_file) !== realpath($path)) {
 				throw new RuntimeException(
 					"Model class '{$class}' is not declared in expected file '{$path}'."
 				);
 			}
 
-			if (
-				!$reflection->isSubclassOf(OModel::class) ||
-				$reflection->isAbstract()
-			) {
+			if (!$reflection->isSubclassOf(OModel::class) || $reflection->isAbstract()) {
 				continue;
 			}
 
@@ -146,10 +113,7 @@ class OBuild {
 	 */
 	public static function resolveModel(string $reference): ?OModel {
 		$prefix = 'Osumi\\OsumiFramework\\App\\Model\\';
-		$normalized = ltrim(
-			str_replace('/', '\\', trim($reference)),
-			'\\'
-		);
+		$normalized = ltrim(str_replace('/', '\\', trim($reference)), '\\');
 
 		if (str_starts_with($normalized, $prefix)) {
 			$normalized = substr($normalized, strlen($prefix));
@@ -158,15 +122,8 @@ class OBuild {
 		$segments = explode('\\', $normalized);
 
 		foreach ($segments as $segment) {
-			if (
-				preg_match(
-					'/^[A-Za-z_][A-Za-z0-9_]*$/D',
-					$segment
-				) !== 1
-			) {
-				throw new \InvalidArgumentException(
-					"Invalid model reference '{$reference}'."
-				);
+			if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $segment) !== 1) {
+				throw new \InvalidArgumentException("Invalid model reference '{$reference}'.");
 			}
 		}
 
@@ -174,18 +131,12 @@ class OBuild {
 		$matches = [];
 
 		foreach (self::getModelList() as $model) {
-			$relative = substr(
-				$model::class,
-				strlen($prefix)
-			);
+			$relative = substr($model::class, strlen($prefix));
 
 			$parts = explode('\\', $relative);
 			$short = end($parts);
 
-			if (
-				($qualified && $relative === $normalized) ||
-				(!$qualified && $short === $normalized)
-			) {
+			if (($qualified && $relative === $normalized) || (!$qualified && $short === $normalized)) {
 				$matches[] = $model;
 			}
 		}
@@ -203,9 +154,7 @@ class OBuild {
 			sort($choices, SORT_STRING);
 
 			throw new \InvalidArgumentException(
-				"Ambiguous model reference '{$reference}'. Use one of: "
-					. implode(', ', $choices)
-					. '.'
+				"Ambiguous model reference '{$reference}'. Use one of: " . implode(', ', $choices) . '.'
 			);
 		}
 
@@ -220,7 +169,8 @@ class OBuild {
 	 */
 	public static function generateModel(): string {
 		global $core;
-		$sql = "/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n\n";
+		$sql =
+			"/*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;\n\n";
 		$models = self::getModelList();
 
 		foreach ($models as $model) {
@@ -233,16 +183,8 @@ class OBuild {
 
 		OTools::checkOfw('export');
 		$sql_file = $core->config->getDir('ofw_export') . 'model.sql';
-		if (
-			file_put_contents(
-				$sql_file,
-				$sql,
-				LOCK_EX
-			) === false
-		) {
-			throw new \RuntimeException(
-				"Could not write generated model SQL file '{$sql_file}'."
-			);
+		if (file_put_contents($sql_file, $sql, LOCK_EX) === false) {
+			throw new \RuntimeException("Could not write generated model SQL file '{$sql_file}'.");
 		}
 
 		return $sql;
@@ -259,7 +201,11 @@ class OBuild {
 	 *
 	 * @return void
 	 */
-	public static function updateRoutesFile(string $file_path, string $new_route, string $new_use_statement): void {
+	public static function updateRoutesFile(
+		string $file_path,
+		string $new_route,
+		string $new_use_statement
+	): void {
 		global $core;
 
 		// Read the current file contents
@@ -343,28 +289,22 @@ class OBuild {
 		$template_path = $core->config->getDir('ofw_template') . 'add/actionTemplate.tpl';
 		$folders = str_ireplace('/', '\\', $values['folders']);
 		$str_action = OTools::getTemplate($template_path, '', [
-			'folders'      => $folders,
-			'action'       => $values['action_name'],
+			'folders' => $folders,
+			'action' => $values['action_name'],
 			'str_template' => $str_template
 		]);
 
-		file_put_contents($values['action_file'],     $str_action);
+		file_put_contents($values['action_file'], $str_action);
 		file_put_contents($values['action_template'], $str_template);
 
 		// Update URLs file
 		$urls_path = $core->config->getDir('app_routes') . 'Web.php';
 
-		$route = var_export(
-			$values['action_url'],
-			true
-		);
+		$route = var_export($values['action_url'], true);
 
-		$new_url = "ORoute::get("
-			. $route
-			. ", "
-			. $values['action_name']
-			. "Component::class);";
-		$use_url = "use Osumi\OsumiFramework\App\\" . $folders . "\\" . $values['action_name'] . "Component;";
+		$new_url = 'ORoute::get(' . $route . ', ' . $values['action_name'] . 'Component::class);';
+		$use_url =
+			'use Osumi\OsumiFramework\App\\' . $folders . '\\' . $values['action_name'] . 'Component;';
 
 		self::updateRoutesFile($urls_path, $new_url, $use_url);
 
@@ -429,18 +369,13 @@ class OBuild {
 		}
 
 		$task_description = var_export(
-			$name
-				. ': '
-				. OTools::getMessage(
-					'TASK_ADD_TASK_MESSAGE',
-					[$name]
-				),
+			$name . ': ' . OTools::getMessage('TASK_ADD_TASK_MESSAGE', [$name]),
 			true
 		);
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/taskTemplate.tpl';
 		$str_task = OTools::getTemplate($template_path, '', [
-			'uc_name'          => ucfirst($name),
+			'uc_name' => ucfirst($name),
 			'task_description' => $task_description
 		]);
 		file_put_contents($task_file, $str_task);
@@ -483,11 +418,7 @@ class OBuild {
 			return 'component-folder-cant-create';
 		}
 
-		$text_fields = [
-			OField::VARCHAR,
-			OField::TEXT,
-			OField::LONGTEXT
-		];
+		$text_fields = [OField::VARCHAR, OField::TEXT, OField::LONGTEXT];
 		$number_fields = [
 			OField::TINYINT,
 			OField::SMALLINT,
@@ -497,43 +428,48 @@ class OBuild {
 			OField::BIGINT,
 			OField::FLOAT
 		];
-		$date_fields = [
-			OField::DATE,
-			OField::DATETIME
-		];
+		$date_fields = [OField::DATE, OField::DATETIME];
 		$cont = 0;
 
 		$component_name = $values['model_name'] . 'Component';
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelListComponentTemplate.tpl';
 		$list_component_content = OTools::getTemplate($template_path, '', [
-			'model_name'           => $values['model_name'],
-			'list_name'            => $values['list_name'],
+			'model_name' => $values['model_name'],
+			'list_name' => $values['list_name'],
 			'model_path_namespace' => $values['model_path_namespace']
 		]);
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelListTemplate.tpl';
 		$list_template_content = OTools::getTemplate($template_path, '', [
-			'model_name'           => $values['model_name'],
-			'model_name_lower'     => $values['model_name_lower'],
-			'component_name'       => $component_name,
+			'model_name' => $values['model_name'],
+			'model_name_lower' => $values['model_name_lower'],
+			'component_name' => $component_name,
 			'model_path_namespace' => $values['model_path_namespace']
 		]);
 
-		if (file_put_contents($values['list_folder'] . $values['list_file'], $list_component_content) === false) {
+		if (
+			file_put_contents($values['list_folder'] . $values['list_file'], $list_component_content) ===
+			false
+		) {
 			return 'list-file-cant-create';
 		}
-		if (file_put_contents($values['list_folder'] . $values['list_template_file'], $list_template_content) === false) {
+		if (
+			file_put_contents(
+				$values['list_folder'] . $values['list_template_file'],
+				$list_template_content
+			) === false
+		) {
 			return 'list-file-cant-create';
 		}
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelComponentTemplate.tpl';
 		$component_content = OTools::getTemplate($template_path, '', [
-			'component_name'       => $component_name,
-			'model_name'           => $values['model_name'],
-			'model_name_lower'     => $values['model_name_lower'],
+			'component_name' => $component_name,
+			'model_name' => $values['model_name'],
+			'model_name_lower' => $values['model_name_lower'],
 			'model_path_namespace' => $values['model_path_namespace'],
-			'model_class'          => $values['model_class']
+			'model_class' => $values['model_class']
 		]);
 
 		$str_fields = '';
@@ -541,29 +477,26 @@ class OBuild {
 			$cont++;
 			$str_fields .= "	\"" . OTools::underscoresToCamelCase($field_name) . "\": ";
 
-			if (
-				$field['type'] === OField::BIGINT &&
-				($field['unsigned'] ?? false)
-			) {
-				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | plain }}";
+			if ($field['type'] === OField::BIGINT && ($field['unsigned'] ?? false)) {
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | plain }}';
 			} elseif (array_key_exists('primary', $field) && $field['primary'] === true) {
-				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " }}";
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' }}';
 			} elseif ($field['type'] === OField::BOOL) {
-				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | bool }}";
-			} else if (in_array($field['type'], $date_fields)) {
-				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | date }}";
-			} else if (in_array($field['type'], $text_fields)) {
-				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | string }}";
-			} else if (in_array($field['type'], $number_fields)) {
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | bool }}';
+			} elseif (in_array($field['type'], $date_fields)) {
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | date }}';
+			} elseif (in_array($field['type'], $text_fields)) {
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | string }}';
+			} elseif (in_array($field['type'], $number_fields)) {
 				if ($field['nullable']) {
-					$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | number }}";
+					$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | number }}';
 				} else {
-					$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " }}";
+					$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' }}';
 				}
 			}
 
 			if ($cont < count($values['model'])) {
-				$str_fields .= ",";
+				$str_fields .= ',';
 			}
 
 			$str_fields .= "\n";
@@ -571,15 +504,25 @@ class OBuild {
 
 		$template_path = $core->config->getDir('ofw_template') . 'add/modelTemplate.tpl';
 		$template_content = OTools::getTemplate($template_path, '', [
-			'model_name'       => $values['model_name'],
+			'model_name' => $values['model_name'],
 			'model_name_lower' => $values['model_name_lower'],
-			'str_fields'       => $str_fields
+			'str_fields' => $str_fields
 		]);
 
-		if (file_put_contents($values['component_folder'] . $values['component_file'], $component_content) === false) {
+		if (
+			file_put_contents(
+				$values['component_folder'] . $values['component_file'],
+				$component_content
+			) === false
+		) {
 			return 'component-file-cant-create';
 		}
-		if (file_put_contents($values['component_folder'] . $values['component_template_file'], $template_content) === false) {
+		if (
+			file_put_contents(
+				$values['component_folder'] . $values['component_template_file'],
+				$template_content
+			) === false
+		) {
 			return 'component-file-cant-create';
 		}
 
@@ -612,11 +555,14 @@ class OBuild {
 		$template_path = $core->config->getDir('ofw_template') . 'add/componentTemplate.tpl';
 		$str_component = OTools::getTemplate($template_path, '', [
 			'name' => $values['component_name'],
-			'path' => str_ireplace("/", "\\", $values['folders'])
+			'path' => str_ireplace('/', '\\', $values['folders'])
 		]);
 		file_put_contents($values['component_file'], $str_component);
 
-		file_put_contents($values['template_file'], OTools::getMessage('TASK_ADD_COMPONENT_TEMPLATE', [$values['component_name']]));
+		file_put_contents(
+			$values['template_file'],
+			OTools::getMessage('TASK_ADD_COMPONENT_TEMPLATE', [$values['component_name']])
+		);
 
 		return 'ok';
 	}
@@ -637,47 +583,23 @@ class OBuild {
 	public static function addMiddleware(array $values): string {
 		global $core;
 
-		$middleware_path = $core->config->getDir(
-			'app_middleware'
-		);
+		$middleware_path = $core->config->getDir('app_middleware');
 
-		if (
-			!is_dir($middleware_path) &&
-			!mkdir(
-				$middleware_path,
-				0755,
-				true
-			)
-		) {
-			throw new \RuntimeException(
-				"Could not create middleware directory '{$middleware_path}'."
-			);
+		if (!is_dir($middleware_path) && !mkdir($middleware_path, 0755, true)) {
+			throw new \RuntimeException("Could not create middleware directory '{$middleware_path}'.");
 		}
 
 		if (is_file($values['middleware_file'])) {
 			return 'exists';
 		}
 
-		$template_path = $core->config->getDir(
-			'ofw_template'
-		)
-			. 'add/middlewareTemplate.tpl';
+		$template_path = $core->config->getDir('ofw_template') . 'add/middlewareTemplate.tpl';
 
-		$content = OTools::getTemplate(
-			$template_path,
-			'',
-			[
-				'name' => $values['middleware_name']
-			]
-		);
+		$content = OTools::getTemplate($template_path, '', [
+			'name' => $values['middleware_name']
+		]);
 
-		if (
-			file_put_contents(
-				$values['middleware_file'],
-				$content,
-				LOCK_EX
-			) === false
-		) {
+		if (file_put_contents($values['middleware_file'], $content, LOCK_EX) === false) {
 			throw new \RuntimeException(
 				"Could not create middleware file '{$values['middleware_file']}'."
 			);
@@ -697,6 +619,7 @@ class OBuild {
 	 *         decorator: string,
 	 *         attribute_type?: string,
 	 *         type?: string,
+	 *         unsigned?: bool,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
@@ -735,10 +658,7 @@ class OBuild {
 
 		// Add fields and check validations
 		foreach ($values['fields'] as $field) {
-			if (
-				$field['decorator'] === 'OPK' &&
-				($field['type'] ?? null) === 'OField::DECIMAL'
-			) {
+			if ($field['decorator'] === 'OPK' && ($field['type'] ?? null) === 'OField::DECIMAL') {
 				throw new \InvalidArgumentException(
 					"Primary key field '{$field['name']}' cannot use OField::DECIMAL."
 				);
@@ -760,23 +680,18 @@ class OBuild {
 				$field['attribute_type'] = 'string';
 			}
 
-			if (
-				$field['decorator'] === 'OPK' &&
-				!array_key_exists(
-					'attribute_type',
-					$field
-				)
-			) {
-				$field_type = $field['type']
-					?? 'OField::INT';
+			if ($field['decorator'] === 'OPK' && !array_key_exists('attribute_type', $field)) {
+				$field_type = $field['type'] ?? 'OField::INT';
 
 				$field['attribute_type'] = match ($field_type) {
 					'OField::TINYINT',
 					'OField::SMALLINT',
 					'OField::MEDIUMINT',
 					'OField::INT',
-					'OField::NUMBER',
-					'OField::BIGINT' => 'int',
+					'OField::NUMBER'
+						=> 'int',
+
+					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
 					'OField::FLOAT' => 'float',
 					'OField::BOOL' => 'bool',
@@ -785,7 +700,8 @@ class OBuild {
 					'OField::TEXT',
 					'OField::LONGTEXT',
 					'OField::DATE',
-					'OField::DATETIME' => 'string',
+					'OField::DATETIME'
+						=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -793,14 +709,14 @@ class OBuild {
 				};
 			}
 
-			$fields .= "	#[" . $field['decorator'] . "(\n";
+			$fields .= '	#[' . $field['decorator'] . "(\n";
 			$field_properties = [];
 			foreach ($field as $key => $value) {
 				if (!in_array($key, ['name', 'decorator', 'attribute_type'])) {
 					if (is_null($value)) {
-						$field_value = "null";
+						$field_value = 'null';
 					} elseif (is_bool($value)) {
-						$field_value = $value ? "true" : "false";
+						$field_value = $value ? 'true' : 'false';
 					} elseif (is_string($value)) {
 						if (
 							$key === 'default' &&
@@ -809,22 +725,19 @@ class OBuild {
 						) {
 							$field_value = 'OField::CURRENT_TIMESTAMP';
 						} elseif ($key !== 'type') {
-							$field_value = var_export(
-								$value,
-								true
-							);
+							$field_value = var_export($value, true);
 						} else {
 							$field_value = $value;
 						}
 					} else {
 						$field_value = (string) $value;
 					}
-					$field_properties[] = "		" . $key . ": " . $field_value;
+					$field_properties[] = '		' . $key . ': ' . $field_value;
 				}
 			}
 			$fields .= implode(",\n", $field_properties) . "\n";
 			$fields .= "	)]\n";
-			$fields .= "	public ?" . $field['attribute_type'] . " $" . $field['name'] . ";\n\n";
+			$fields .= '	public ?' . $field['attribute_type'] . " $" . $field['name'] . ";\n\n";
 		}
 
 		// Check validations
@@ -840,12 +753,13 @@ class OBuild {
 
 		// Add references to other tables
 		if (count($values['refs']) > 0) {
-			$ref_template_path = $core->config->getDir('ofw_template') . 'generateModelFrom/refTemplate.php';
+			$ref_template_path =
+				$core->config->getDir('ofw_template') . 'generateModelFrom/refTemplate.php';
 			foreach ($values['refs'] as $ref) {
 				$fields .= OTools::getTemplate($ref_template_path, '', [
-					'to'         => OTools::underscoresToCamelCase($ref['to'], true),
-					'to_name'    => $ref['to'],
-					'to_field'   => $ref['field_to'],
+					'to' => OTools::underscoresToCamelCase($ref['to'], true),
+					'to_name' => $ref['to'],
+					'to_field' => $ref['field_to'],
 					'from_field' => $ref['field_from']
 				]);
 			}
@@ -854,18 +768,10 @@ class OBuild {
 		$template_path = $core->config->getDir('ofw_template') . 'generateModelFrom/modelTemplate.tpl';
 		$str_component = OTools::getTemplate($template_path, '', [
 			'table_name' => $values['table_name'],
-			'fields'     => $fields
+			'fields' => $fields
 		]);
-		if (
-			file_put_contents(
-				$values['class_file'],
-				$str_component,
-				LOCK_EX
-			) === false
-		) {
-			throw new \RuntimeException(
-				"Could not write model class '{$values['class_file']}'."
-			);
+		if (file_put_contents($values['class_file'], $str_component, LOCK_EX) === false) {
+			throw new \RuntimeException("Could not write model class '{$values['class_file']}'.");
 		}
 
 		return 'ok';
