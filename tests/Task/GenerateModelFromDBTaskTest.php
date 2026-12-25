@@ -11,715 +11,575 @@ use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 
 final class GenerateModelFromDBTaskTest extends TestCase {
-    /**
-     * Invoke the pure COLUMN_DEFAULT parser.
-     *
-     * The complete task requires a MariaDB connection, but parsing defaults is
-     * deterministic and can be tested independently.
-     *
-     * @param string $field_name Field name.
-     * @param string $attribute_type PHP field type.
-     * @param mixed $column_default Raw MariaDB COLUMN_DEFAULT value.
-     * @param string|null $field_type ORM field type when relevant.
-     *
-     * @return string|int|float|bool|null Parsed default.
-     */
-    private function parseColumnDefault(
-        string $field_name,
-        string $attribute_type,
-        mixed $column_default,
-        ?string $field_type = null
-    ): string|int|float|bool|null {
-        $task = new GenerateModelFromDBTask();
+	/**
+	 * Invoke the pure COLUMN_DEFAULT parser.
+	 *
+	 * @param string $field_name Field name.
+	 * @param string $attribute_type PHP field type.
+	 * @param mixed $column_default Raw MariaDB COLUMN_DEFAULT value.
+	 * @param string|null $field_type ORM field type when relevant.
+	 * @param bool $unsigned Whether the integer field is unsigned.
+	 *
+	 * @return string|int|float|bool|null Parsed default.
+	 */
+	private function parseColumnDefault(
+		string $field_name,
+		string $attribute_type,
+		mixed $column_default,
+		?string $field_type = null,
+		bool $unsigned = false
+	): string|int|float|bool|null {
+		$task = new GenerateModelFromDBTask();
 
-        $method = new ReflectionMethod(
-            $task,
-            'parseColumnDefault'
-        );
+		$method = new ReflectionMethod($task, 'parseColumnDefault');
 
-        /** @var string|int|float|bool|null $result */
-        $result = $method->invoke(
-            $task,
-            $field_name,
-            $attribute_type,
-            $column_default,
-            $field_type
-        );
+		/** @var string|int|float|bool|null $result */
+		$result = $method->invoke(
+			$task,
+			$field_name,
+			$attribute_type,
+			$column_default,
+			$field_type,
+			0,
+			$unsigned
+		);
 
-        return $result;
-    }
+		return $result;
+	}
 
-    /**
-     * Test supported MariaDB default representations.
-     *
-     * @param string $attribute_type PHP property type.
-     * @param mixed $column_default Raw MariaDB default.
-     * @param string|int|float|bool|null $expected Expected PHP value.
-     *
-     * @return void
-     */
-    #[DataProvider('columnDefaultProvider')]
-    public function testColumnDefaultsAreConverted(
-        string $attribute_type,
-        mixed $column_default,
-        string|int|float|bool|null $expected
-    ): void {
-        self::assertSame(
-            $expected,
-            $this->parseColumnDefault(
-                'field',
-                $attribute_type,
-                $column_default
-            )
-        );
-    }
+	/**
+	 * Test supported MariaDB default representations.
+	 *
+	 * @param string $attribute_type PHP property type.
+	 * @param mixed $column_default Raw MariaDB default.
+	 * @param string|int|float|bool|null $expected Expected PHP value.
+	 *
+	 * @return void
+	 */
+	#[DataProvider('columnDefaultProvider')]
+	public function testColumnDefaultsAreConverted(
+		string $attribute_type,
+		mixed $column_default,
+		string|int|float|bool|null $expected
+	): void {
+		self::assertSame(
+			$expected,
+			$this->parseColumnDefault('field', $attribute_type, $column_default)
+		);
+	}
 
-    /**
-     * Provide valid COLUMN_DEFAULT values.
-     *
-     * @return array<string, array{
-     *     string,
-     *     mixed,
-     *     string|int|float|bool|null
-     * }>
-     */
-    public static function columnDefaultProvider(): array {
-        return [
-            'no default' => [
-                'string',
-                null,
-                null
-            ],
-            'sql null' => [
-                'string',
-                'NULL',
-                null
-            ],
-            'literal null string' => [
-                'string',
-                "'NULL'",
-                'NULL'
-            ],
-            'string literal' => [
-                'string',
-                "'Hello'",
-                'Hello'
-            ],
-            'escaped apostrophe' => [
-                'string',
-                "'O''Reilly'",
-                "O'Reilly"
-            ],
-            'integer' => [
-                'int',
-                '42',
-                42
-            ],
-            'negative integer' => [
-                'int',
-                '-42',
-                -42
-            ],
-            'float' => [
-                'float',
-                '12.50',
-                12.5
-            ],
-            'boolean true' => [
-                'bool',
-                '1',
-                true
-            ],
-            'boolean false' => [
-                'bool',
-                '0',
-                false
-            ]
-        ];
-    }
+	/**
+	 * Provide valid COLUMN_DEFAULT values.
+	 *
+	 * @return array<string, array{
+	 *     string,
+	 *     mixed,
+	 *     string|int|float|bool|null
+	 * }>
+	 */
+	public static function columnDefaultProvider(): array {
+		return [
+			'no default' => ['string', null, null],
+			'sql null' => ['string', 'NULL', null],
+			'literal null string' => ['string', "'NULL'", 'NULL'],
+			'string literal' => ['string', "'Hello'", 'Hello'],
+			'escaped apostrophe' => ['string', "'O''Reilly'", "O'Reilly"],
+			'integer' => ['int', '42', 42],
+			'negative integer' => ['int', '-42', -42],
+			'float' => ['float', '12.50', 12.5],
+			'boolean true' => ['bool', '1', true],
+			'boolean false' => ['bool', '0', false]
+		];
+	}
 
-    /**
-     * Test CURRENT_TIMESTAMP as a DATETIME default.
-     *
-     * @return void
-     */
-    public function testCurrentTimestampDefaultIsSupportedForDateTime(): void {
-        self::assertSame(
-            OField::CURRENT_TIMESTAMP,
-            $this->parseColumnDefault(
-                'joined_at',
-                'string',
-                'current_timestamp()',
-                'OField::DATETIME'
-            )
-        );
+	/**
+	 * Test CURRENT_TIMESTAMP as a DATETIME default.
+	 *
+	 * @return void
+	 */
+	public function testCurrentTimestampDefaultIsSupportedForDateTime(): void {
+		self::assertSame(
+			OField::CURRENT_TIMESTAMP,
+			$this->parseColumnDefault('joined_at', 'string', 'current_timestamp()', 'OField::DATETIME')
+		);
 
-        self::assertSame(
-            OField::CURRENT_TIMESTAMP,
-            $this->parseColumnDefault(
-                'joined_at',
-                'string',
-                'CURRENT_TIMESTAMP',
-                'OField::DATETIME'
-            )
-        );
-    }
+		self::assertSame(
+			OField::CURRENT_TIMESTAMP,
+			$this->parseColumnDefault('joined_at', 'string', 'CURRENT_TIMESTAMP', 'OField::DATETIME')
+		);
+	}
 
-    /**
-     * Test that unsupported SQL expressions remain rejected.
-     *
-     * @return void
-     */
-    public function testUnsupportedSqlExpressionIsRejected(): void {
-        try {
-            $this->parseColumnDefault(
-                'token',
-                'string',
-                'uuid()',
-                'OField::TEXT'
-            );
+	/**
+	 * Test that unsupported SQL expressions remain rejected.
+	 *
+	 * @return void
+	 */
+	public function testUnsupportedSqlExpressionIsRejected(): void {
+		try {
+			$this->parseColumnDefault('token', 'string', 'uuid()', 'OField::TEXT');
 
-            self::fail(
-                'Unsupported SQL expression was expected to be rejected.'
-            );
-        } catch (\RuntimeException $e) {
-            self::assertSame(
-                "SQL default expression 'uuid()' for field 'token' cannot be represented as an ORM default value.",
-                $e->getMessage()
-            );
-        }
-    }
+			self::fail('Unsupported SQL expression was expected to be rejected.');
+		} catch (\RuntimeException $e) {
+			self::assertSame(
+				"SQL default expression 'uuid()' for field 'token' cannot be represented as an ORM default value.",
+				$e->getMessage()
+			);
+		}
+	}
 
-    /**
-     * Test that invalid metadata types are rejected.
-     *
-     * @return void
-     */
-    public function testInvalidMetadataTypeIsRejected(): void {
-        $this->expectException(
-            \RuntimeException::class
-        );
+	/**
+	 * Test that invalid metadata types are rejected.
+	 *
+	 * @return void
+	 */
+	public function testInvalidMetadataTypeIsRejected(): void {
+		$this->expectException(\RuntimeException::class);
 
-        $this->parseColumnDefault(
-            'field',
-            'int',
-            42
-        );
-    }
+		$this->parseColumnDefault('field', 'int', 42);
+	}
 
-    /**
-     * Test that DECIMAL defaults are preserved as exact strings.
-     *
-     * @return void
-     */
-    public function testDecimalDefaultIsPreservedAsString(): void {
-        self::assertSame(
-            '12.50',
-            $this->parseColumnDefault(
-                'amount',
-                'string',
-                '12.50',
-                'OField::DECIMAL'
-            )
-        );
+	/**
+	 * Test that DECIMAL defaults are preserved as exact strings.
+	 *
+	 * @return void
+	 */
+	public function testDecimalDefaultIsPreservedAsString(): void {
+		self::assertSame(
+			'12.50',
+			$this->parseColumnDefault('amount', 'string', '12.50', 'OField::DECIMAL')
+		);
 
-        self::assertSame(
-            '-0.10',
-            $this->parseColumnDefault(
-                'amount',
-                'string',
-                '-0.10',
-                'OField::DECIMAL'
-            )
-        );
-    }
+		self::assertSame(
+			'-0.10',
+			$this->parseColumnDefault('amount', 'string', '-0.10', 'OField::DECIMAL')
+		);
+	}
 
-    /**
-     * Test that DECIMAL defaults cannot use scientific notation.
-     *
-     * @return void
-     */
-    public function testDecimalDefaultRejectsScientificNotation(): void {
-        $this->expectException(
-            \RuntimeException::class
-        );
+	/**
+	 * Test that DECIMAL defaults cannot use scientific notation.
+	 *
+	 * @return void
+	 */
+	public function testDecimalDefaultRejectsScientificNotation(): void {
+		$this->expectException(\RuntimeException::class);
 
-        $this->parseColumnDefault(
-            'amount',
-            'string',
-            '1e3',
-            'OField::DECIMAL'
-        );
-    }
+		$this->parseColumnDefault('amount', 'string', '1e3', 'OField::DECIMAL');
+	}
 
-    /**
-     * Test SQL types introduced or redefined in OFW 9.12.
-     *
-     * @return void
-     */
-    public function testDateDateTimeAndBigIntAreMapped(): void {
-        self::assertSame(
-            [
-                'decorator' => 'OField',
-                'type' => 'OField::DATE',
-                'attribute_type' => 'string'
-            ],
-            $this->getColumnTypeDefinition(
-                'date',
-                'date'
-            )
-        );
+	/**
+	 * Test SQL types introduced or redefined in OFW 9.12.
+	 *
+	 * @return void
+	 */
+	public function testDateDateTimeAndBigIntAreMapped(): void {
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => 'OField::DATE',
+				'attribute_type' => 'string'
+			],
+			$this->getColumnTypeDefinition('date', 'date')
+		);
 
-        self::assertSame(
-            [
-                'decorator' => 'OField',
-                'type' => 'OField::DATETIME',
-                'attribute_type' => 'string',
-                'timestamp_precision' => 0
-            ],
-            $this->getColumnTypeDefinition(
-                'datetime',
-                'datetime',
-                datetime_precision: 0
-            )
-        );
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => 'OField::DATETIME',
+				'attribute_type' => 'string',
+				'timestamp_precision' => 0
+			],
+			$this->getColumnTypeDefinition('datetime', 'datetime', datetime_precision: 0)
+		);
 
-        self::assertSame(
-            [
-                'decorator' => 'OField',
-                'type' => 'OField::BIGINT',
-                'attribute_type' => 'int'
-            ],
-            $this->getColumnTypeDefinition(
-                'bigint',
-                'bigint(20)'
-            )
-        );
-    }
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => 'OField::BIGINT',
+				'attribute_type' => 'int'
+			],
+			$this->getColumnTypeDefinition('bigint', 'bigint(20)')
+		);
+	}
 
-    /**
-     * Test that unsigned BIGINT columns remain unsupported.
-     *
-     * @return void
-     */
-    public function testUnsignedBigIntIsRejected(): void {
-        try {
-            $this->getColumnTypeDefinition(
-                'bigint',
-                'bigint(20) unsigned'
-            );
+	/**
+	 * @return array<string, array{
+	 *     string,
+	 *     string,
+	 *     string,
+	 *     string
+	 * }>
+	 */
+	public static function unsignedColumnTypeProvider(): array {
+		return [
+			'TINYINT' => ['tinyint', 'tinyint(3) unsigned', OField::TINYINT, '255'],
+			'TINYINT with boolean display width' => [
+				'tinyint',
+				'tinyint(1) unsigned',
+				OField::TINYINT,
+				'255'
+			],
+			'SMALLINT' => ['smallint', 'smallint(5) unsigned', OField::SMALLINT, '65535'],
+			'MEDIUMINT' => ['mediumint', 'mediumint(8) unsigned', OField::MEDIUMINT, '16777215'],
+			'INT' => ['int', 'int(10) unsigned', OField::INT, '4294967295'],
+			'INTEGER alias' => ['integer', 'integer unsigned', OField::INT, '4294967295'],
+			'BIGINT' => ['bigint', 'bigint(20) unsigned', OField::BIGINT, '18446744073709551615'],
+			'BIGINT without display width' => [
+				'bigint',
+				'bigint unsigned',
+				OField::BIGINT,
+				'18446744073709551615'
+			],
+			'Uppercase metadata' => [
+				'BIGINT',
+				'BIGINT(20) UNSIGNED',
+				OField::BIGINT,
+				'18446744073709551615'
+			]
+		];
+	}
 
-            self::fail(
-                'Unsigned BIGINT was expected to be rejected.'
-            );
-        } catch (\RuntimeException $e) {
-            self::assertSame(
-                "Database column 'field' uses unsupported numeric modifiers 'bigint(20) unsigned'.",
-                $e->getMessage()
-            );
-        }
-    }
+	/**
+	 * Verify unsigned column mappings and exact default values.
+	 */
+	#[DataProvider('unsignedColumnTypeProvider')]
+	public function testUnsignedColumnTypesAndDefaults(
+		string $data_type,
+		string $column_type,
+		string $expected_type,
+		string $maximum
+	): void {
+		if ($expected_type === OField::INT && PHP_INT_SIZE < 8) {
+			$this->expectException(\RuntimeException::class);
 
-    /**
-     * Test that a quoted CURRENT_TIMESTAMP remains a literal string.
-     *
-     * @return void
-     */
-    public function testQuotedCurrentTimestampRemainsLiteralString(): void {
-        self::assertSame(
-            'CURRENT_TIMESTAMP',
-            $this->parseColumnDefault(
-                'label',
-                'string',
-                "'CURRENT_TIMESTAMP'",
-                'OField::TEXT'
-            )
-        );
-    }
+			$this->expectExceptionMessage('requires a 64-bit PHP integer environment');
 
-    /**
-     * Test that CURRENT_TIMESTAMP is rejected for non-DATETIME fields.
-     *
-     * @return void
-     */
-    public function testCurrentTimestampExpressionIsRejectedForDate(): void {
-        try {
-            $this->parseColumnDefault(
-                'event_date',
-                'string',
-                'current_timestamp()',
-                'OField::DATE'
-            );
+			$this->getColumnTypeDefinition($data_type, $column_type);
 
-            self::fail(
-                'CURRENT_TIMESTAMP was expected to be rejected for DATE.'
-            );
-        } catch (\RuntimeException $e) {
-            self::assertSame(
-                "SQL default expression 'current_timestamp()' for field 'event_date' cannot be represented as an ORM default value.",
-                $e->getMessage()
-            );
-        }
-    }
+			return;
+		}
 
-    /**
-     * Invoke the pure SQL type mapper.
-     *
-     * @param string $data_type SQL DATA_TYPE.
-     * @param string $column_type SQL COLUMN_TYPE.
-     * @param int|null $character_maximum_length Character maximum length.
-     * @param int|null $numeric_precision Numeric precision.
-     * @param int|null $numeric_scale Numeric scale.
-     * @param mixed $datetime_precision Raw fractional-second precision.
-     *
-     * @return array<string, string|int>
-     */
-    private function getColumnTypeDefinition(
-        string $data_type,
-        string $column_type,
-        ?int $character_maximum_length = null,
-        ?int $numeric_precision = null,
-        ?int $numeric_scale = null,
-        mixed $datetime_precision = null
-    ): array {
-        $task = new GenerateModelFromDBTask();
+		$attribute_type = $expected_type === OField::BIGINT ? 'string' : 'int';
 
-        $method = new ReflectionMethod(
-            $task,
-            'getColumnTypeDefinition'
-        );
+		$field_type = 'OField::' . $expected_type;
 
-        $result = $method->invoke(
-            $task,
-            'field',
-            $data_type,
-            $column_type,
-            $character_maximum_length,
-            $numeric_precision,
-            $numeric_scale,
-            $datetime_precision
-        );
+		self::assertSame(
+			[
+				'decorator' => 'OField',
+				'type' => $field_type,
+				'attribute_type' => $attribute_type,
+				'unsigned' => true
+			],
+			$this->getColumnTypeDefinition($data_type, $column_type)
+		);
 
-        if (!is_array($result)) {
-            self::fail(
-                'Column type mapper did not return an array.'
-            );
-        }
+		$expected_maximum = $attribute_type === 'string' ? $maximum : (int) $maximum;
 
-        /** @var array<string, string|int> $result */
-        return $result;
-    }
+		foreach ([$maximum, "'{$maximum}'"] as $default) {
+			self::assertSame(
+				$expected_maximum,
+				$this->parseColumnDefault('field', $attribute_type, $default, $field_type, true)
+			);
+		}
 
-    /**
-     * @return array<string, array{
-     *     string,
-     *     string,
-     *     ?int,
-     *     string,
-     *     string
-     * }>
-     */
-    public static function canonicalColumnTypeProvider(): array {
-        return [
-            'TINYINT' => [
-                'tinyint',
-                'tinyint(4)',
-                null,
-                'OField::TINYINT',
-                'int'
-            ],
-            'TINYINT without display width' => [
-                'tinyint',
-                'tinyint',
-                null,
-                'OField::TINYINT',
-                'int'
-            ],
-            'SMALLINT' => [
-                'smallint',
-                'smallint(6)',
-                null,
-                'OField::SMALLINT',
-                'int'
-            ],
-            'MEDIUMINT' => [
-                'mediumint',
-                'mediumint(9)',
-                null,
-                'OField::MEDIUMINT',
-                'int'
-            ],
-            'INT' => [
-                'int',
-                'int(11)',
-                null,
-                'OField::INT',
-                'int'
-            ],
-            'INT without display width' => [
-                'int',
-                'int',
-                null,
-                'OField::INT',
-                'int'
-            ],
-            'INTEGER alias' => [
-                'integer',
-                'integer',
-                null,
-                'OField::INT',
-                'int'
-            ],
-            'BIGINT' => [
-                'bigint',
-                'bigint(20)',
-                null,
-                'OField::BIGINT',
-                'int'
-            ],
-            'VARCHAR' => [
-                'varchar',
-                'varchar(100)',
-                100,
-                'OField::VARCHAR',
-                'string'
-            ],
-            'uppercase VARCHAR metadata' => [
-                'VARCHAR',
-                'VARCHAR(255)',
-                255,
-                'OField::VARCHAR',
-                'string'
-            ],
-            'legacy CHAR mapping' => [
-                'char',
-                'char(36)',
-                36,
-                'OField::VARCHAR',
-                'string'
-            ],
-            'boolean convention' => [
-                'tinyint',
-                'tinyint(1)',
-                null,
-                'OField::BOOL',
-                'bool'
-            ]
-        ];
-    }
+		self::assertSame(
+			$attribute_type === 'string' ? '0' : 0,
+			$this->parseColumnDefault('field', $attribute_type, '0', $field_type, true)
+		);
 
-    /**
-     * Verify canonical SQL-to-ORM type mappings.
-     */
-    #[DataProvider('canonicalColumnTypeProvider')]
-    public function testCanonicalColumnTypes(
-        string $data_type,
-        string $column_type,
-        ?int $maximum_length,
-        string $expected_type,
-        string $attribute_type
-    ): void {
-        $expected = [
-            'decorator' => 'OField',
-            'type' => $expected_type,
-            'attribute_type' => $attribute_type
-        ];
+		foreach ([null, 'NULL'] as $default) {
+			self::assertNull(
+				$this->parseColumnDefault('field', $attribute_type, $default, $field_type, true)
+			);
+		}
 
-        if ($maximum_length !== null) {
-            $expected['max'] = $maximum_length;
-        }
+		if ($expected_type === OField::BIGINT) {
+			self::assertSame(
+				'18446744073709551614',
+				$this->parseColumnDefault('field', 'string', '18446744073709551614', $field_type, true)
+			);
 
-        self::assertSame(
-            $expected,
-            $this->getColumnTypeDefinition(
-                $data_type,
-                $column_type,
-                $maximum_length
-            )
-        );
-    }
+			self::assertSame(
+				'123',
+				$this->parseColumnDefault('field', 'string', '+000123', $field_type, true)
+			);
+		}
+	}
 
-    /**
-     * @return array<string, array{string, string, int}>
-     */
-    public static function canonicalIntegerDefaultProvider(): array {
-        return [
-            'TINYINT minimum' => [
-                'OField::TINYINT',
-                '-128',
-                -128
-            ],
-            'TINYINT maximum' => [
-                'OField::TINYINT',
-                '127',
-                127
-            ],
-            'SMALLINT minimum' => [
-                'OField::SMALLINT',
-                '-32768',
-                -32768
-            ],
-            'SMALLINT maximum' => [
-                'OField::SMALLINT',
-                '32767',
-                32767
-            ],
-            'MEDIUMINT minimum' => [
-                'OField::MEDIUMINT',
-                '-8388608',
-                -8388608
-            ],
-            'MEDIUMINT maximum' => [
-                'OField::MEDIUMINT',
-                '8388607',
-                8388607
-            ],
-            'INT minimum' => [
-                'OField::INT',
-                '-2147483648',
-                -2147483647 - 1
-            ],
-            'INT maximum' => [
-                'OField::INT',
-                '2147483647',
-                2147483647
-            ],
-            'INT zero' => [
-                'OField::INT',
-                '0',
-                0
-            ]
-        ];
-    }
+	/**
+	 * Test that a quoted CURRENT_TIMESTAMP remains a literal string.
+	 *
+	 * @return void
+	 */
+	public function testQuotedCurrentTimestampRemainsLiteralString(): void {
+		self::assertSame(
+			'CURRENT_TIMESTAMP',
+			$this->parseColumnDefault('label', 'string', "'CURRENT_TIMESTAMP'", 'OField::TEXT')
+		);
+	}
 
-    /**
-     * Verify normalization of canonical signed integer defaults.
-     */
-    #[DataProvider('canonicalIntegerDefaultProvider')]
-    public function testCanonicalIntegerDefaults(
-        string $type,
-        string $default,
-        int $expected
-    ): void {
-        self::assertSame(
-            $expected,
-            $this->parseColumnDefault(
-                'field',
-                'int',
-                $default,
-                $type
-            )
-        );
-    }
+	/**
+	 * Test that CURRENT_TIMESTAMP is rejected for non-DATETIME fields.
+	 *
+	 * @return void
+	 */
+	public function testCurrentTimestampExpressionIsRejectedForDate(): void {
+		try {
+			$this->parseColumnDefault('event_date', 'string', 'current_timestamp()', 'OField::DATE');
 
-    /**
-     * @return array<string, array{string, string}>
-     */
-    public static function invalidCanonicalDefaultProvider(): array {
-        $ranges = [
-            'TINYINT' => ['-129', '128'],
-            'SMALLINT' => ['-32769', '32768'],
-            'MEDIUMINT' => ['-8388609', '8388608'],
-            'INT' => ['-2147483649', '2147483648']
-        ];
+			self::fail('CURRENT_TIMESTAMP was expected to be rejected for DATE.');
+		} catch (\RuntimeException $e) {
+			self::assertSame(
+				"SQL default expression 'current_timestamp()' for field 'event_date' cannot be represented as an ORM default value.",
+				$e->getMessage()
+			);
+		}
+	}
 
-        $cases = [];
+	/**
+	 * Invoke the pure SQL type mapper.
+	 *
+	 * @param string $data_type SQL DATA_TYPE.
+	 * @param string $column_type SQL COLUMN_TYPE.
+	 * @param int|null $character_maximum_length Character maximum length.
+	 * @param int|null $numeric_precision Numeric precision.
+	 * @param int|null $numeric_scale Numeric scale.
+	 * @param mixed $datetime_precision Raw fractional-second precision.
+	 *
+	 * @return array<string, string|int|bool>
+	 */
+	private function getColumnTypeDefinition(
+		string $data_type,
+		string $column_type,
+		?int $character_maximum_length = null,
+		?int $numeric_precision = null,
+		?int $numeric_scale = null,
+		mixed $datetime_precision = null
+	): array {
+		$task = new GenerateModelFromDBTask();
 
-        foreach (
-            $ranges as $type => [$underflow, $overflow]
-        ) {
-            foreach (
-                [
-                    'underflow' => $underflow,
-                    'overflow' => $overflow,
-                    'fractional' => '1.5',
-                    'scientific notation' => '1e3',
-                    'SQL expression' => 'uuid()',
-                    'empty string' => '',
-                    'PHP integer overflow' => '9223372036854775808'
-                ] as $name => $default
-            ) {
-                $cases[$type . ' ' . $name] = [
-                    'OField::' . $type,
-                    $default
-                ];
-            }
-        }
+		$method = new ReflectionMethod($task, 'getColumnTypeDefinition');
 
-        return $cases;
-    }
+		$result = $method->invoke(
+			$task,
+			'field',
+			$data_type,
+			$column_type,
+			$character_maximum_length,
+			$numeric_precision,
+			$numeric_scale,
+			$datetime_precision
+		);
 
-    /**
-     * Verify rejection of invalid canonical integer defaults.
-     */
-    #[DataProvider('invalidCanonicalDefaultProvider')]
-    public function testRejectsInvalidCanonicalIntegerDefaults(
-        string $type,
-        string $default
-    ): void {
-        $this->expectException(\RuntimeException::class);
+		if (!is_array($result)) {
+			self::fail('Column type mapper did not return an array.');
+		}
 
-        $this->expectExceptionMessage(
-            'signed ' . substr($type, strlen('OField::')) . ' range'
-        );
+		/** @var array<string, string|int|bool> $result */
+		return $result;
+	}
 
-        $this->parseColumnDefault(
-            'field',
-            'int',
-            $default,
-            $type
-        );
-    }
+	/**
+	 * @return array<string, array{
+	 *     string,
+	 *     string,
+	 *     ?int,
+	 *     string,
+	 *     string
+	 * }>
+	 */
+	public static function canonicalColumnTypeProvider(): array {
+		return [
+			'TINYINT' => ['tinyint', 'tinyint(4)', null, 'OField::TINYINT', 'int'],
+			'TINYINT without display width' => ['tinyint', 'tinyint', null, 'OField::TINYINT', 'int'],
+			'SMALLINT' => ['smallint', 'smallint(6)', null, 'OField::SMALLINT', 'int'],
+			'MEDIUMINT' => ['mediumint', 'mediumint(9)', null, 'OField::MEDIUMINT', 'int'],
+			'INT' => ['int', 'int(11)', null, 'OField::INT', 'int'],
+			'INT without display width' => ['int', 'int', null, 'OField::INT', 'int'],
+			'INTEGER alias' => ['integer', 'integer', null, 'OField::INT', 'int'],
+			'BIGINT' => ['bigint', 'bigint(20)', null, 'OField::BIGINT', 'int'],
+			'VARCHAR' => ['varchar', 'varchar(100)', 100, 'OField::VARCHAR', 'string'],
+			'uppercase VARCHAR metadata' => ['VARCHAR', 'VARCHAR(255)', 255, 'OField::VARCHAR', 'string'],
+			'legacy CHAR mapping' => ['char', 'char(36)', 36, 'OField::VARCHAR', 'string'],
+			'boolean convention' => ['tinyint', 'tinyint(1)', null, 'OField::BOOL', 'bool']
+		];
+	}
 
-    /**
-     * @return array<string, array{string, string}>
-     */
-    public static function unsupportedNumericModifierProvider(): array {
-        return [
-            'unsigned TINYINT' => [
-                'tinyint',
-                'tinyint(4) unsigned'
-            ],
-            'unsigned BOOLEAN width' => [
-                'tinyint',
-                'tinyint(1) unsigned'
-            ],
-            'unsigned SMALLINT' => [
-                'smallint',
-                'smallint(6) unsigned'
-            ],
-            'unsigned MEDIUMINT' => [
-                'mediumint',
-                'mediumint(9) unsigned'
-            ],
-            'unsigned INT' => [
-                'int',
-                'int(11) unsigned'
-            ],
-            'zerofill INT' => [
-                'int',
-                'int(11) unsigned zerofill'
-            ]
-        ];
-    }
+	/**
+	 * Verify canonical SQL-to-ORM type mappings.
+	 */
+	#[DataProvider('canonicalColumnTypeProvider')]
+	public function testCanonicalColumnTypes(
+		string $data_type,
+		string $column_type,
+		?int $maximum_length,
+		string $expected_type,
+		string $attribute_type
+	): void {
+		$expected = [
+			'decorator' => 'OField',
+			'type' => $expected_type,
+			'attribute_type' => $attribute_type
+		];
 
-    /**
-     * Verify that unsupported numeric modifiers remain rejected.
-     */
-    #[DataProvider('unsupportedNumericModifierProvider')]
-    public function testRejectsUnsupportedNumericModifiers(
-        string $data_type,
-        string $column_type
-    ): void {
-        $this->expectException(\RuntimeException::class);
+		if ($maximum_length !== null) {
+			$expected['max'] = $maximum_length;
+		}
 
-        $this->expectExceptionMessage(
-            'unsupported numeric modifiers'
-        );
+		self::assertSame(
+			$expected,
+			$this->getColumnTypeDefinition($data_type, $column_type, $maximum_length)
+		);
+	}
 
-        $this->getColumnTypeDefinition(
-            $data_type,
-            $column_type
-        );
-    }
+	/**
+	 * @return array<string, array{string, string, int}>
+	 */
+	public static function canonicalIntegerDefaultProvider(): array {
+		return [
+			'TINYINT minimum' => ['OField::TINYINT', '-128', -128],
+			'TINYINT maximum' => ['OField::TINYINT', '127', 127],
+			'SMALLINT minimum' => ['OField::SMALLINT', '-32768', -32768],
+			'SMALLINT maximum' => ['OField::SMALLINT', '32767', 32767],
+			'MEDIUMINT minimum' => ['OField::MEDIUMINT', '-8388608', -8388608],
+			'MEDIUMINT maximum' => ['OField::MEDIUMINT', '8388607', 8388607],
+			'INT minimum' => ['OField::INT', '-2147483648', -2147483647 - 1],
+			'INT maximum' => ['OField::INT', '2147483647', 2147483647],
+			'INT zero' => ['OField::INT', '0', 0]
+		];
+	}
+
+	/**
+	 * Verify normalization of canonical signed integer defaults.
+	 */
+	#[DataProvider('canonicalIntegerDefaultProvider')]
+	public function testCanonicalIntegerDefaults(string $type, string $default, int $expected): void {
+		self::assertSame($expected, $this->parseColumnDefault('field', 'int', $default, $type));
+	}
+
+	/**
+	 * @return array<string, array{string, string}>
+	 */
+	public static function invalidCanonicalDefaultProvider(): array {
+		$ranges = [
+			'TINYINT' => ['-129', '128'],
+			'SMALLINT' => ['-32769', '32768'],
+			'MEDIUMINT' => ['-8388609', '8388608'],
+			'INT' => ['-2147483649', '2147483648']
+		];
+
+		$cases = [];
+
+		foreach ($ranges as $type => [$underflow, $overflow]) {
+			foreach (
+				[
+					'underflow' => $underflow,
+					'overflow' => $overflow,
+					'fractional' => '1.5',
+					'scientific notation' => '1e3',
+					'SQL expression' => 'uuid()',
+					'empty string' => '',
+					'PHP integer overflow' => '9223372036854775808'
+				]
+				as $name => $default
+			) {
+				$cases[$type . ' ' . $name] = ['OField::' . $type, $default];
+			}
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Verify rejection of invalid canonical integer defaults.
+	 */
+	#[DataProvider('invalidCanonicalDefaultProvider')]
+	public function testRejectsInvalidCanonicalIntegerDefaults(string $type, string $default): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage('signed ' . substr($type, strlen('OField::')) . ' range');
+
+		$this->parseColumnDefault('field', 'int', $default, $type);
+	}
+
+	public static function unsupportedNumericModifierProvider(): array {
+		return [
+			'ZEROFILL INT' => ['int', 'int(11) unsigned zerofill'],
+			'ZEROFILL BIGINT' => ['bigint', 'bigint(20) unsigned zerofill'],
+			'ZEROFILL without explicit UNSIGNED' => ['int', 'int(10) zerofill'],
+			'UNSIGNED FLOAT' => ['float', 'float unsigned'],
+			'UNSIGNED DOUBLE' => ['double', 'double unsigned'],
+			'UNSIGNED DECIMAL' => ['decimal', 'decimal(10,2) unsigned']
+		];
+	}
+
+	/**
+	 * Verify that unsupported numeric modifiers remain rejected.
+	 */
+	#[DataProvider('unsupportedNumericModifierProvider')]
+	public function testRejectsUnsupportedNumericModifiers(
+		string $data_type,
+		string $column_type
+	): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage('unsupported numeric modifiers');
+
+		$this->getColumnTypeDefinition($data_type, $column_type);
+	}
+
+	/**
+	 * @return array<string, array{string, string}>
+	 */
+	public static function invalidUnsignedDefaultProvider(): array {
+		$ranges = [
+			'TINYINT' => '256',
+			'SMALLINT' => '65536',
+			'MEDIUMINT' => '16777216',
+			'INT' => '4294967296',
+			'BIGINT' => '18446744073709551616'
+		];
+
+		$cases = [];
+
+		foreach ($ranges as $type => $overflow) {
+			foreach (
+				[
+					'negative' => '-1',
+					'overflow' => $overflow,
+					'fractional' => '1.5',
+					'scientific notation' => '1e3',
+					'SQL expression' => 'uuid()',
+					'empty string' => '',
+					'quoted NULL' => "'NULL'"
+				]
+				as $name => $default
+			) {
+				$cases["{$type} {$name}"] = [$type, $default];
+			}
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Verify invalid unsigned defaults are rejected.
+	 */
+	#[DataProvider('invalidUnsignedDefaultProvider')]
+	public function testRejectsInvalidUnsignedDefaults(string $type, string $default): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			$type === OField::INT && PHP_INT_SIZE < 8
+				? 'requires a 64-bit PHP integer environment'
+				: "unsigned {$type} range"
+		);
+
+		$this->parseColumnDefault(
+			'field',
+			$type === OField::BIGINT ? 'string' : 'int',
+			$default,
+			'OField::' . $type,
+			true
+		);
+	}
 }
