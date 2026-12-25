@@ -307,6 +307,16 @@ final class OBuildModelResolutionTest extends TestCase {
             '{{ product.quantity | number }}',
             $component_template
         );
+        
+        self::assertStringContainsString(
+            '{{ product.id | plain }}',
+            $component_template
+        );
+
+        self::assertStringContainsString(
+            '{{ product.large_value | plain }}',
+            $component_template
+        );
     }
 
     /**
@@ -346,14 +356,23 @@ use Osumi\OsumiFramework\ORM\OUpdatedAt;
 use Osumi\OsumiFramework\ORM\OField;
 
 final class {{CLASS}} extends OModel {
-    #[OPK]
-    public ?int $id = null;
+    #[OPK(
+        type: OField::BIGINT,
+        unsigned: true
+    )]
+    public ?string $id = null;
 
     #[OField(max: 100)]
     public ?string $name = null;
 
     #[OField]
     public ?int $quantity = null;
+    
+    #[OField(
+        type: OField::BIGINT,
+        unsigned: true
+    )]
+    public ?string $large_value = null;
 
     #[OCreatedAt]
     public ?string $created_at = null;

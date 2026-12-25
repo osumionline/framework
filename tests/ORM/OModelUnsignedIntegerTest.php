@@ -634,9 +634,6 @@ final class OModelUnsignedIntegerTest extends TestCase {
             'NUMBER' => [
                 InvalidUnsignedNumberContractModel::class
             ],
-            'BIGINT' => [
-                InvalidUnsignedBigintContractModel::class
-            ],
             'textual primary key' => [
                 InvalidUnsignedPrimaryKeyContractModel::class
             ]

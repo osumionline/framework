@@ -13,6 +13,9 @@ use PDOStatement;
 final class SqlContractStatement extends PDOStatement {
     /** @var array<string, mixed> */
     public array $bound = [];
+    
+    /** @var array<string, int> */
+    public array $bound_types = [];
 
     /**
      * Construct a detached PDO statement for SQL inspection.
@@ -42,6 +45,7 @@ final class SqlContractStatement extends PDOStatement {
         int $type = PDO::PARAM_STR
     ): bool {
         $this->bound[(string) $param] = $value;
+        $this->bound_types[(string) $param] = $type;
         return true;
     }
 

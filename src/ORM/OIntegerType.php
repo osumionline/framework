@@ -28,7 +28,8 @@ final class OIntegerType {
         OField::TINYINT => '255',
         OField::SMALLINT => '65535',
         OField::MEDIUMINT => '16777215',
-        OField::INT => '4294967295'
+        OField::INT => '4294967295',
+        OField::BIGINT => '18446744073709551615'
     ];
 
     /**
@@ -124,11 +125,14 @@ final class OIntegerType {
     /**
      * Normalize an unsigned integer without rounding or truncation.
      *
+     * BIGINT UNSIGNED values are represented as exact decimal strings.
+     * Other unsigned integer types use native PHP integers.
+     *
      * @param string $field_name ORM field name.
      * @param string $field_type Unsigned integer field type.
      * @param mixed $value Raw field value.
      *
-     * @return int Normalized integer value.
+     * @return int|string Normalized integer value.
      *
      * @throws \InvalidArgumentException If the type or platform
      *                                   is unsupported.
@@ -138,13 +142,21 @@ final class OIntegerType {
         string $field_name,
         string $field_type,
         mixed $value
-    ): int {
+    ): int|string {
         $maximum = self::UNSIGNED_MAXIMUMS[$field_type]
             ?? null;
 
         if ($maximum === null) {
             throw new \InvalidArgumentException(
                 "Unsupported unsigned integer type '{$field_type}'."
+            );
+        }
+
+        if ($field_type === OField::BIGINT) {
+            return self::normalizeUnsignedBigintValue(
+                $field_name,
+                $value,
+                $maximum
             );
         }
 
@@ -166,6 +178,66 @@ final class OIntegerType {
             (int) $maximum,
             true
         );
+    }
+    
+    /**
+     * Normalize a BIGINT UNSIGNED value using exact decimal strings.
+     *
+     * Range validation is performed using string length and lexical
+     * comparison, without integer overflow or floating-point arithmetic.
+     *
+     * @param string $field_name ORM field name.
+     * @param mixed $value Raw field value.
+     * @param string $maximum Maximum supported decimal value.
+     *
+     * @return string Canonical unsigned decimal representation.
+     *
+     * @throws \UnexpectedValueException If the value is invalid.
+     */
+    private static function normalizeUnsignedBigintValue(
+        string $field_name,
+        mixed $value,
+        string $maximum
+    ): string {
+        $normalized = null;
+
+        if (
+            is_int($value) &&
+            $value >= 0
+        ) {
+            $normalized = (string) $value;
+        } elseif (
+            is_string($value) &&
+            preg_match(
+                '/^\+?[0-9]+$/D',
+                $value
+            ) === 1
+        ) {
+            $normalized = ltrim(
+                $value,
+                '+0'
+            );
+
+            if ($normalized === '') {
+                $normalized = '0';
+            }
+        }
+
+        if (
+            $normalized === null ||
+            strlen($normalized) > strlen($maximum) ||
+            (
+                strlen($normalized) === strlen($maximum) &&
+                strcmp($normalized, $maximum) > 0
+            )
+        ) {
+            throw new \UnexpectedValueException(
+                "Value for field '{$field_name}' must be an integer "
+                    . "within the unsigned BIGINT range [0, {$maximum}]."
+            );
+        }
+
+        return $normalized;
     }
 
     /**

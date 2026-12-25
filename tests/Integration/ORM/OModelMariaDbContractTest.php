@@ -1558,4 +1558,73 @@ final class OModelMariaDbContractTest extends TestCase {
             )->fetchColumn()
         );
     }
+    
+    /**
+     * Verify exact native MariaDB unsigned integer conversions.
+     *
+     * This test does not create tables or modify persisted data.
+     */
+    public function testNativeUnsignedBigintConversion(): void {
+        $this->withAuthorizedDatabase(
+            static function (PDO $pdo): void {
+                $maximum = '18446744073709551615';
+                $previous = '18446744073709551614';
+
+                $statement = $pdo->prepare(
+                    'SELECT '
+                        . 'CAST(:maximum AS UNSIGNED) AS maximum_value, '
+                        . 'CAST(:previous AS UNSIGNED) AS previous_value, '
+                        . '(CAST(:left_value AS UNSIGNED) = '
+                        . 'CAST(:right_value AS UNSIGNED)) AS equal_values'
+                );
+
+                $statement->bindValue(
+                    ':maximum',
+                    $maximum,
+                    PDO::PARAM_STR
+                );
+
+                $statement->bindValue(
+                    ':previous',
+                    $previous,
+                    PDO::PARAM_STR
+                );
+
+                $statement->bindValue(
+                    ':left_value',
+                    $maximum,
+                    PDO::PARAM_STR
+                );
+
+                $statement->bindValue(
+                    ':right_value',
+                    $previous,
+                    PDO::PARAM_STR
+                );
+
+                self::assertTrue(
+                    $statement->execute()
+                );
+
+                $row = $statement->fetch(PDO::FETCH_ASSOC);
+
+                self::assertIsArray($row);
+
+                self::assertSame(
+                    $maximum,
+                    (string) $row['maximum_value']
+                );
+
+                self::assertSame(
+                    $previous,
+                    (string) $row['previous_value']
+                );
+
+                self::assertSame(
+                    0,
+                    (int) $row['equal_values']
+                );
+            }
+        );
+    }
 }

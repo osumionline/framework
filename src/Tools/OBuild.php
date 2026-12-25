@@ -541,7 +541,12 @@ class OBuild {
 			$cont++;
 			$str_fields .= "	\"" . OTools::underscoresToCamelCase($field_name) . "\": ";
 
-			if (array_key_exists('primary', $field) && $field['primary'] === true) {
+			if (
+				$field['type'] === OField::BIGINT &&
+				($field['unsigned'] ?? false)
+			) {
+				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | plain }}";
+			} elseif (array_key_exists('primary', $field) && $field['primary'] === true) {
 				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " }}";
 			} elseif ($field['type'] === OField::BOOL) {
 				$str_fields .= "{{ " . $values['model_name_lower'] . "." . $field_name . " | bool }}";

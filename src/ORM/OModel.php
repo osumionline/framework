@@ -661,6 +661,7 @@ abstract class OModel {
 
     if (
       $type === OField::BIGINT &&
+      !$field->unsigned &&
       PHP_INT_SIZE < 8
     ) {
       throw new Exception(
@@ -766,9 +767,20 @@ abstract class OModel {
       case OField::SMALLINT:
       case OField::MEDIUMINT:
       case OField::INT:
-        if ($property_type_name !== 'int') {
+        $expected_property_type = (
+          $type === OField::BIGINT &&
+          $field->unsigned
+        )
+          ? 'string'
+          : 'int';
+
+        if (
+          $property_type_name !== $expected_property_type
+        ) {
           throw new Exception(
-            "The type of the property '{$field_name}' does not match the expected type '{$type}'."
+            "The type of the property '{$field_name}' "
+              . "does not match the expected PHP type "
+              . "'{$expected_property_type}' for '{$type}'."
           );
         }
         break;
@@ -1245,8 +1257,20 @@ abstract class OModel {
 
       // Validate the data type
       switch ($field['type']) {
-        case OField::NUMBER:
         case OField::BIGINT:
+          if ($field['unsigned']) {
+            $this->$field_name = OIntegerType::normalizeUnsignedValue(
+              $field_name,
+              $field['type'],
+              $value
+            );
+
+            break;
+          }
+
+          // Fall through for signed BIGINT values.
+
+        case OField::NUMBER:
           if (!is_int($value)) {
             throw new Exception(
               "The '{$field_name}' field must be an integer."
@@ -1872,6 +1896,35 @@ abstract class OModel {
 
     return $normalized_conditions;
   }
+  
+  /**
+   * Build the SQL parameter expression for a model field.
+   *
+   * BIGINT UNSIGNED values are bound as strings and explicitly
+   * converted to unsigned integers by the database.
+   *
+   * @param string $field_name Model field name.
+   *
+   * @return string SQL parameter expression.
+   */
+  private static function getSqlParameterExpression(
+    string $field_name
+  ): string {
+    $placeholder = ':' . $field_name;
+
+    $field = self::$schema_cache[static::class]['fields'][$field_name]
+      ?? null;
+
+    if (
+      $field !== null &&
+      $field['type'] === OField::BIGINT &&
+      $field['unsigned']
+    ) {
+      return "CAST({$placeholder} AS UNSIGNED)";
+    }
+
+    return $placeholder;
+  }
 
   /**
    * Build a WHERE clause and its bound parameters.
@@ -1899,7 +1952,8 @@ abstract class OModel {
       if ($value === null) {
         $where_clauses[] = "`{$field}` IS NULL";
       } else {
-        $where_clauses[] = "`{$field}` = :{$field}";
+        $where_clauses[] = "`{$field}` = "
+          . self::getSqlParameterExpression($field);
         $params[":{$field}"] = $value;
       }
     }
@@ -2392,17 +2446,17 @@ abstract class OModel {
    * @param string $field_type ORM primary key type.
    * @param bool $unsigned Whether the primary key is unsigned.
    *
-   * @return int Positive generated primary key.
+   * @return int|string Positive generated primary key.
    *
    * @throws OInsertIdentityException If the generated primary key cannot
    *                                  be recovered or represented safely.
    */
-  private static function recoverGeneratedPrimaryKey(
+    private static function recoverGeneratedPrimaryKey(
     PDO $db,
     string $field_name,
     string $field_type,
     bool $unsigned
-  ): int {
+  ): int|string {
     try {
       $raw_id = $db->lastInsertId();
 
@@ -2424,7 +2478,14 @@ abstract class OModel {
           $raw_id
         );
 
-      if (!is_int($id) || $id <= 0) {
+      $is_positive = (
+        $field_type === OField::BIGINT &&
+        $unsigned
+      )
+        ? is_string($id) && $id !== '0'
+        : is_int($id) && $id > 0;
+
+      if (!$is_positive) {
         throw new \UnexpectedValueException(
           "Generated primary key '{$field_name}' must be a positive integer."
         );
@@ -2507,7 +2568,9 @@ abstract class OModel {
         }
 
         $columns[] = "`{$field_name}`";
-        $placeholders[] = ":{$field_name}";
+        $placeholders[] = self::getSqlParameterExpression(
+          $field_name
+        );
         $params[":{$field_name}"] = $this->$field_name;
       }
 
@@ -2637,7 +2700,8 @@ abstract class OModel {
         $this->$field_name !==
         $this->original_values[$field_name]
       ) {
-        $updates[] = "`{$field_name}` = :{$field_name}";
+        $updates[] = "`{$field_name}` = "
+          . self::getSqlParameterExpression($field_name);
         $params[":{$field_name}"] = $this->$field_name;
       }
     }
@@ -2663,7 +2727,8 @@ abstract class OModel {
 
     $where_clause = [];
     foreach ($schema['primary_key'] as $primary_key_field) {
-      $where_clause[] = "`{$primary_key_field}` = :{$primary_key_field}";
+      $where_clause[] = "`{$primary_key_field}` = "
+        . self::getSqlParameterExpression($primary_key_field);
       $params[":{$primary_key_field}"] = $this->$primary_key_field;
     }
 
@@ -2724,7 +2789,8 @@ abstract class OModel {
     $where_clause = [];
     $params = [];
     foreach ($primary_keys as $primary_key) {
-      $where_clause[] = "`{$primary_key}` = :{$primary_key}";
+      $where_clause[] = "`{$primary_key}` = "
+        . self::getSqlParameterExpression($primary_key);
       $params[":{$primary_key}"] = $this->$primary_key;
     }
 
@@ -2961,7 +3027,7 @@ abstract class OModel {
       $field_type = $field['type'];
 
       if ($field['unsigned']) {
-        OIntegerType::normalizeUnsignedValue(
+        $this->$primary_key = OIntegerType::normalizeUnsignedValue(
           $primary_key,
           $field_type,
           $this->$primary_key
@@ -3276,7 +3342,13 @@ abstract class OModel {
           if ($timestamp_precision > 0) {
             $sql_field .= "({$timestamp_precision})";
           }
-        } elseif ($field['type'] === OField::DECIMAL) {
+        } elseif (
+          $field['type'] === OField::DECIMAL ||
+          (
+            $field['type'] === OField::BIGINT &&
+            $field['unsigned']
+          )
+        ) {
           $sql_field .= $field['default'];
         } elseif ($field['type'] === OField::DATETIME) {
           $sql_field .= self::quoteSqlValue(
