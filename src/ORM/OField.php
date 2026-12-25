@@ -9,107 +9,106 @@ use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 class OField {
-    // Field types
-    public const TINYINT   = 'TINYINT';
-    public const SMALLINT  = 'SMALLINT';
-    public const MEDIUMINT = 'MEDIUMINT';
-    public const INT       = 'INT';
-    public const BIGINT    = 'BIGINT';
-    public const VARCHAR   = 'VARCHAR';
-    public const LONGTEXT  = 'LONGTEXT';
-    public const FLOAT     = 'FLOAT';
-    public const BOOL      = 'BOOL';
-    public const DATE      = 'DATE';
-    public const DATETIME  = 'DATETIME';
-    public const DECIMAL   = 'DECIMAL';
+	// Field types
+	public const TINYINT = 'TINYINT';
+	public const SMALLINT = 'SMALLINT';
+	public const MEDIUMINT = 'MEDIUMINT';
+	public const INT = 'INT';
+	public const BIGINT = 'BIGINT';
+	public const VARCHAR = 'VARCHAR';
+	public const LONGTEXT = 'LONGTEXT';
+	public const FLOAT = 'FLOAT';
+	public const DOUBLE = 'DOUBLE';
+	public const BOOL = 'BOOL';
+	public const DATE = 'DATE';
+	public const DATETIME = 'DATETIME';
+	public const DECIMAL = 'DECIMAL';
 
-    /**
-     * @deprecated Use OField::INT instead.
-     */
-    public const NUMBER = 'NUMBER';
+	/**
+	 * @deprecated Use OField::INT instead.
+	 */
+	public const NUMBER = 'NUMBER';
 
-    /**
-     * @deprecated Use OField::VARCHAR instead.
-     */
-    public const TEXT = 'TEXT';
+	/**
+	 * @deprecated Use OField::VARCHAR instead.
+	 */
+	public const TEXT = 'TEXT';
 
-    public const CURRENT_TIMESTAMP = '__OFW_CURRENT_TIMESTAMP__';
+	public const CURRENT_TIMESTAMP = '__OFW_CURRENT_TIMESTAMP__';
 
-    public const DECIMAL_DEFAULT_PRECISION = 10;
-    public const DECIMAL_DEFAULT_SCALE = 2;
-    public const DECIMAL_MAX_PRECISION = 65;
-    public const DECIMAL_MAX_SCALE = 30;
+	public const DECIMAL_DEFAULT_PRECISION = 10;
+	public const DECIMAL_DEFAULT_SCALE = 2;
+	public const DECIMAL_MAX_PRECISION = 65;
+	public const DECIMAL_MAX_SCALE = 30;
 
-    public ?string $type;
-    public bool $nullable;
-    public mixed $default;
-    public int $max;
-    public string $comment;
-    public bool $visible;
-    public string $ref;
-    public ?int $precision;
-    public ?int $scale;
-    public ?int $timestamp_precision;
-    public bool $unsigned;
+	public ?string $type;
+	public bool $nullable;
+	public mixed $default;
+	public int $max;
+	public string $comment;
+	public bool $visible;
+	public string $ref;
+	public ?int $precision;
+	public ?int $scale;
+	public ?int $timestamp_precision;
+	public bool $unsigned;
 
-    /**
-     * OField constructor.
-     *
-     * @param string|null $type Field type.
-     * @param bool $nullable Indicates whether the field can be null. Default is true.
-     * @param mixed $default Default value applied to new records when the field is
-     *                       null. Also used when generating the SQL column definition.
-     *                       Defaults to null.
-     * @param int $max Maximum field size. Default is 50.
-     * @param string $comment Field comment. Default is empty string.
-     * @param bool $visible Indicates whether the field is visible when serializing.
-     *                      Defaults to true.
-     * @param string $ref Reference to another table and field. Default is empty string.
-     * @param int|null $precision Total number of digits for DECIMAL fields. When null,
-     *                            DECIMAL fields use the framework default precision.
-     * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
-     *                        DECIMAL fields use the framework default scale.
-     * @param int|null $timestamp_precision Fractional-second precision for DATETIME
-     * @param bool $unsigned Whether the integer field is unsigned.
-     *                                     fields. Null uses second precision.
-     *
-     * @throws \InvalidArgumentException If the timestamp precision is invalid or
-     *                                   used with an unsupported field type.
-     */
-    public function __construct(
-        ?string $type = null,
-        bool $nullable = true,
-        mixed $default = null,
-        int $max = 50,
-        string $comment = '',
-        bool $visible = true,
-        string $ref = '',
-        ?int $precision = null,
-        ?int $scale = null,
-        ?int $timestamp_precision = null,
-        bool $unsigned = false
-    ) {
-        if ($timestamp_precision !== null) {
-            if ($type !== self::DATETIME) {
-                throw new \InvalidArgumentException(
-                    'Timestamp precision can only be defined for OField::DATETIME.'
-                );
-            }
+	/**
+	 * OField constructor.
+	 *
+	 * @param string|null $type Field type.
+	 * @param bool $nullable Indicates whether the field can be null. Default is true.
+	 * @param mixed $default Default value applied to new records when the field is
+	 *                       null. Also used when generating the SQL column definition.
+	 *                       Defaults to null.
+	 * @param int $max Maximum field size. Default is 50.
+	 * @param string $comment Field comment. Default is empty string.
+	 * @param bool $visible Indicates whether the field is visible when serializing.
+	 *                      Defaults to true.
+	 * @param string $ref Reference to another table and field. Default is empty string.
+	 * @param int|null $precision Total number of digits for DECIMAL fields. When null,
+	 *                            DECIMAL fields use the framework default precision.
+	 * @param int|null $scale Number of fractional digits for DECIMAL fields. When null,
+	 *                        DECIMAL fields use the framework default scale.
+	 * @param int|null $timestamp_precision Fractional-second precision for DATETIME
+	 * @param bool $unsigned Whether the integer field is unsigned.
+	 *                                     fields. Null uses second precision.
+	 *
+	 * @throws \InvalidArgumentException If the timestamp precision is invalid or
+	 *                                   used with an unsupported field type.
+	 */
+	public function __construct(
+		?string $type = null,
+		bool $nullable = true,
+		mixed $default = null,
+		int $max = 50,
+		string $comment = '',
+		bool $visible = true,
+		string $ref = '',
+		?int $precision = null,
+		?int $scale = null,
+		?int $timestamp_precision = null,
+		bool $unsigned = false
+	) {
+		if ($timestamp_precision !== null) {
+			if ($type !== self::DATETIME) {
+				throw new \InvalidArgumentException(
+					'Timestamp precision can only be defined for OField::DATETIME.'
+				);
+			}
 
-            OTimestampPrecision::assertValid(
-                $timestamp_precision
-            );
-        }
-        $this->type = $type;
-        $this->nullable = $nullable;
-        $this->default = $default;
-        $this->max = $max;
-        $this->comment = $comment;
-        $this->visible = $visible;
-        $this->ref = $ref;
-        $this->precision = $precision;
-        $this->scale = $scale;
-        $this->timestamp_precision = $timestamp_precision;
-        $this->unsigned = $unsigned;
-    }
+			OTimestampPrecision::assertValid($timestamp_precision);
+		}
+		$this->type = $type;
+		$this->nullable = $nullable;
+		$this->default = $default;
+		$this->max = $max;
+		$this->comment = $comment;
+		$this->visible = $visible;
+		$this->ref = $ref;
+		$this->precision = $precision;
+		$this->scale = $scale;
+		$this->timestamp_precision = $timestamp_precision;
+		$this->unsigned = $unsigned;
+	}
 }
