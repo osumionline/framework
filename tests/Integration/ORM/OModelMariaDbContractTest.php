@@ -22,6 +22,7 @@ use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
+use Osumi\OsumiFramework\Tools\OBuild;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -34,1597 +35,1497 @@ use PHPUnit\Framework\TestCase;
  */
 #[Group('mariadb-integration')]
 final class OModelMariaDbContractTest extends TestCase {
-    private const string DATABASE = 'ofw10_orm_contract_test';
-    private const string LOCK_NAME = 'ofw10_orm_s05_contract';
-
-    /**
-     * Prove native CRUD and all five read paths for an explicit plural table.
-     *
-     * @return void
-     */
-    public function testPluralTableCrudAndAllReadPaths(): void {
-        $this->withAuthorizedDatabase(static function (PDO $pdo): void {
-            $label = "Registro Ñ: O'Reilly 🌌";
-            $record = PluralRecord::create(['label' => $label]);
-
-            self::assertTrue($record->save());
-            self::assertNotNull($record->id);
-            $id = $record->id;
-
-            $statement = $pdo->prepare(
-                'SELECT label, created_at, updated_at '
-                    . 'FROM `orm_contract_records` WHERE id = :id'
-            );
-            $statement->execute([':id' => $id]);
-            $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-            self::assertIsArray($row);
-            self::assertSame($label, $row['label']);
-            self::assertMatchesRegularExpression(
-                '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.000$/D',
-                $row['created_at']
-            );
-
-            $found = PluralRecord::findOne(['id' => $id]);
-            self::assertInstanceOf(PluralRecord::class, $found);
-            self::assertSame($label, $found->label);
-
-            self::assertSame(
-                $record->created_at,
-                $found->created_at
-            );
-
-            self::assertSame(
-                $record->updated_at,
-                $found->updated_at
-            );
-
-            $matches = PluralRecord::where(['id' => $id]);
-            self::assertCount(1, $matches);
-            self::assertSame($id, $matches[0]->id);
-
-            $all = PluralRecord::all();
-            self::assertCount(1, $all);
-            self::assertSame($label, $all[0]->label);
-
-            self::assertSame(1, PluralRecord::count());
-            self::assertSame(1, PluralRecord::count(['id' => $id]));
-
-            $found->label = 'Changed record';
-
-            self::assertTrue(
-                $found->save()
-            );
-
-            self::assertSame(
-                'Changed record',
-                PluralRecord::findOne(['id' => $id])?->label
-            );
-
-            self::assertTrue($found->delete());
-            self::assertSame(0, PluralRecord::count());
-            self::assertNull(PluralRecord::findOne(['id' => $id]));
-        });
-    }
-
-    /**
-     * Verify native DATETIME(3) persistence using global timestamp precision.
-     *
-     * @return void
-     */
-    public function testMillisecondTimestampRoundTrip(): void {
-        $this->withAuthorizedDatabase(
-            static function (PDO $pdo): void {
-                $record = PluralRecord::create([
-                    'label' => 'Millisecond contract'
-                ]);
-
-                self::assertTrue(
-                    $record->save()
-                );
-
-                self::assertNotNull($record->id);
-                self::assertIsString($record->created_at);
-
-                self::assertSame(
-                    $record->created_at,
-                    $record->updated_at
-                );
-
-                self::assertMatchesRegularExpression(
-                    '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/D',
-                    $record->created_at
-                );
-
-                $id = $record->id;
-                $created_at = $record->created_at;
-
-                $statement = $pdo->prepare(
-                    'SELECT created_at, updated_at '
-                        . 'FROM `orm_contract_records` '
-                        . 'WHERE id = :id'
-                );
-
-                $statement->execute([
-                    ':id' => $id
-                ]);
-
-                $row = $statement->fetch(PDO::FETCH_ASSOC);
-
-                self::assertSame([
-                    'created_at' => $record->created_at,
-                    'updated_at' => $record->updated_at
-                ], $row);
-
-                $found = PluralRecord::findOne([
-                    'id' => $id,
-                    'created_at' => $created_at . '000'
-                ]);
-
-                self::assertInstanceOf(
-                    PluralRecord::class,
-                    $found
-                );
-
-                self::assertSame(
-                    $created_at,
-                    $found->created_at
-                );
-
-                self::assertSame(
-                    1,
-                    PluralRecord::count([
-                        'created_at' => $created_at . '000'
-                    ])
-                );
-
-                self::assertCount(
-                    1,
-                    PluralRecord::where([
-                        'created_at' => $created_at
-                    ])
-                );
-
-                self::assertCount(
-                    1,
-                    PluralRecord::all()
-                );
-
-                $found->label = 'Updated millisecond record';
-
-                self::assertTrue(
-                    $found->save()
-                );
-
-                $statement->execute([
-                    ':id' => $id
-                ]);
-
-                self::assertSame([
-                    'created_at' => $created_at,
-                    'updated_at' => $found->updated_at
-                ], $statement->fetch(PDO::FETCH_ASSOC));
-
-                self::assertTrue(
-                    $found->delete()
-                );
-
-                self::assertSame(
-                    0,
-                    PluralRecord::count()
-                );
-            },
-            3
-        );
-    }
-
-    /**
-     * Verify mixed DATETIME precisions, deterministic updates,
-     * dynamic defaults and soft deletion against native MariaDB.
-     *
-     * @return void
-     */
-    public function testMixedTimestampPrecisionsRoundTrip(): void {
-        $this->withAuthorizedDatabase(
-            static function (PDO $pdo): void {
-                $timezone = new DateTimeZone('UTC');
-
-                $record = TimestampRecord::create([
-                    'label' => 'Mixed timestamp contract',
-                    'occurred_at' => '2026-12-23 23:59:59.12',
-                    'legacy_at' => '2026-12-23 23:59:59.000000'
-                ]);
-
-                $record->setTimestampForTest(
-                    new DateTimeImmutable(
-                        '2026-12-31 23:59:59.999999',
-                        $timezone
-                    )
-                );
-
-                self::assertTrue(
-                    $record->save()
-                );
-
-                self::assertNotNull(
-                    $record->id
-                );
-
-                $id = $record->id;
-
-                $expected = [
-                    'occurred_at' => '2026-12-23 23:59:59.120000',
-                    'legacy_at' => '2026-12-23 23:59:59',
-                    'received_at' => '2026-12-31 23:59:59.999',
-                    'created_at' => '2026-12-31 23:59:59.999',
-                    'updated_at' => '2026-12-31 23:59:59.999999',
-                    'deleted_at' => null
-                ];
-
-                self::assertSame(
-                    $expected,
-                    self::readTimestampRow($pdo, $id)
-                );
-
-                $found = TimestampRecord::findOne([
-                    'id' => $id,
-                    'occurred_at' => '2026-12-23 23:59:59.12'
-                ]);
-
-                self::assertInstanceOf(
-                    TimestampRecord::class,
-                    $found
-                );
-
-                foreach ($expected as $field_name => $value) {
-                    self::assertSame(
-                        $value,
-                        $found->$field_name
-                    );
-                }
-
-                self::assertSame(
-                    '999',
-                    $found->get('created_at', 'v')
-                );
-
-                self::assertSame(
-                    '999999',
-                    $found->get('updated_at', 'u')
-                );
-
-                $found->setTimestampForTest(
-                    new DateTimeImmutable(
-                        '2027-01-01 00:00:00.000123',
-                        $timezone
-                    )
-                );
-
-                $found->label = 'Updated mixed timestamp contract';
-
-                $found->occurred_at =
-                    '2027-01-01 00:00:00.1';
-
-                self::assertTrue(
-                    $found->save()
-                );
-
-                $expected['occurred_at'] =
-                    '2027-01-01 00:00:00.100000';
-
-                $expected['updated_at'] =
-                    '2027-01-01 00:00:00.000123';
-
-                self::assertSame(
-                    $expected,
-                    self::readTimestampRow($pdo, $id)
-                );
-
-                // An unchanged save must not generate a new updated_at.
-                $found->setTimestampForTest(
-                    new DateTimeImmutable(
-                        '2027-01-01 00:00:01.123456',
-                        $timezone
-                    )
-                );
-
-                self::assertTrue(
-                    $found->save()
-                );
-
-                self::assertSame(
-                    $expected,
-                    self::readTimestampRow($pdo, $id)
-                );
-
-                // Soft deletion uses the explicit precision of deleted_at.
-                $found->setTimestampForTest(
-                    new DateTimeImmutable(
-                        '2027-01-01 00:00:02.987654',
-                        $timezone
-                    )
-                );
-
-                self::assertTrue(
-                    $found->delete()
-                );
-
-                $expected['deleted_at'] =
-                    '2027-01-01 00:00:02.987';
-
-                self::assertSame(
-                    $expected,
-                    self::readTimestampRow($pdo, $id)
-                );
-
-                self::assertSame(
-                    1,
-                    TimestampRecord::count([
-                        'id' => $id,
-                        'deleted_at' =>
-                        '2027-01-01 00:00:02.987000'
-                    ])
-                );
-
-                $deleted = TimestampRecord::findOne([
-                    'id' => $id
-                ]);
-
-                self::assertInstanceOf(
-                    TimestampRecord::class,
-                    $deleted
-                );
-
-                self::assertSame(
-                    $expected['deleted_at'],
-                    $deleted->deleted_at
-                );
-
-                self::assertSame(
-                    $expected['updated_at'],
-                    $deleted->updated_at
-                );
-            },
-            6
-        );
-    }
-
-    /**
-     * Read the native timestamp column values directly through PDO.
-     *
-     * @param PDO $pdo Active database connection.
-     * @param int $id Record identifier.
-     *
-     * @return array<string, mixed> Native database row.
-     */
-    private static function readTimestampRow(
-        PDO $pdo,
-        int $id
-    ): array {
-        $statement = $pdo->prepare(
-            'SELECT occurred_at, legacy_at, received_at, '
-                . 'created_at, updated_at, deleted_at '
-                . 'FROM `orm_contract_timestamps` '
-                . 'WHERE id = :id'
-        );
-
-        $statement->execute([
-            ':id' => $id
-        ]);
-
-        $row = $statement->fetch(
-            PDO::FETCH_ASSOC
-        );
-
-        self::assertIsArray($row);
-
-        return $row;
-    }
-
-    /**
-     * Verify that native database values are not silently truncated
-     * when the model uses insufficient timestamp precision.
-     *
-     * @return void
-     */
-    public function testIncompatiblePhysicalTimestampIsRejected(): void {
-        $this->withAuthorizedDatabase(
-            static function (PDO $pdo): void {
-                $statement = $pdo->prepare(
-                    'INSERT INTO `orm_contract_records` '
-                        . '(`label`, `created_at`, `updated_at`) '
-                        . 'VALUES (:label, :created_at, :updated_at)'
-                );
-
-                self::assertTrue(
-                    $statement->execute([
-                        ':label' => 'Incompatible precision',
-                        ':created_at' => '2026-12-23 10:34:12.347',
-                        ':updated_at' => '2026-12-23 10:34:12.000'
-                    ])
-                );
-
-                $id = (int) $pdo->lastInsertId();
-
-                try {
-                    PluralRecord::findOne([
-                        'id' => $id
-                    ]);
-
-                    self::fail(
-                        'Non-representable timestamp was expected to be rejected.'
-                    );
-                } catch (UnexpectedValueException $e) {
-                    self::assertStringContainsString(
-                        "DATETIME field 'created_at'",
-                        $e->getMessage()
-                    );
-
-                    self::assertStringContainsString(
-                        'precision 0',
-                        $e->getMessage()
-                    );
-                }
-
-                self::assertSame(
-                    1,
-                    PluralRecord::count([
-                        'id' => $id
-                    ])
-                );
-            },
-            0
-        );
-    }
-
-    /**
-     * Prove composite-key insertion, reads, updates and deletion on MariaDB.
-     *
-     * @return void
-     */
-    public function testCompositePrimaryKeyCrud(): void {
-        $this->withAuthorizedDatabase(static function (PDO $pdo): void {
-            $record = MembershipRecord::create([
-                'tenant_id' => 19,
-                'code' => 'A-ñ',
-                'label' => 'Original'
-            ]);
-
-            self::assertTrue($record->save());
-            self::assertSame(19, $record->tenant_id);
-            self::assertSame('A-ñ', $record->code);
-
-            $conditions = [
-                'tenant_id' => 19,
-                'code' => 'A-ñ'
-            ];
-
-            $found = MembershipRecord::findOne($conditions);
-            self::assertInstanceOf(MembershipRecord::class, $found);
-            self::assertSame('Original', $found->label);
-            self::assertSame(1, MembershipRecord::count($conditions));
-
-            $record->label = 'Updated';
-            self::assertTrue($record->save());
-
-            self::assertSame(
-                'Updated',
-                MembershipRecord::findOne($conditions)?->label
-            );
-
-            self::assertTrue($record->delete());
-            self::assertSame(0, MembershipRecord::count($conditions));
-            self::assertNull(MembershipRecord::findOne($conditions));
-        });
-    }
-
-    /**
-     * Verify that native MariaDB metadata preserves timestamp precision
-     * when generating model definitions.
-     *
-     * @return void
-     */
-    public function testNativeReverseTimestampMetadata(): void {
-        $this->withAuthorizedDatabase(
-            static function (PDO $pdo): void {
-                $task = new GenerateModelFromDBTask();
-
-                $db_name = new ReflectionProperty(
-                    $task,
-                    'db_name'
-                );
-
-                $db_name->setValue(
-                    $task,
-                    self::DATABASE
-                );
-
-                $method = new ReflectionMethod(
-                    $task,
-                    'getColumns'
-                );
-
-                $columns = $method->invoke(
-                    $task,
-                    'orm_contract_timestamps'
-                );
-
-                self::assertIsArray($columns);
-                self::assertCount(8, $columns);
-
-                $fields = array_column(
-                    $columns,
-                    null,
-                    'name'
-                );
-
-                $expected = [
-                    'occurred_at' => ['OField', 6],
-                    'legacy_at' => ['OField', 0],
-                    'received_at' => ['OField', 3],
-                    'created_at' => ['OCreatedAt', 3],
-                    'updated_at' => ['OUpdatedAt', 6],
-                    'deleted_at' => ['ODeletedAt', 3]
-                ];
-
-                foreach ($expected as $name => [$decorator, $precision]) {
-                    self::assertSame(
-                        $decorator,
-                        $fields[$name]['decorator']
-                    );
-
-                    self::assertSame(
-                        $precision,
-                        $fields[$name]['timestamp_precision']
-                    );
-                }
-
-                self::assertSame(
-                    OField::CURRENT_TIMESTAMP,
-                    $fields['received_at']['default']
-                );
-
-                self::assertFalse(
-                    $fields['received_at']['nullable']
-                );
-
-                self::assertTrue(
-                    $fields['legacy_at']['nullable']
-                );
-            },
-            1
-        );
-    }
-
-    /**
-     * Update a synthetic membership row using native PDO.
-     *
-     * @param PDO $pdo Active database connection.
-     * @param array{tenant_id: int, code: string} $conditions Primary key.
-     * @param string $label New record label.
-     *
-     * @return void
-     */
-    private function updateMembershipLabel(
-        PDO $pdo,
-        array $conditions,
-        string $label
-    ): void {
-        $statement = $pdo->prepare(
-            'UPDATE `orm_contract_memberships` '
-                . 'SET `label` = :label '
-                . 'WHERE `tenant_id` = :tenant_id '
-                . 'AND `code` = :code'
-        );
-
-        self::assertTrue(
-            $statement->execute([
-                ...$conditions,
-                'label' => $label
-            ])
-        );
-
-        self::assertSame(
-            1,
-            $statement->rowCount()
-        );
-    }
-
-    /**
-     * Execute a native test with a single explicitly authorized
-     * committed membership fixture.
-     *
-     * The fixture is removed by its complete primary key, even
-     * when the test body fails.
-     *
-     * @param callable(PDO, array{tenant_id: int, code: string}): void $test Test body.
-     *
-     * @return void
-     */
-    private function withCommittedMembership(
-        callable $test
-    ): void {
-        $this->withAuthorizedDatabase(
-            function (PDO $pdo) use ($test): void {
-                self::assertFalse(
-                    $pdo->inTransaction()
-                );
-
-                self::assertSame(
-                    1,
-                    (int) $pdo->query(
-                        'SELECT @@autocommit'
-                    )->fetchColumn()
-                );
-
-                $conditions = [
-                    'tenant_id' => 15015,
-                    'code' => 'ofw-s15-' . bin2hex(
-                        random_bytes(8)
-                    )
-                ];
-
-                try {
-                    $statement = $pdo->prepare(
-                        'INSERT INTO `orm_contract_memberships` '
-                            . '(`tenant_id`, `code`, `label`, '
-                            . '`created_at`, `updated_at`) '
-                            . 'VALUES (:tenant_id, :code, :label, '
-                            . ':created_at, :updated_at)'
-                    );
-
-                    self::assertTrue(
-                        $statement->execute([
-                            ...$conditions,
-                            'label' => 'S15 original',
-                            'created_at' => '2026-12-23 10:34:12.000',
-                            'updated_at' => '2026-12-23 10:34:12.000'
-                        ])
-                    );
-
-                    self::assertSame(
-                        1,
-                        $statement->rowCount()
-                    );
-
-                    OModel::invalidateResultsCache();
-
-                    $test(
-                        $pdo,
-                        $conditions
-                    );
-                } finally {
-                    try {
-                        if ($pdo->inTransaction()) {
-                            self::assertTrue(
-                                $pdo->rollBack()
-                            );
-                        }
-
-                        $statement = $pdo->prepare(
-                            'DELETE FROM `orm_contract_memberships` '
-                                . 'WHERE `tenant_id` = :tenant_id '
-                                . 'AND `code` = :code'
-                        );
-
-                        self::assertTrue(
-                            $statement->execute(
-                                $conditions
-                            )
-                        );
-
-                        $verification = $pdo->prepare(
-                            'SELECT COUNT(*) FROM `orm_contract_memberships` '
-                                . 'WHERE `tenant_id` = :tenant_id '
-                                . 'AND `code` = :code'
-                        );
-
-                        self::assertTrue(
-                            $verification->execute(
-                                $conditions
-                            )
-                        );
-
-                        self::assertSame(
-                            0,
-                            (int) $verification->fetchColumn()
-                        );
-                    } finally {
-                        OModel::invalidateResultsCache();
-                    }
-                }
-            },
-            rollback_only: false
-        );
-    }
-
-    /**
-     * Verify that transactional ORM reads immediately observe
-     * native PDO writes made inside the same transaction.
-     *
-     * @return void
-     */
-    public function testNativeTransactionalReadsObserveDirectWrites(): void {
-        $this->withAuthorizedDatabase(
-            function (PDO $pdo): void {
-                $conditions = [
-                    'tenant_id' => 15015,
-                    'code' => 'ofw-s15-transaction'
-                ];
-
-                $record = MembershipRecord::create([
-                    ...$conditions,
-                    'label' => 'Original transaction value'
-                ]);
-
-                self::assertTrue(
-                    $record->save()
-                );
-
-                self::assertTrue(
-                    $pdo->inTransaction()
-                );
-
-                self::assertSame(
-                    'Original transaction value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
-
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'First native update'
-                );
-
-                self::assertSame(
-                    'First native update',
-                    MembershipRecord::findOne($conditions)?->label
-                );
-
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Second native update'
-                );
-
-                $records = MembershipRecord::where(
-                    $conditions,
-                    ['cache' => true]
-                );
-
-                self::assertCount(1, $records);
-                self::assertSame(
-                    'Second native update',
-                    $records[0]->label
-                );
-            }
-        );
-    }
-
-    /**
-     * Verify native result cache controls after direct PDO writes.
-     *
-     * @return void
-     */
-    public function testNativeResultCacheDirectWritesAndPolicyChanges(): void {
-        $this->withCommittedMembership(
-            function (PDO $pdo, array $conditions): void {
-                $config = $GLOBALS['core']->config;
-
-                self::assertInstanceOf(
-                    OConfig::class,
-                    $config
-                );
-
-                self::assertTrue(
-                    $config->getOrmResultsCacheEnabled()
-                );
-
-                self::assertSame(
-                    'S15 original',
-                    MembershipRecord::findOne($conditions)?->label
-                );
-
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Direct PDO update'
-                );
-
-                /*
+	private const string DATABASE = 'ofw10_orm_contract_test';
+	private const string LOCK_NAME = 'ofw10_orm_s05_contract';
+
+	/**
+	 * Prove native CRUD and all five read paths for an explicit plural table.
+	 *
+	 * @return void
+	 */
+	public function testPluralTableCrudAndAllReadPaths(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$label = "Registro Ñ: O'Reilly 🌌";
+			$record = PluralRecord::create(['label' => $label]);
+
+			self::assertTrue($record->save());
+			self::assertNotNull($record->id);
+			$id = $record->id;
+
+			$statement = $pdo->prepare(
+				'SELECT label, created_at, updated_at ' . 'FROM `orm_contract_records` WHERE id = :id'
+			);
+			$statement->execute([':id' => $id]);
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertIsArray($row);
+			self::assertSame($label, $row['label']);
+			self::assertMatchesRegularExpression(
+				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.000$/D',
+				$row['created_at']
+			);
+
+			$found = PluralRecord::findOne(['id' => $id]);
+			self::assertInstanceOf(PluralRecord::class, $found);
+			self::assertSame($label, $found->label);
+
+			self::assertSame($record->created_at, $found->created_at);
+
+			self::assertSame($record->updated_at, $found->updated_at);
+
+			$matches = PluralRecord::where(['id' => $id]);
+			self::assertCount(1, $matches);
+			self::assertSame($id, $matches[0]->id);
+
+			$all = PluralRecord::all();
+			self::assertCount(1, $all);
+			self::assertSame($label, $all[0]->label);
+
+			self::assertSame(1, PluralRecord::count());
+			self::assertSame(1, PluralRecord::count(['id' => $id]));
+
+			$found->label = 'Changed record';
+
+			self::assertTrue($found->save());
+
+			self::assertSame('Changed record', PluralRecord::findOne(['id' => $id])?->label);
+
+			self::assertTrue($found->delete());
+			self::assertSame(0, PluralRecord::count());
+			self::assertNull(PluralRecord::findOne(['id' => $id]));
+		});
+	}
+
+	/**
+	 * Verify native DATETIME(3) persistence using global timestamp precision.
+	 *
+	 * @return void
+	 */
+	public function testMillisecondTimestampRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$record = PluralRecord::create([
+				'label' => 'Millisecond contract'
+			]);
+
+			self::assertTrue($record->save());
+
+			self::assertNotNull($record->id);
+			self::assertIsString($record->created_at);
+
+			self::assertSame($record->created_at, $record->updated_at);
+
+			self::assertMatchesRegularExpression(
+				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/D',
+				$record->created_at
+			);
+
+			$id = $record->id;
+			$created_at = $record->created_at;
+
+			$statement = $pdo->prepare(
+				'SELECT created_at, updated_at ' . 'FROM `orm_contract_records` ' . 'WHERE id = :id'
+			);
+
+			$statement->execute([
+				':id' => $id
+			]);
+
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertSame(
+				[
+					'created_at' => $record->created_at,
+					'updated_at' => $record->updated_at
+				],
+				$row
+			);
+
+			$found = PluralRecord::findOne([
+				'id' => $id,
+				'created_at' => $created_at . '000'
+			]);
+
+			self::assertInstanceOf(PluralRecord::class, $found);
+
+			self::assertSame($created_at, $found->created_at);
+
+			self::assertSame(
+				1,
+				PluralRecord::count([
+					'created_at' => $created_at . '000'
+				])
+			);
+
+			self::assertCount(
+				1,
+				PluralRecord::where([
+					'created_at' => $created_at
+				])
+			);
+
+			self::assertCount(1, PluralRecord::all());
+
+			$found->label = 'Updated millisecond record';
+
+			self::assertTrue($found->save());
+
+			$statement->execute([
+				':id' => $id
+			]);
+
+			self::assertSame(
+				[
+					'created_at' => $created_at,
+					'updated_at' => $found->updated_at
+				],
+				$statement->fetch(PDO::FETCH_ASSOC)
+			);
+
+			self::assertTrue($found->delete());
+
+			self::assertSame(0, PluralRecord::count());
+		}, 3);
+	}
+
+	/**
+	 * Verify mixed DATETIME precisions, deterministic updates,
+	 * dynamic defaults and soft deletion against native MariaDB.
+	 *
+	 * @return void
+	 */
+	public function testMixedTimestampPrecisionsRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$timezone = new DateTimeZone('UTC');
+
+			$record = TimestampRecord::create([
+				'label' => 'Mixed timestamp contract',
+				'occurred_at' => '2026-12-23 23:59:59.12',
+				'legacy_at' => '2026-12-23 23:59:59.000000'
+			]);
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-31 23:59:59.999999', $timezone));
+
+			self::assertTrue($record->save());
+
+			self::assertNotNull($record->id);
+
+			$id = $record->id;
+
+			$expected = [
+				'occurred_at' => '2026-12-23 23:59:59.120000',
+				'legacy_at' => '2026-12-23 23:59:59',
+				'received_at' => '2026-12-31 23:59:59.999',
+				'created_at' => '2026-12-31 23:59:59.999',
+				'updated_at' => '2026-12-31 23:59:59.999999',
+				'deleted_at' => null
+			];
+
+			self::assertSame($expected, self::readTimestampRow($pdo, $id));
+
+			$found = TimestampRecord::findOne([
+				'id' => $id,
+				'occurred_at' => '2026-12-23 23:59:59.12'
+			]);
+
+			self::assertInstanceOf(TimestampRecord::class, $found);
+
+			foreach ($expected as $field_name => $value) {
+				self::assertSame($value, $found->$field_name);
+			}
+
+			self::assertSame('999', $found->get('created_at', 'v'));
+
+			self::assertSame('999999', $found->get('updated_at', 'u'));
+
+			$found->setTimestampForTest(new DateTimeImmutable('2027-01-01 00:00:00.000123', $timezone));
+
+			$found->label = 'Updated mixed timestamp contract';
+
+			$found->occurred_at = '2027-01-01 00:00:00.1';
+
+			self::assertTrue($found->save());
+
+			$expected['occurred_at'] = '2027-01-01 00:00:00.100000';
+
+			$expected['updated_at'] = '2027-01-01 00:00:00.000123';
+
+			self::assertSame($expected, self::readTimestampRow($pdo, $id));
+
+			// An unchanged save must not generate a new updated_at.
+			$found->setTimestampForTest(new DateTimeImmutable('2027-01-01 00:00:01.123456', $timezone));
+
+			self::assertTrue($found->save());
+
+			self::assertSame($expected, self::readTimestampRow($pdo, $id));
+
+			// Soft deletion uses the explicit precision of deleted_at.
+			$found->setTimestampForTest(new DateTimeImmutable('2027-01-01 00:00:02.987654', $timezone));
+
+			self::assertTrue($found->delete());
+
+			$expected['deleted_at'] = '2027-01-01 00:00:02.987';
+
+			self::assertSame($expected, self::readTimestampRow($pdo, $id));
+
+			self::assertSame(
+				1,
+				TimestampRecord::count([
+					'id' => $id,
+					'deleted_at' => '2027-01-01 00:00:02.987000'
+				])
+			);
+
+			$deleted = TimestampRecord::findOne([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(TimestampRecord::class, $deleted);
+
+			self::assertSame($expected['deleted_at'], $deleted->deleted_at);
+
+			self::assertSame($expected['updated_at'], $deleted->updated_at);
+		}, 6);
+	}
+
+	/**
+	 * Read the native timestamp column values directly through PDO.
+	 *
+	 * @param PDO $pdo Active database connection.
+	 * @param int $id Record identifier.
+	 *
+	 * @return array<string, mixed> Native database row.
+	 */
+	private static function readTimestampRow(PDO $pdo, int $id): array {
+		$statement = $pdo->prepare(
+			'SELECT occurred_at, legacy_at, received_at, ' .
+				'created_at, updated_at, deleted_at ' .
+				'FROM `orm_contract_timestamps` ' .
+				'WHERE id = :id'
+		);
+
+		$statement->execute([
+			':id' => $id
+		]);
+
+		$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+		self::assertIsArray($row);
+
+		return $row;
+	}
+
+	/**
+	 * Verify that native database values are not silently truncated
+	 * when the model uses insufficient timestamp precision.
+	 *
+	 * @return void
+	 */
+	public function testIncompatiblePhysicalTimestampIsRejected(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$statement = $pdo->prepare(
+				'INSERT INTO `orm_contract_records` ' .
+					'(`label`, `created_at`, `updated_at`) ' .
+					'VALUES (:label, :created_at, :updated_at)'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					':label' => 'Incompatible precision',
+					':created_at' => '2026-12-23 10:34:12.347',
+					':updated_at' => '2026-12-23 10:34:12.000'
+				])
+			);
+
+			$id = (int) $pdo->lastInsertId();
+
+			try {
+				PluralRecord::findOne([
+					'id' => $id
+				]);
+
+				self::fail('Non-representable timestamp was expected to be rejected.');
+			} catch (UnexpectedValueException $e) {
+				self::assertStringContainsString("DATETIME field 'created_at'", $e->getMessage());
+
+				self::assertStringContainsString('precision 0', $e->getMessage());
+			}
+
+			self::assertSame(
+				1,
+				PluralRecord::count([
+					'id' => $id
+				])
+			);
+		}, 0);
+	}
+
+	/**
+	 * Prove composite-key insertion, reads, updates and deletion on MariaDB.
+	 *
+	 * @return void
+	 */
+	public function testCompositePrimaryKeyCrud(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$record = MembershipRecord::create([
+				'tenant_id' => 19,
+				'code' => 'A-ñ',
+				'label' => 'Original'
+			]);
+
+			self::assertTrue($record->save());
+			self::assertSame(19, $record->tenant_id);
+			self::assertSame('A-ñ', $record->code);
+
+			$conditions = [
+				'tenant_id' => 19,
+				'code' => 'A-ñ'
+			];
+
+			$found = MembershipRecord::findOne($conditions);
+			self::assertInstanceOf(MembershipRecord::class, $found);
+			self::assertSame('Original', $found->label);
+			self::assertSame(1, MembershipRecord::count($conditions));
+
+			$record->label = 'Updated';
+			self::assertTrue($record->save());
+
+			self::assertSame('Updated', MembershipRecord::findOne($conditions)?->label);
+
+			self::assertTrue($record->delete());
+			self::assertSame(0, MembershipRecord::count($conditions));
+			self::assertNull(MembershipRecord::findOne($conditions));
+		});
+	}
+
+	/**
+	 * Verify that native MariaDB metadata preserves timestamp precision
+	 * when generating model definitions.
+	 *
+	 * @return void
+	 */
+	public function testNativeReverseTimestampMetadata(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$method = new ReflectionMethod($task, 'getColumns');
+
+			$columns = $method->invoke($task, 'orm_contract_timestamps');
+
+			self::assertIsArray($columns);
+			self::assertCount(8, $columns);
+
+			$fields = array_column($columns, null, 'name');
+
+			$expected = [
+				'occurred_at' => ['OField', 6],
+				'legacy_at' => ['OField', 0],
+				'received_at' => ['OField', 3],
+				'created_at' => ['OCreatedAt', 3],
+				'updated_at' => ['OUpdatedAt', 6],
+				'deleted_at' => ['ODeletedAt', 3]
+			];
+
+			foreach ($expected as $name => [$decorator, $precision]) {
+				self::assertSame($decorator, $fields[$name]['decorator']);
+
+				self::assertSame($precision, $fields[$name]['timestamp_precision']);
+			}
+
+			self::assertSame(OField::CURRENT_TIMESTAMP, $fields['received_at']['default']);
+
+			self::assertFalse($fields['received_at']['nullable']);
+
+			self::assertTrue($fields['legacy_at']['nullable']);
+		}, 1);
+	}
+
+	/**
+	 * Update a synthetic membership row using native PDO.
+	 *
+	 * @param PDO $pdo Active database connection.
+	 * @param array{tenant_id: int, code: string} $conditions Primary key.
+	 * @param string $label New record label.
+	 *
+	 * @return void
+	 */
+	private function updateMembershipLabel(PDO $pdo, array $conditions, string $label): void {
+		$statement = $pdo->prepare(
+			'UPDATE `orm_contract_memberships` ' .
+				'SET `label` = :label ' .
+				'WHERE `tenant_id` = :tenant_id ' .
+				'AND `code` = :code'
+		);
+
+		self::assertTrue($statement->execute([...$conditions, 'label' => $label]));
+
+		self::assertSame(1, $statement->rowCount());
+	}
+
+	/**
+	 * Execute a native test with a single explicitly authorized
+	 * committed membership fixture.
+	 *
+	 * The fixture is removed by its complete primary key, even
+	 * when the test body fails.
+	 *
+	 * @param callable(PDO, array{tenant_id: int, code: string}): void $test Test body.
+	 *
+	 * @return void
+	 */
+	private function withCommittedMembership(callable $test): void {
+		$this->withAuthorizedDatabase(function (PDO $pdo) use ($test): void {
+			self::assertFalse($pdo->inTransaction());
+
+			self::assertSame(1, (int) $pdo->query('SELECT @@autocommit')->fetchColumn());
+
+			$conditions = [
+				'tenant_id' => 15015,
+				'code' => 'ofw-s15-' . bin2hex(random_bytes(8))
+			];
+
+			try {
+				$statement = $pdo->prepare(
+					'INSERT INTO `orm_contract_memberships` ' .
+						'(`tenant_id`, `code`, `label`, ' .
+						'`created_at`, `updated_at`) ' .
+						'VALUES (:tenant_id, :code, :label, ' .
+						':created_at, :updated_at)'
+				);
+
+				self::assertTrue(
+					$statement->execute([
+						...$conditions,
+						'label' => 'S15 original',
+						'created_at' => '2026-12-23 10:34:12.000',
+						'updated_at' => '2026-12-23 10:34:12.000'
+					])
+				);
+
+				self::assertSame(1, $statement->rowCount());
+
+				OModel::invalidateResultsCache();
+
+				$test($pdo, $conditions);
+			} finally {
+				try {
+					if ($pdo->inTransaction()) {
+						self::assertTrue($pdo->rollBack());
+					}
+
+					$statement = $pdo->prepare(
+						'DELETE FROM `orm_contract_memberships` ' .
+							'WHERE `tenant_id` = :tenant_id ' .
+							'AND `code` = :code'
+					);
+
+					self::assertTrue($statement->execute($conditions));
+
+					$verification = $pdo->prepare(
+						'SELECT COUNT(*) FROM `orm_contract_memberships` ' .
+							'WHERE `tenant_id` = :tenant_id ' .
+							'AND `code` = :code'
+					);
+
+					self::assertTrue($verification->execute($conditions));
+
+					self::assertSame(0, (int) $verification->fetchColumn());
+				} finally {
+					OModel::invalidateResultsCache();
+				}
+			}
+		}, rollback_only: false);
+	}
+
+	/**
+	 * Verify that transactional ORM reads immediately observe
+	 * native PDO writes made inside the same transaction.
+	 *
+	 * @return void
+	 */
+	public function testNativeTransactionalReadsObserveDirectWrites(): void {
+		$this->withAuthorizedDatabase(function (PDO $pdo): void {
+			$conditions = [
+				'tenant_id' => 15015,
+				'code' => 'ofw-s15-transaction'
+			];
+
+			$record = MembershipRecord::create([...$conditions, 'label' => 'Original transaction value']);
+
+			self::assertTrue($record->save());
+
+			self::assertTrue($pdo->inTransaction());
+
+			self::assertSame(
+				'Original transaction value',
+				MembershipRecord::findOne($conditions)?->label
+			);
+
+			$this->updateMembershipLabel($pdo, $conditions, 'First native update');
+
+			self::assertSame('First native update', MembershipRecord::findOne($conditions)?->label);
+
+			$this->updateMembershipLabel($pdo, $conditions, 'Second native update');
+
+			$records = MembershipRecord::where($conditions, ['cache' => true]);
+
+			self::assertCount(1, $records);
+			self::assertSame('Second native update', $records[0]->label);
+		});
+	}
+
+	/**
+	 * Verify native result cache controls after direct PDO writes.
+	 *
+	 * @return void
+	 */
+	public function testNativeResultCacheDirectWritesAndPolicyChanges(): void {
+		$this->withCommittedMembership(function (PDO $pdo, array $conditions): void {
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			self::assertTrue($config->getOrmResultsCacheEnabled());
+
+			self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
+
+			$this->updateMembershipLabel($pdo, $conditions, 'Direct PDO update');
+
+			/*
 			 * Legacy cached reads do not automatically detect
 			 * external database writes.
 			 */
-                self::assertSame(
-                    'S15 original',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
 
-                self::assertSame(
-                    'Direct PDO update',
-                    MembershipRecord::findOneFresh($conditions)?->label
-                );
+			self::assertSame('Direct PDO update', MembershipRecord::findOneFresh($conditions)?->label);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'After fresh read'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'After fresh read');
 
-                /*
+			/*
 			 * The fresh read must not have populated the cache.
 			 */
-                self::assertSame(
-                    'After fresh read',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('After fresh read', MembershipRecord::findOne($conditions)?->label);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Fresh where value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Fresh where value');
 
-                $records = MembershipRecord::where(
-                    $conditions,
-                    ['cache' => false]
-                );
+			$records = MembershipRecord::where($conditions, ['cache' => false]);
 
-                self::assertCount(1, $records);
-                self::assertSame(
-                    'Fresh where value',
-                    $records[0]->label
-                );
+			self::assertCount(1, $records);
+			self::assertSame('Fresh where value', $records[0]->label);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Fresh all value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Fresh all value');
 
-                $records = MembershipRecord::all([
-                    'cache' => false
-                ]);
+			$records = MembershipRecord::all([
+				'cache' => false
+			]);
 
-                self::assertCount(1, $records);
-                self::assertSame(
-                    'Fresh all value',
-                    $records[0]->label
-                );
+			self::assertCount(1, $records);
+			self::assertSame('Fresh all value', $records[0]->label);
 
-                /*
+			/*
 			 * Populate the result cache before testing
 			 * explicit invalidation.
 			 */
-                self::assertSame(
-                    'Fresh all value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('Fresh all value', MembershipRecord::findOne($conditions)?->label);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Explicit invalidation value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Explicit invalidation value');
 
-                OModel::invalidateResultsCache();
+			OModel::invalidateResultsCache();
 
-                self::assertSame(
-                    'Explicit invalidation value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame(
+				'Explicit invalidation value',
+				MembershipRecord::findOne($conditions)?->label
+			);
 
-                $config->setOrmResultsCacheEnabled(false);
+			$config->setOrmResultsCacheEnabled(false);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Disabled cache first value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Disabled cache first value');
 
-                self::assertSame(
-                    'Disabled cache first value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame(
+				'Disabled cache first value',
+				MembershipRecord::findOne($conditions)?->label
+			);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Disabled cache second value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Disabled cache second value');
 
-                self::assertSame(
-                    'Disabled cache second value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame(
+				'Disabled cache second value',
+				MembershipRecord::findOne($conditions)?->label
+			);
 
-                $config->setOrmResultsCacheEnabled(true);
+			$config->setOrmResultsCacheEnabled(true);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Reenabled cache value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Reenabled cache value');
 
-                self::assertSame(
-                    'Reenabled cache value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
-            }
-        );
-    }
+			self::assertSame('Reenabled cache value', MembershipRecord::findOne($conditions)?->label);
+		});
+	}
 
-    /**
-     * Verify fresh reads and result cache isolation using two
-     * independent native MariaDB connections.
-     *
-     * @return void
-     */
-    public function testNativeResultCacheIndependentConnection(): void {
-        $this->withCommittedMembership(
-            function (PDO $pdo, array $conditions): void {
-                $core = $GLOBALS['core'];
-                $config = $core->config;
+	/**
+	 * Verify fresh reads and result cache isolation using two
+	 * independent native MariaDB connections.
+	 *
+	 * @return void
+	 */
+	public function testNativeResultCacheIndependentConnection(): void {
+		$this->withCommittedMembership(function (PDO $pdo, array $conditions): void {
+			$core = $GLOBALS['core'];
+			$config = $core->config;
 
-                $primary_container = $core->db_container;
-                $secondary_container = new ODBContainer();
+			$primary_container = $core->db_container;
+			$secondary_container = new ODBContainer();
 
-                $secondary_pdo = null;
+			$secondary_pdo = null;
 
-                self::assertSame(
-                    'S15 original',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
 
-                try {
-                    $connection = $secondary_container->getConnection(
-                        $config->getDB('driver'),
-                        $config->getDB('host'),
-                        $config->getDB('user'),
-                        $config->getDB('pass'),
-                        $config->getDB('name'),
-                        $config->getDB('charset')
-                    );
+			try {
+				$connection = $secondary_container->getConnection(
+					$config->getDB('driver'),
+					$config->getDB('host'),
+					$config->getDB('user'),
+					$config->getDB('pass'),
+					$config->getDB('name'),
+					$config->getDB('charset')
+				);
 
-                    $secondary_pdo = $connection['link'];
+				$secondary_pdo = $connection['link'];
 
-                    self::assertNotSame(
-                        $pdo,
-                        $secondary_pdo
-                    );
+				self::assertNotSame($pdo, $secondary_pdo);
 
-                    self::assertNotSame(
-                        (int) $pdo->query(
-                            'SELECT CONNECTION_ID()'
-                        )->fetchColumn(),
-                        (int) $secondary_pdo->query(
-                            'SELECT CONNECTION_ID()'
-                        )->fetchColumn()
-                    );
+				self::assertNotSame(
+					(int) $pdo->query('SELECT CONNECTION_ID()')->fetchColumn(),
+					(int) $secondary_pdo->query('SELECT CONNECTION_ID()')->fetchColumn()
+				);
 
-                    self::assertSame(
-                        self::DATABASE,
-                        $secondary_pdo->query(
-                            'SELECT DATABASE()'
-                        )->fetchColumn()
-                    );
+				self::assertSame(self::DATABASE, $secondary_pdo->query('SELECT DATABASE()')->fetchColumn());
 
-                    self::assertSame(
-                        'ofw10_orm_test@localhost',
-                        $secondary_pdo->query(
-                            'SELECT CURRENT_USER()'
-                        )->fetchColumn()
-                    );
+				self::assertSame(
+					'ofw10_orm_test@localhost',
+					$secondary_pdo->query('SELECT CURRENT_USER()')->fetchColumn()
+				);
 
-                    self::assertSame(
-                        1,
-                        (int) $secondary_pdo->query(
-                            'SELECT @@autocommit'
-                        )->fetchColumn()
-                    );
+				self::assertSame(1, (int) $secondary_pdo->query('SELECT @@autocommit')->fetchColumn());
 
-                    $secondary_pdo->exec(
-                        "SET time_zone = '+00:00'"
-                    );
+				$secondary_pdo->exec("SET time_zone = '+00:00'");
 
-                    self::assertTrue(
-                        $secondary_pdo->beginTransaction()
-                    );
+				self::assertTrue($secondary_pdo->beginTransaction());
 
-                    $this->updateMembershipLabel(
-                        $secondary_pdo,
-                        $conditions,
-                        'Independent committed value'
-                    );
+				$this->updateMembershipLabel($secondary_pdo, $conditions, 'Independent committed value');
 
-                    self::assertTrue(
-                        $secondary_pdo->commit()
-                    );
+				self::assertTrue($secondary_pdo->commit());
 
-                    /*
+				/*
 				 * The first connection still has its
 				 * original cached row.
 				 */
-                    self::assertSame(
-                        'S15 original',
-                        MembershipRecord::findOne($conditions)?->label
-                    );
+				self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
 
-                    self::assertSame(
-                        'Independent committed value',
-                        MembershipRecord::findOneFresh($conditions)?->label
-                    );
+				self::assertSame(
+					'Independent committed value',
+					MembershipRecord::findOneFresh($conditions)?->label
+				);
 
-                    /*
+				/*
 				 * Populate the primary connection cache again.
 				 */
-                    self::assertSame(
-                        'Independent committed value',
-                        MembershipRecord::findOne($conditions)?->label
-                    );
+				self::assertSame(
+					'Independent committed value',
+					MembershipRecord::findOne($conditions)?->label
+				);
 
-                    $this->updateMembershipLabel(
-                        $secondary_pdo,
-                        $conditions,
-                        'Secondary connection value'
-                    );
+				$this->updateMembershipLabel($secondary_pdo, $conditions, 'Secondary connection value');
 
-                    self::assertSame(
-                        'Independent committed value',
-                        MembershipRecord::findOne($conditions)?->label
-                    );
+				self::assertSame(
+					'Independent committed value',
+					MembershipRecord::findOne($conditions)?->label
+				);
 
-                    /*
+				/*
 				 * Switch the active ORM connection without
 				 * explicitly invalidating cached results.
 				 */
-                    $core->db_container = $secondary_container;
+				$core->db_container = $secondary_container;
 
-                    self::assertSame(
-                        $secondary_pdo,
-                        ODB::getInstance()
-                    );
+				self::assertSame($secondary_pdo, ODB::getInstance());
 
-                    self::assertSame(
-                        'Secondary connection value',
-                        MembershipRecord::findOne($conditions)?->label
-                    );
+				self::assertSame(
+					'Secondary connection value',
+					MembershipRecord::findOne($conditions)?->label
+				);
 
-                    $this->updateMembershipLabel(
-                        $secondary_pdo,
-                        $conditions,
-                        'Value after switching back'
-                    );
+				$this->updateMembershipLabel($secondary_pdo, $conditions, 'Value after switching back');
 
-                    $core->db_container = $primary_container;
+				$core->db_container = $primary_container;
 
-                    self::assertSame(
-                        $pdo,
-                        ODB::getInstance()
-                    );
+				self::assertSame($pdo, ODB::getInstance());
 
-                    self::assertSame(
-                        'Value after switching back',
-                        MembershipRecord::findOne($conditions)?->label
-                    );
-                } finally {
-                    $core->db_container = $primary_container;
+				self::assertSame(
+					'Value after switching back',
+					MembershipRecord::findOne($conditions)?->label
+				);
+			} finally {
+				$core->db_container = $primary_container;
 
-                    try {
-                        if (
-                            $secondary_pdo !== null &&
-                            $secondary_pdo->inTransaction()
-                        ) {
-                            self::assertTrue(
-                                $secondary_pdo->rollBack()
-                            );
-                        }
-                    } finally {
-                        $secondary_container->closeAllConnections();
-                        OModel::invalidateResultsCache();
-                    }
-                }
-            }
-        );
-    }
+				try {
+					if ($secondary_pdo !== null && $secondary_pdo->inTransaction()) {
+						self::assertTrue($secondary_pdo->rollBack());
+					}
+				} finally {
+					$secondary_container->closeAllConnections();
+					OModel::invalidateResultsCache();
+				}
+			}
+		});
+	}
 
-    /**
-     * Verify that transactional results cannot survive
-     * either rollback or commit in the ORM result cache.
-     *
-     * @return void
-     */
-    public function testNativeResultCacheAfterCommitAndRollback(): void {
-        $this->withCommittedMembership(
-            function (PDO $pdo, array $conditions): void {
-                /*
+	/**
+	 * Verify that transactional results cannot survive
+	 * either rollback or commit in the ORM result cache.
+	 *
+	 * @return void
+	 */
+	public function testNativeResultCacheAfterCommitAndRollback(): void {
+		$this->withCommittedMembership(function (PDO $pdo, array $conditions): void {
+			/*
 			 * Populate the cache outside a transaction.
 			 */
-                self::assertSame(
-                    'S15 original',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
 
-                self::assertTrue(
-                    $pdo->beginTransaction()
-                );
+			self::assertTrue($pdo->beginTransaction());
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'First uncommitted value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'First uncommitted value');
 
-                self::assertSame(
-                    'First uncommitted value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('First uncommitted value', MembershipRecord::findOne($conditions)?->label);
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Second uncommitted value'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Second uncommitted value');
 
-                self::assertSame(
-                    'Second uncommitted value',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('Second uncommitted value', MembershipRecord::findOne($conditions)?->label);
 
-                self::assertTrue(
-                    $pdo->rollBack()
-                );
+			self::assertTrue($pdo->rollBack());
 
-                /*
+			/*
 			 * No result obtained inside the reverted
 			 * transaction may survive in the cache.
 			 */
-                self::assertSame(
-                    'S15 original',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('S15 original', MembershipRecord::findOne($conditions)?->label);
 
-                self::assertTrue(
-                    $pdo->beginTransaction()
-                );
+			self::assertTrue($pdo->beginTransaction());
 
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Value before commit'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Value before commit');
 
-                self::assertSame(
-                    'Value before commit',
-                    MembershipRecord::findOne($conditions)?->label
-                );
+			self::assertSame('Value before commit', MembershipRecord::findOne($conditions)?->label);
 
-                self::assertTrue(
-                    $pdo->commit()
-                );
+			self::assertTrue($pdo->commit());
 
-                /*
+			/*
 			 * Change the committed value before performing
 			 * another ordinary ORM read.
 			 *
 			 * This demonstrates that the transactional
 			 * result was not cached before commit.
 			 */
-                $this->updateMembershipLabel(
-                    $pdo,
-                    $conditions,
-                    'Value after commit'
-                );
+			$this->updateMembershipLabel($pdo, $conditions, 'Value after commit');
 
-                self::assertSame(
-                    'Value after commit',
-                    MembershipRecord::findOne($conditions)?->label
-                );
-            }
-        );
-    }
+			self::assertSame('Value after commit', MembershipRecord::findOne($conditions)?->label);
+		});
+	}
 
-    /**
-     * Execute one test against a dedicated MariaDB schema under an explicit
-     * authorization flag, with an exclusive advisory lock and rollback.
-     *
-     * @param callable(PDO): void $test Test body using native OFW's PDO.
-     * @param int $timestamp_precision Global automatic timestamp precision.
-     * @param bool $rollback_only Whether the test must run inside a rollback-only transaction.
-     *
-     * @return void
-     *
-     * @throws JsonException If the private configuration is malformed.
-     * @throws RuntimeException If authorization or schema guards fail.
-     */
-    private function withAuthorizedDatabase(
-        callable $test,
-        int $timestamp_precision = 0,
-        bool $rollback_only = true
-    ): void {
-        if (getenv('OFW_ORM_S05_ENABLE') !== 'I_ALLOW_TEST_WRITES') {
-            self::markTestSkipped(
-                'MariaDB acceptance requires explicit OFW_ORM_S05_ENABLE authorization.'
-            );
-        }
+	/**
+	 * Execute one test against a dedicated MariaDB schema under an explicit
+	 * authorization flag, with an exclusive advisory lock and rollback.
+	 *
+	 * @param callable(PDO): void $test Test body using native OFW's PDO.
+	 * @param int $timestamp_precision Global automatic timestamp precision.
+	 * @param bool $rollback_only Whether the test must run inside a rollback-only transaction.
+	 *
+	 * @return void
+	 *
+	 * @throws JsonException If the private configuration is malformed.
+	 * @throws RuntimeException If authorization or schema guards fail.
+	 */
+	private function withAuthorizedDatabase(
+		callable $test,
+		int $timestamp_precision = 0,
+		bool $rollback_only = true
+	): void {
+		if (getenv('OFW_ORM_S05_ENABLE') !== 'I_ALLOW_TEST_WRITES') {
+			self::markTestSkipped(
+				'MariaDB acceptance requires explicit OFW_ORM_S05_ENABLE authorization.'
+			);
+		}
 
-        if (
-            !$rollback_only &&
-            getenv('OFW_ORM_S15_ENABLE_COMMITTED_FIXTURES')
-            !== 'I_ALLOW_COMMITTED_TEST_ROWS'
-        ) {
-            self::markTestSkipped(
-                'S15 acceptance requires explicit authorization for committed test fixtures.'
-            );
-        }
+		if (
+			!$rollback_only &&
+			getenv('OFW_ORM_S15_ENABLE_COMMITTED_FIXTURES') !== 'I_ALLOW_COMMITTED_TEST_ROWS'
+		) {
+			self::markTestSkipped(
+				'S15 acceptance requires explicit authorization for committed test fixtures.'
+			);
+		}
 
-        $private_file = getenv('OFW_ORM_S05_CONFIG');
+		$private_file = getenv('OFW_ORM_S05_CONFIG');
 
-        if (!is_string($private_file) || !is_file($private_file)) {
-            throw new RuntimeException(
-                'OFW_ORM_S05_CONFIG must point to an existing private JSON file.'
-            );
-        }
+		if (!is_string($private_file) || !is_file($private_file)) {
+			throw new RuntimeException('OFW_ORM_S05_CONFIG must point to an existing private JSON file.');
+		}
 
-        $private_realpath = realpath($private_file);
-        $repository_root = realpath(dirname(__DIR__, 3));
+		$private_realpath = realpath($private_file);
+		$repository_root = realpath(dirname(__DIR__, 3));
 
-        if (
-            $private_realpath === false ||
-            (
-                $repository_root !== false &&
-                (
-                    $private_realpath === $repository_root ||
-                    str_starts_with(
-                        $private_realpath,
-                        $repository_root . DIRECTORY_SEPARATOR
-                    )
-                )
-            )
-        ) {
-            throw new RuntimeException(
-                'MariaDB credentials must be stored outside the repository.'
-            );
-        }
+		if (
+			$private_realpath === false ||
+			($repository_root !== false &&
+				($private_realpath === $repository_root ||
+					str_starts_with($private_realpath, $repository_root . DIRECTORY_SEPARATOR)))
+		) {
+			throw new RuntimeException('MariaDB credentials must be stored outside the repository.');
+		}
 
-        $json = file_get_contents($private_realpath);
+		$json = file_get_contents($private_realpath);
 
-        if ($json === false) {
-            throw new RuntimeException(
-                'Cannot read private MariaDB test configuration.'
-            );
-        }
+		if ($json === false) {
+			throw new RuntimeException('Cannot read private MariaDB test configuration.');
+		}
 
-        $credentials = json_decode(
-            $json,
-            true,
-            512,
-            JSON_THROW_ON_ERROR
-        );
+		$credentials = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 
-        if (
-            !is_array($credentials) ||
-            ($credentials['database'] ?? null) !== self::DATABASE ||
-            !in_array(
-                ($credentials['host'] ?? null),
-                ['localhost', '127.0.0.1'],
-                true
-            ) ||
-            ($credentials['user'] ?? null) !== 'ofw10_orm_test' ||
-            ($credentials['host'] ?? null) !== 'localhost' ||
-            !is_string($credentials['user'] ?? null) ||
-            $credentials['user'] === '' ||
-            !is_string($credentials['password'] ?? null) ||
-            $credentials['password'] === ''
-        ) {
-            throw new RuntimeException(
-                'Unsafe or incomplete MariaDB test connection configuration.'
-            );
-        }
+		if (
+			!is_array($credentials) ||
+			($credentials['database'] ?? null) !== self::DATABASE ||
+			!in_array($credentials['host'] ?? null, ['localhost', '127.0.0.1'], true) ||
+			($credentials['user'] ?? null) !== 'ofw10_orm_test' ||
+			($credentials['host'] ?? null) !== 'localhost' ||
+			!is_string($credentials['user'] ?? null) ||
+			$credentials['user'] === '' ||
+			!is_string($credentials['password'] ?? null) ||
+			$credentials['password'] === ''
+		) {
+			throw new RuntimeException('Unsafe or incomplete MariaDB test connection configuration.');
+		}
 
-        $project = new TemporaryProject();
+		$project = new TemporaryProject();
 
-        $had_core = array_key_exists('core', $GLOBALS);
-        $previous_core = $GLOBALS['core'] ?? null;
-        $previous_timezone = date_default_timezone_get();
+		$had_core = array_key_exists('core', $GLOBALS);
+		$previous_core = $GLOBALS['core'] ?? null;
+		$previous_timezone = date_default_timezone_get();
 
-        $core_installed = false;
-        $lock_acquired = false;
-        $schema_verified = false;
-        $pdo = null;
+		$core_installed = false;
+		$lock_acquired = false;
+		$schema_verified = false;
+		$pdo = null;
 
-        try {
-            $config = new OConfig($project->getBasePath());
+		try {
+			$config = new OConfig($project->getBasePath());
 
-            $config->setDB('driver', 'mysql');
-            $config->setDB('host', $credentials['host']);
-            $config->setDB('user', $credentials['user']);
-            $config->setDB('pass', $credentials['password']);
-            $config->setDB('name', self::DATABASE);
-            $config->setDB('charset', 'utf8mb4');
-            $config->setOrmTimestampPrecision(
-                $timestamp_precision
-            );
+			$config->setDB('driver', 'mysql');
+			$config->setDB('host', $credentials['host']);
+			$config->setDB('user', $credentials['user']);
+			$config->setDB('pass', $credentials['password']);
+			$config->setDB('name', self::DATABASE);
+			$config->setDB('charset', 'utf8mb4');
+			$config->setOrmTimestampPrecision($timestamp_precision);
 
-            $GLOBALS['core'] = (object) [
-                'config' => $config,
-                'db_container' => new ODBContainer()
-            ];
-            $core_installed = true;
+			$GLOBALS['core'] = (object) [
+				'config' => $config,
+				'db_container' => new ODBContainer()
+			];
+			$core_installed = true;
 
-            date_default_timezone_set('UTC');
+			date_default_timezone_set('UTC');
 
-            $pdo = ODB::getInstance();
+			$pdo = ODB::getInstance();
 
-            self::assertSame(
-                self::DATABASE,
-                $pdo->query('SELECT DATABASE()')->fetchColumn()
-            );
+			self::assertSame(self::DATABASE, $pdo->query('SELECT DATABASE()')->fetchColumn());
 
-            $effective_account = $pdo
-                ->query('SELECT CURRENT_USER()')
-                ->fetchColumn();
+			$effective_account = $pdo->query('SELECT CURRENT_USER()')->fetchColumn();
 
-            if ($effective_account !== 'ofw10_orm_test@localhost') {
-                throw new RuntimeException(
-                    'Unexpected effective MariaDB account for ORM acceptance tests.'
-                );
-            }
+			if ($effective_account !== 'ofw10_orm_test@localhost') {
+				throw new RuntimeException(
+					'Unexpected effective MariaDB account for ORM acceptance tests.'
+				);
+			}
 
-            self::assertStringContainsString(
-                'MariaDB',
-                (string) $pdo->query('SELECT VERSION()')->fetchColumn()
-            );
+			self::assertStringContainsString(
+				'MariaDB',
+				(string) $pdo->query('SELECT VERSION()')->fetchColumn()
+			);
 
-            $pdo->exec("SET time_zone = '+00:00'");
+			$pdo->exec("SET time_zone = '+00:00'");
 
-            $lock = $pdo->query(
-                "SELECT GET_LOCK('" . self::LOCK_NAME . "', 0)"
-            );
+			$lock = $pdo->query("SELECT GET_LOCK('" . self::LOCK_NAME . "', 0)");
 
-            if ((int) $lock->fetchColumn() !== 1) {
-                throw new RuntimeException(
-                    'The exclusive MariaDB ORM contract lock is already held.'
-                );
-            }
+			if ((int) $lock->fetchColumn() !== 1) {
+				throw new RuntimeException('The exclusive MariaDB ORM contract lock is already held.');
+			}
 
-            $lock_acquired = true;
+			$lock_acquired = true;
 
-            $this->assertDedicatedSchema($pdo);
+			$this->assertDedicatedSchema($pdo);
 
-            $schema_verified = true;
+			$schema_verified = true;
 
-            OModel::invalidateResultsCache();
+			OModel::invalidateResultsCache();
 
-            if ($rollback_only) {
-                self::assertTrue(
-                    $pdo->beginTransaction()
-                );
-            }
+			if ($rollback_only) {
+				self::assertTrue($pdo->beginTransaction());
+			}
 
-            $test($pdo);
+			$test($pdo);
 
-            if ($rollback_only) {
-                self::assertTrue(
-                    $pdo->rollBack()
-                );
-            }
+			if ($rollback_only) {
+				self::assertTrue($pdo->rollBack());
+			}
 
-            self::assertSame(
-                0,
-                (int) $pdo->query(
-                    'SELECT COUNT(*) FROM `orm_contract_records`'
-                )->fetchColumn()
-            );
+			self::assertSame(
+				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_records`')->fetchColumn()
+			);
 
-            self::assertSame(
-                0,
-                (int) $pdo->query(
-                    'SELECT COUNT(*) FROM `orm_contract_memberships`'
-                )->fetchColumn()
-            );
+			self::assertSame(
+				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_memberships`')->fetchColumn()
+			);
 
-            self::assertSame(
-                0,
-                (int) $pdo->query(
-                    'SELECT COUNT(*) FROM `orm_contract_timestamps`'
-                )->fetchColumn()
-            );
-        } finally {
-            try {
-                if ($pdo !== null && $pdo->inTransaction()) {
-                    self::assertTrue(
-                        $pdo->rollBack()
-                    );
-                }
+			self::assertSame(
+				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_timestamps`')->fetchColumn()
+			);
 
-                if ($pdo !== null && $schema_verified) {
-                    $this->assertDedicatedSchema($pdo);
-                }
-            } finally {
-                try {
-                    if ($pdo !== null && $lock_acquired) {
-                        $pdo->query(
-                            "SELECT RELEASE_LOCK('" . self::LOCK_NAME . "')"
-                        );
-                    }
-                } finally {
-                    if ($core_installed) {
-                        $GLOBALS['core']->db_container->closeAllConnections();
-                        OModel::invalidateResultsCache();
-                    }
+			self::assertSame(
+				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_unsigned_records`')->fetchColumn()
+			);
+		} finally {
+			try {
+				if ($pdo !== null && $pdo->inTransaction()) {
+					self::assertTrue($pdo->rollBack());
+				}
 
-                    if ($had_core) {
-                        $GLOBALS['core'] = $previous_core;
-                    } else {
-                        unset($GLOBALS['core']);
-                    }
+				if ($pdo !== null && $schema_verified) {
+					$this->assertDedicatedSchema($pdo);
+				}
+			} finally {
+				try {
+					if ($pdo !== null && $lock_acquired) {
+						$pdo->query("SELECT RELEASE_LOCK('" . self::LOCK_NAME . "')");
+					}
+				} finally {
+					if ($core_installed) {
+						$GLOBALS['core']->db_container->closeAllConnections();
+						OModel::invalidateResultsCache();
+					}
 
-                    date_default_timezone_set($previous_timezone);
-                    $project->remove();
-                }
-            }
-        }
-    }
+					if ($had_core) {
+						$GLOBALS['core'] = $previous_core;
+					} else {
+						unset($GLOBALS['core']);
+					}
 
-    /**
-     * Verify the exact dedicated tables, engines, columns and empty state.
-     * This routine never creates, drops or alters schema objects.
-     *
-     * @param PDO $pdo Active PDO connection to the test schema.
-     *
-     * @return void
-     */
-    private function assertDedicatedSchema(PDO $pdo): void {
-        $tables = $pdo->query(
-            'SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES '
-                . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME'
-        )->fetchAll(PDO::FETCH_ASSOC);
+					date_default_timezone_set($previous_timezone);
+					$project->remove();
+				}
+			}
+		}
+	}
 
-        self::assertSame([
-            [
-                'TABLE_NAME' => 'orm_contract_memberships',
-                'ENGINE' => 'InnoDB'
-            ],
-            [
-                'TABLE_NAME' => 'orm_contract_records',
-                'ENGINE' => 'InnoDB'
-            ],
-            [
-                'TABLE_NAME' => 'orm_contract_timestamps',
-                'ENGINE' => 'InnoDB'
-            ]
-        ], $tables);
+	/**
+	 * Verify the exact dedicated tables, engines, columns and empty state.
+	 * This routine never creates, drops or alters schema objects.
+	 *
+	 * @param PDO $pdo Active PDO connection to the test schema.
+	 *
+	 * @return void
+	 */
+	private function assertDedicatedSchema(PDO $pdo): void {
+		$tables = $pdo
+			->query(
+				'SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES ' .
+					'WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME'
+			)
+			->fetchAll(PDO::FETCH_ASSOC);
 
-        $columns = $pdo->query(
-            "SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', DATA_TYPE, ':', "
-                . "IS_NULLABLE, ':', COALESCE(DATETIME_PRECISION, CHARACTER_MAXIMUM_LENGTH, -1)) "
-                . 'FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() '
-                . 'ORDER BY TABLE_NAME, ORDINAL_POSITION'
-        )->fetchAll(PDO::FETCH_COLUMN);
+		self::assertSame(
+			[
+				[
+					'TABLE_NAME' => 'orm_contract_memberships',
+					'ENGINE' => 'InnoDB'
+				],
+				[
+					'TABLE_NAME' => 'orm_contract_records',
+					'ENGINE' => 'InnoDB'
+				],
+				[
+					'TABLE_NAME' => 'orm_contract_timestamps',
+					'ENGINE' => 'InnoDB'
+				],
+				[
+					'TABLE_NAME' => 'orm_contract_unsigned_records',
+					'ENGINE' => 'InnoDB'
+				]
+			],
+			$tables
+		);
 
-        self::assertSame([
-            'orm_contract_memberships.tenant_id:int:NO:-1',
-            'orm_contract_memberships.code:varchar:NO:40',
-            'orm_contract_memberships.label:varchar:NO:64',
-            'orm_contract_memberships.created_at:datetime:NO:3',
-            'orm_contract_memberships.updated_at:datetime:NO:3',
-            'orm_contract_records.id:int:NO:-1',
-            'orm_contract_records.label:varchar:NO:64',
-            'orm_contract_records.created_at:datetime:NO:3',
-            'orm_contract_records.updated_at:datetime:NO:3',
-            'orm_contract_timestamps.id:int:NO:-1',
-            'orm_contract_timestamps.label:varchar:NO:64',
-            'orm_contract_timestamps.occurred_at:datetime:YES:6',
-            'orm_contract_timestamps.legacy_at:datetime:YES:0',
-            'orm_contract_timestamps.received_at:datetime:NO:3',
-            'orm_contract_timestamps.created_at:datetime:NO:3',
-            'orm_contract_timestamps.updated_at:datetime:NO:6',
-            'orm_contract_timestamps.deleted_at:datetime:YES:3'
-        ], $columns);
+		$columns = $pdo
+			->query(
+				"SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', DATA_TYPE, ':', " .
+					"IS_NULLABLE, ':', COALESCE(DATETIME_PRECISION, CHARACTER_MAXIMUM_LENGTH, -1)) " .
+					'FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ' .
+					'ORDER BY TABLE_NAME, ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_COLUMN);
 
-        $keys = $pdo->query(
-            "SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) "
-                . 'FROM information_schema.KEY_COLUMN_USAGE '
-                . "WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY' "
-                . 'ORDER BY TABLE_NAME, ORDINAL_POSITION'
-        )->fetchAll(PDO::FETCH_COLUMN);
+		self::assertSame(
+			[
+				'orm_contract_memberships.tenant_id:int:NO:-1',
+				'orm_contract_memberships.code:varchar:NO:40',
+				'orm_contract_memberships.label:varchar:NO:64',
+				'orm_contract_memberships.created_at:datetime:NO:3',
+				'orm_contract_memberships.updated_at:datetime:NO:3',
+				'orm_contract_records.id:int:NO:-1',
+				'orm_contract_records.label:varchar:NO:64',
+				'orm_contract_records.created_at:datetime:NO:3',
+				'orm_contract_records.updated_at:datetime:NO:3',
+				'orm_contract_timestamps.id:int:NO:-1',
+				'orm_contract_timestamps.label:varchar:NO:64',
+				'orm_contract_timestamps.occurred_at:datetime:YES:6',
+				'orm_contract_timestamps.legacy_at:datetime:YES:0',
+				'orm_contract_timestamps.received_at:datetime:NO:3',
+				'orm_contract_timestamps.created_at:datetime:NO:3',
+				'orm_contract_timestamps.updated_at:datetime:NO:6',
+				'orm_contract_timestamps.deleted_at:datetime:YES:3',
 
-        self::assertSame([
-            'orm_contract_memberships.tenant_id',
-            'orm_contract_memberships.code',
-            'orm_contract_records.id',
-            'orm_contract_timestamps.id'
-        ], $keys);
+				'orm_contract_unsigned_records.id:bigint:NO:-1',
 
-        self::assertSame(
-            0,
-            (int) $pdo->query(
-                'SELECT COUNT(*) FROM `orm_contract_records`'
-            )->fetchColumn()
-        );
+				'orm_contract_unsigned_records.tiny:tinyint:NO:-1',
 
-        self::assertSame(
-            0,
-            (int) $pdo->query(
-                'SELECT COUNT(*) FROM `orm_contract_memberships`'
-            )->fetchColumn()
-        );
+				'orm_contract_unsigned_records.small:smallint:NO:-1',
 
-        self::assertSame(
-            0,
-            (int) $pdo->query(
-                'SELECT COUNT(*) FROM `orm_contract_timestamps`'
-            )->fetchColumn()
-        );
-    }
-    
-    /**
-     * Verify exact native MariaDB unsigned integer conversions.
-     *
-     * This test does not create tables or modify persisted data.
-     */
-    public function testNativeUnsignedBigintConversion(): void {
-        $this->withAuthorizedDatabase(
-            static function (PDO $pdo): void {
-                $maximum = '18446744073709551615';
-                $previous = '18446744073709551614';
+				'orm_contract_unsigned_records.medium:mediumint:NO:-1',
 
-                $statement = $pdo->prepare(
-                    'SELECT '
-                        . 'CAST(:maximum AS UNSIGNED) AS maximum_value, '
-                        . 'CAST(:previous AS UNSIGNED) AS previous_value, '
-                        . '(CAST(:left_value AS UNSIGNED) = '
-                        . 'CAST(:right_value AS UNSIGNED)) AS equal_values'
-                );
+				'orm_contract_unsigned_records.quantity:int:NO:-1',
 
-                $statement->bindValue(
-                    ':maximum',
-                    $maximum,
-                    PDO::PARAM_STR
-                );
+				'orm_contract_unsigned_records.large_value:bigint:NO:-1',
 
-                $statement->bindValue(
-                    ':previous',
-                    $previous,
-                    PDO::PARAM_STR
-                );
+				'orm_contract_unsigned_records.created_at:datetime:NO:3',
 
-                $statement->bindValue(
-                    ':left_value',
-                    $maximum,
-                    PDO::PARAM_STR
-                );
+				'orm_contract_unsigned_records.updated_at:datetime:NO:3'
+			],
+			$columns
+		);
 
-                $statement->bindValue(
-                    ':right_value',
-                    $previous,
-                    PDO::PARAM_STR
-                );
+		$unsigned_columns = $pdo
+			->query(
+				'SELECT COLUMN_NAME, COLUMN_TYPE, EXTRA ' .
+					'FROM information_schema.COLUMNS ' .
+					'WHERE TABLE_SCHEMA = DATABASE() ' .
+					"AND TABLE_NAME = 'orm_contract_unsigned_records' " .
+					"AND DATA_TYPE IN ('tinyint', 'smallint', " .
+					"'mediumint', 'int', 'bigint') " .
+					'ORDER BY ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_ASSOC);
 
-                self::assertTrue(
-                    $statement->execute()
-                );
+		self::assertSame(
+			['id', 'tiny', 'small', 'medium', 'quantity', 'large_value'],
+			array_column($unsigned_columns, 'COLUMN_NAME')
+		);
 
-                $row = $statement->fetch(PDO::FETCH_ASSOC);
+		foreach ($unsigned_columns as $column) {
+			self::assertMatchesRegularExpression('/\bunsigned\b/i', $column['COLUMN_TYPE']);
 
-                self::assertIsArray($row);
+			self::assertStringNotContainsString('zerofill', strtolower($column['COLUMN_TYPE']));
 
-                self::assertSame(
-                    $maximum,
-                    (string) $row['maximum_value']
-                );
+			self::assertSame(
+				$column['COLUMN_NAME'] === 'id',
+				str_contains(strtolower($column['EXTRA']), 'auto_increment')
+			);
+		}
 
-                self::assertSame(
-                    $previous,
-                    (string) $row['previous_value']
-                );
+		$keys = $pdo
+			->query(
+				"SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) " .
+					'FROM information_schema.KEY_COLUMN_USAGE ' .
+					"WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'PRIMARY' " .
+					'ORDER BY TABLE_NAME, ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_COLUMN);
 
-                self::assertSame(
-                    0,
-                    (int) $row['equal_values']
-                );
-            }
-        );
-    }
+		self::assertSame(
+			[
+				'orm_contract_memberships.tenant_id',
+				'orm_contract_memberships.code',
+				'orm_contract_records.id',
+				'orm_contract_timestamps.id',
+				'orm_contract_unsigned_records.id'
+			],
+			$keys
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_records`')->fetchColumn()
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_memberships`')->fetchColumn()
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_timestamps`')->fetchColumn()
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_unsigned_records`')->fetchColumn()
+		);
+	}
+
+	/**
+	 * Verify exact native MariaDB unsigned integer conversions.
+	 *
+	 * This test does not create tables or modify persisted data.
+	 */
+	public function testNativeUnsignedBigintConversion(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$maximum = '18446744073709551615';
+			$previous = '18446744073709551614';
+
+			$statement = $pdo->prepare(
+				'SELECT ' .
+					'CAST(:maximum AS UNSIGNED) AS maximum_value, ' .
+					'CAST(:previous AS UNSIGNED) AS previous_value, ' .
+					'(CAST(:left_value AS UNSIGNED) = ' .
+					'CAST(:right_value AS UNSIGNED)) AS equal_values'
+			);
+
+			$statement->bindValue(':maximum', $maximum, PDO::PARAM_STR);
+
+			$statement->bindValue(':previous', $previous, PDO::PARAM_STR);
+
+			$statement->bindValue(':left_value', $maximum, PDO::PARAM_STR);
+
+			$statement->bindValue(':right_value', $previous, PDO::PARAM_STR);
+
+			self::assertTrue($statement->execute());
+
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertIsArray($row);
+
+			self::assertSame($maximum, (string) $row['maximum_value']);
+
+			self::assertSame($previous, (string) $row['previous_value']);
+
+			self::assertSame(0, (int) $row['equal_values']);
+		});
+	}
+
+	/**
+	 * Verify native unsigned integer introspection, model
+	 * generation, identity recovery and CRUD operations.
+	 */
+	public function testNativeUnsignedModelRoundTrip(): void {
+		if (PHP_INT_SIZE < 8) {
+			self::markTestSkipped('INT UNSIGNED requires 64-bit PHP.');
+		}
+
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$maximum = '18446744073709551615';
+			$previous = '18446744073709551614';
+			$updated = '18446744073709551613';
+
+			/*
+			 * Read the actual MariaDB column and primary
+			 * key metadata through the ORM generator.
+			 */
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$get_columns = new ReflectionMethod($task, 'getColumns');
+
+			$columns = $get_columns->invoke($task, 'orm_contract_unsigned_records');
+
+			self::assertIsArray($columns);
+			self::assertCount(8, $columns);
+
+			$get_pk = new ReflectionMethod($task, 'getPK');
+
+			$definition = $get_pk->invoke($task, [
+				'name' => 'orm_contract_unsigned_records',
+				'fields' => $columns
+			]);
+
+			self::assertIsArray($definition);
+
+			$fields = array_column($definition['fields'], null, 'name');
+
+			self::assertSame('OPK', $fields['id']['decorator']);
+
+			self::assertSame('OField::BIGINT', $fields['id']['type']);
+
+			self::assertSame('string', $fields['id']['attribute_type']);
+
+			self::assertTrue($fields['id']['unsigned']);
+
+			self::assertTrue($fields['id']['incr']);
+
+			$expected_fields = [
+				'tiny' => [OField::TINYINT, 255],
+				'small' => [OField::SMALLINT, 65535],
+				'medium' => [OField::MEDIUMINT, 16777215],
+				'quantity' => [OField::INT, 4294967295],
+				'large_value' => [OField::BIGINT, $maximum]
+			];
+
+			foreach ($expected_fields as $name => [$type, $default]) {
+				self::assertSame('OField::' . $type, $fields[$name]['type']);
+
+				self::assertSame(
+					$type === OField::BIGINT ? 'string' : 'int',
+					$fields[$name]['attribute_type']
+				);
+
+				self::assertTrue($fields[$name]['unsigned']);
+
+				self::assertFalse($fields[$name]['nullable']);
+
+				self::assertSame($default, $fields[$name]['default']);
+			}
+
+			/*
+			 * Generate the actual PHP model in the
+			 * isolated temporary project.
+			 */
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
+
+			$short_class_name = 'OrmContractUnsignedRecords';
+
+			$path = $config->getDir('base') . $short_class_name . '.php';
+
+			self::assertSame(
+				'ok',
+				OBuild::addModelClass([
+					'table_name' => $short_class_name,
+					'class_file' => $path,
+					'fields' => $definition['fields'],
+					'refs' => []
+				])
+			);
+
+			self::assertFileExists($path);
+
+			require_once $path;
+
+			$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
+
+			$prototype = new $class_name();
+
+			$schema = $prototype->getModel();
+
+			self::assertSame('orm_contract_unsigned_records', $schema['table_name']);
+
+			$sql = $prototype->toSQL();
+
+			self::assertStringContainsString('`id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT', $sql);
+
+			foreach ($expected_fields as $name => [$type, $default]) {
+				self::assertStringContainsString(
+					"`{$name}` {$type} UNSIGNED NOT NULL DEFAULT {$default}",
+					$sql
+				);
+			}
+
+			/*
+			 * Insert a row using all default values.
+			 */
+			$first = $class_name::create();
+
+			self::assertTrue($first->save());
+			self::assertIsString($first->id);
+
+			$first_id = $first->id;
+
+			foreach ($expected_fields as $name => [$type, $default]) {
+				self::assertSame($default, $first->$name);
+			}
+
+			/*
+			 * Insert another row with a different
+			 * unsigned BIGINT boundary value.
+			 */
+			$second = $class_name::create([
+				'tiny' => 0,
+				'small' => 0,
+				'medium' => 0,
+				'quantity' => 0,
+				'large_value' => $previous
+			]);
+
+			self::assertTrue($second->save());
+			self::assertIsString($second->id);
+
+			$second_id = $second->id;
+
+			self::assertNotSame($first_id, $second_id);
+
+			/*
+			 * Both generated identities must exceed
+			 * the signed PHP integer range.
+			 */
+			foreach ([$first_id, $second_id] as $id) {
+				self::assertTrue(
+					strlen($id) > 19 || (strlen($id) === 19 && strcmp($id, '9223372036854775807') > 0),
+					'Expected an identity above PHP_INT_MAX.'
+				);
+			}
+
+			/*
+			 * Independently verify the stored identities
+			 * and values through native MariaDB SQL.
+			 */
+			$rows = $pdo
+				->query(
+					'SELECT CAST(id AS CHAR) AS id, ' .
+						'CAST(large_value AS CHAR) AS large_value ' .
+						'FROM `orm_contract_unsigned_records` ' .
+						'ORDER BY id'
+				)
+				->fetchAll(PDO::FETCH_ASSOC);
+
+			self::assertSame(
+				[
+					[
+						'id' => $first_id,
+						'large_value' => $maximum
+					],
+					[
+						'id' => $second_id,
+						'large_value' => $previous
+					]
+				],
+				$rows
+			);
+
+			/*
+			 * Verify exact primary key and field comparisons.
+			 */
+			$found = $class_name::findOne([
+				'id' => $first_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $found);
+
+			self::assertSame($first_id, $found->id);
+
+			foreach ($expected_fields as $name => [$type, $default]) {
+				self::assertSame($default, $found->$name);
+			}
+
+			$matches = $class_name::where([
+				'large_value' => $maximum
+			]);
+
+			self::assertCount(1, $matches);
+
+			self::assertSame($first_id, $matches[0]->id);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'large_value' => $previous
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'id' => $second_id
+				])
+			);
+
+			self::assertSame(2, $class_name::count());
+
+			self::assertCount(2, $class_name::all());
+
+			/*
+			 * Verify that JSON serialization preserves
+			 * both unsigned BIGINT values as strings.
+			 */
+			$json = json_decode($found->toJSON(), true, 512, JSON_THROW_ON_ERROR);
+
+			self::assertIsArray($json);
+
+			self::assertSame($first_id, $json['id']);
+
+			self::assertSame($maximum, $json['large_value']);
+
+			/*
+			 * Update only the first row.
+			 */
+			$found->large_value = $updated;
+
+			self::assertTrue($found->save());
+
+			self::assertSame(
+				$updated,
+				$class_name::findOneFresh([
+					'id' => $first_id
+				])?->large_value
+			);
+
+			self::assertSame(
+				$previous,
+				$class_name::findOneFresh([
+					'id' => $second_id
+				])?->large_value
+			);
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'large_value' => $maximum
+				])
+			);
+
+			/*
+			 * Delete only the first row.
+			 */
+			self::assertTrue($found->delete());
+
+			self::assertNull(
+				$class_name::findOneFresh([
+					'id' => $first_id
+				])
+			);
+
+			self::assertSame(
+				$previous,
+				$class_name::findOneFresh([
+					'id' => $second_id
+				])?->large_value
+			);
+
+			self::assertSame(1, $class_name::count());
+
+			/*
+			 * Leave the second row in the transaction.
+			 * The integration harness must roll it back
+			 * and independently verify the empty table.
+			 */
+		});
+	}
 }
