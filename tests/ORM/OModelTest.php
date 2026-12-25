@@ -482,6 +482,41 @@ final class OModelTest extends TestCase {
 	}
 
 	/**
+	 * Verify exact SQL parameter expressions for DECIMAL conditions.
+	 */
+	public function testDecimalQueryConditionsUseExplicitSqlCasts(): void {
+		$conditions = DecimalModel::normalizeConditionsForTest([
+			'amount' => '12,5',
+			'rate' => '1.5',
+			'units' => '42',
+			'ratio' => null
+		]);
+
+		$method = new \ReflectionMethod(
+			DecimalModel::class,
+			'buildWhereClause'
+		);
+
+		$result = $method->invoke(null, $conditions);
+
+		self::assertSame(
+			[
+				'clause' =>
+				'`amount` = CAST(:amount AS DECIMAL(10,2)) AND ' .
+					'`rate` = CAST(:rate AS DECIMAL(5,2)) AND ' .
+					'`units` = CAST(:units AS DECIMAL(5,0)) AND ' .
+					'`ratio` IS NULL',
+				'params' => [
+					':amount' => '12.50',
+					':rate' => '1.50',
+					':units' => '42'
+				]
+			],
+			$result
+		);
+	}
+
+	/**
 	 * Test that accepted decimal separators produce identical query conditions.
 	 *
 	 * @return void

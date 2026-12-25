@@ -1192,8 +1192,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1380,13 +1380,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1451,8 +1451,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -1635,20 +1635,38 @@ abstract class OModel {
 	/**
 	 * Build the SQL parameter expression for a model field.
 	 *
-	 * BIGINT UNSIGNED values are bound as strings and explicitly
-	 * converted to unsigned integers by the database.
+	 * BIGINT UNSIGNED and DECIMAL values are bound as strings
+	 * and explicitly converted to their numeric SQL types
+	 * to avoid loss of precision during implicit conversions.
 	 *
 	 * @param string $field_name Model field name.
 	 *
 	 * @return string SQL parameter expression.
 	 */
-	private static function getSqlParameterExpression(string $field_name): string {
+	private static function getSqlParameterExpression(
+		string $field_name
+	): string {
 		$placeholder = ':' . $field_name;
 
-		$field = self::$schema_cache[static::class]['fields'][$field_name] ?? null;
+		$field = self::$schema_cache[static::class]['fields'][$field_name]
+			?? null;
 
-		if ($field !== null && $field['type'] === OField::BIGINT && $field['unsigned']) {
+		if ($field === null) {
+			return $placeholder;
+		}
+
+		if (
+			$field['type'] === OField::BIGINT &&
+			$field['unsigned']
+		) {
 			return "CAST({$placeholder} AS UNSIGNED)";
+		}
+
+		if ($field['type'] === OField::DECIMAL) {
+			$precision = $field['precision'];
+			$scale = $field['scale'];
+
+			return "CAST({$placeholder} AS DECIMAL({$precision},{$scale}))";
 		}
 
 		return $placeholder;
@@ -2084,8 +2102,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2457,15 +2475,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");

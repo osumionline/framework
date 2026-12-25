@@ -999,6 +999,13 @@ final class OModelMariaDbContractTest extends TestCase {
 				0,
 				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_unsigned_records`')->fetchColumn()
 			);
+
+			self::assertSame(
+				0,
+				(int) $pdo
+					->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')
+					->fetchColumn()
+			);
 		} finally {
 			try {
 				if ($pdo !== null && $pdo->inTransaction()) {
@@ -1055,6 +1062,10 @@ final class OModelMariaDbContractTest extends TestCase {
 					'ENGINE' => 'InnoDB'
 				],
 				[
+					'TABLE_NAME' => 'orm_contract_numeric_records',
+					'ENGINE' => 'InnoDB'
+				],
+				[
 					'TABLE_NAME' => 'orm_contract_records',
 					'ENGINE' => 'InnoDB'
 				],
@@ -1086,6 +1097,16 @@ final class OModelMariaDbContractTest extends TestCase {
 				'orm_contract_memberships.label:varchar:NO:64',
 				'orm_contract_memberships.created_at:datetime:NO:3',
 				'orm_contract_memberships.updated_at:datetime:NO:3',
+				'orm_contract_numeric_records.id:int:NO:-1',
+				'orm_contract_numeric_records.signed_float:float:NO:-1',
+				'orm_contract_numeric_records.unsigned_float:float:NO:-1',
+				'orm_contract_numeric_records.signed_double:double:NO:-1',
+				'orm_contract_numeric_records.unsigned_double:double:NO:-1',
+				'orm_contract_numeric_records.signed_decimal:decimal:NO:-1',
+				'orm_contract_numeric_records.unsigned_decimal:decimal:NO:-1',
+				'orm_contract_numeric_records.nullable_decimal:decimal:YES:-1',
+				'orm_contract_numeric_records.created_at:datetime:NO:3',
+				'orm_contract_numeric_records.updated_at:datetime:NO:3',
 				'orm_contract_records.id:int:NO:-1',
 				'orm_contract_records.label:varchar:NO:64',
 				'orm_contract_records.created_at:datetime:NO:3',
@@ -1146,6 +1167,65 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 		}
 
+		$numeric_columns = $pdo
+			->query(
+				'SELECT COLUMN_NAME, LOWER(COLUMN_TYPE) AS COLUMN_TYPE, ' .
+					'NUMERIC_PRECISION, NUMERIC_SCALE ' .
+					'FROM information_schema.COLUMNS ' .
+					'WHERE TABLE_SCHEMA = DATABASE() ' .
+					"AND TABLE_NAME = 'orm_contract_numeric_records' " .
+					"AND DATA_TYPE IN ('float', 'double', 'decimal') " .
+					'ORDER BY ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_ASSOC);
+
+		self::assertSame(
+			[
+				'signed_float' => 'float',
+				'unsigned_float' => 'float unsigned',
+				'signed_double' => 'double',
+				'unsigned_double' => 'double unsigned',
+				'signed_decimal' => 'decimal(24,4)',
+				'unsigned_decimal' => 'decimal(24,4) unsigned',
+				'nullable_decimal' => 'decimal(24,4) unsigned'
+			],
+			array_column(
+				$numeric_columns,
+				'COLUMN_TYPE',
+				'COLUMN_NAME'
+			)
+		);
+
+		foreach ($numeric_columns as $column) {
+			if (
+				str_starts_with(
+					$column['COLUMN_TYPE'],
+					'decimal'
+				)
+			) {
+				self::assertSame(
+					24,
+					(int) $column['NUMERIC_PRECISION']
+				);
+
+				self::assertSame(
+					4,
+					(int) $column['NUMERIC_SCALE']
+				);
+			}
+		}
+
+		$numeric_id_extra = $pdo
+			->query(
+				'SELECT EXTRA FROM information_schema.COLUMNS ' .
+					'WHERE TABLE_SCHEMA = DATABASE() ' .
+					"AND TABLE_NAME = 'orm_contract_numeric_records' " .
+					"AND COLUMN_NAME = 'id'"
+			)
+			->fetchColumn();
+
+		self::assertSame('auto_increment', $numeric_id_extra);
+
 		$keys = $pdo
 			->query(
 				"SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) " .
@@ -1159,6 +1239,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			[
 				'orm_contract_memberships.tenant_id',
 				'orm_contract_memberships.code',
+				'orm_contract_numeric_records.id',
 				'orm_contract_records.id',
 				'orm_contract_timestamps.id',
 				'orm_contract_unsigned_records.id'
@@ -1184,6 +1265,13 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			0,
 			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_unsigned_records`')->fetchColumn()
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo
+				->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')
+				->fetchColumn()
 		);
 	}
 
@@ -1526,6 +1614,603 @@ final class OModelMariaDbContractTest extends TestCase {
 			 * The integration harness must roll it back
 			 * and independently verify the empty table.
 			 */
+		});
+	}
+
+	/**
+	 * Verify native floating-point and decimal introspection,
+	 * generation, persistence and exact numeric comparisons.
+	 */
+	public function testNativeNumericModelRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$signed_default = '-12345678901234567890.1234';
+			$signed_next = '-12345678901234567890.1233';
+
+			$maximum = '99999999999999999999.9999';
+			$previous = '99999999999999999999.9998';
+
+			$precise_double = 1.2345678901234567;
+
+			/*
+		 * Read real MariaDB metadata.
+		 */
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$get_columns = new ReflectionMethod(
+				$task,
+				'getColumns'
+			);
+
+			$columns = $get_columns->invoke(
+				$task,
+				'orm_contract_numeric_records'
+			);
+
+			self::assertIsArray($columns);
+			self::assertCount(10, $columns);
+
+			$get_pk = new ReflectionMethod($task, 'getPK');
+
+			$definition = $get_pk->invoke($task, [
+				'name' => 'orm_contract_numeric_records',
+				'fields' => $columns
+			]);
+
+			self::assertIsArray($definition);
+
+			$fields = array_column(
+				$definition['fields'],
+				null,
+				'name'
+			);
+
+			self::assertSame('OPK', $fields['id']['decorator']);
+
+			self::assertSame(
+				'OField::INT',
+				$fields['id']['type']
+			);
+
+			self::assertTrue($fields['id']['incr']);
+
+			$expected_fields = [
+				'signed_float' => [
+					OField::FLOAT,
+					false,
+					-12.5
+				],
+				'unsigned_float' => [
+					OField::FLOAT,
+					true,
+					12.5
+				],
+				'signed_double' => [
+					OField::DOUBLE,
+					false,
+					-1.25
+				],
+				'unsigned_double' => [
+					OField::DOUBLE,
+					true,
+					1.25
+				],
+				'signed_decimal' => [
+					OField::DECIMAL,
+					false,
+					$signed_default
+				],
+				'unsigned_decimal' => [
+					OField::DECIMAL,
+					true,
+					$maximum
+				],
+				'nullable_decimal' => [
+					OField::DECIMAL,
+					true,
+					null
+				]
+			];
+
+			foreach (
+				$expected_fields
+				as $name => [$type, $unsigned, $default]
+			) {
+				self::assertSame(
+					'OField::' . $type,
+					$fields[$name]['type']
+				);
+
+				self::assertSame(
+					$type === OField::DECIMAL
+						? 'string'
+						: 'float',
+					$fields[$name]['attribute_type']
+				);
+
+				self::assertSame(
+					$unsigned,
+					$fields[$name]['unsigned'] ?? false
+				);
+
+				self::assertSame(
+					$default,
+					$fields[$name]['default'] ?? null
+				);
+
+				self::assertSame(
+					$name === 'nullable_decimal',
+					$fields[$name]['nullable']
+				);
+
+				if ($type === OField::DECIMAL) {
+					self::assertSame(
+						24,
+						$fields[$name]['precision']
+					);
+
+					self::assertSame(
+						4,
+						$fields[$name]['scale']
+					);
+				}
+			}
+
+			/*
+		 * Generate the actual ORM model.
+		 */
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			$config->setDir(
+				'ofw_template',
+				dirname(__DIR__, 3) . '/src/Assets/template/'
+			);
+
+			$short_class_name = 'OrmContractNumericRecords';
+
+			$path = $config->getDir('base') .
+				$short_class_name .
+				'.php';
+
+			self::assertSame(
+				'ok',
+				OBuild::addModelClass([
+					'table_name' => $short_class_name,
+					'class_file' => $path,
+					'fields' => $definition['fields'],
+					'refs' => []
+				])
+			);
+
+			self::assertFileExists($path);
+
+			require_once $path;
+
+			$class_name =
+				'Osumi\\OsumiFramework\\App\\Model\\' .
+				$short_class_name;
+
+			$prototype = new $class_name();
+
+			$schema = $prototype->getModel();
+
+			self::assertSame(
+				'orm_contract_numeric_records',
+				$schema['table_name']
+			);
+
+			foreach (
+				$expected_fields
+				as $name => [$type, $unsigned, $default]
+			) {
+				self::assertSame(
+					$type,
+					$schema['fields'][$name]['type']
+				);
+
+				self::assertSame(
+					$unsigned,
+					$schema['fields'][$name]['unsigned']
+				);
+
+				self::assertSame(
+					$default,
+					$schema['fields'][$name]['default']
+				);
+			}
+
+			$sql = $prototype->toSQL();
+
+			foreach (
+				[
+					'`id` INT NOT NULL AUTO_INCREMENT',
+					'`signed_float` FLOAT NOT NULL DEFAULT -12.5',
+					'`unsigned_float` FLOAT UNSIGNED NOT NULL DEFAULT 12.5',
+					'`signed_double` DOUBLE NOT NULL DEFAULT -1.25',
+					'`unsigned_double` DOUBLE UNSIGNED NOT NULL DEFAULT 1.25',
+					"`signed_decimal` DECIMAL(24,4) NOT NULL DEFAULT {$signed_default}",
+					"`unsigned_decimal` DECIMAL(24,4) UNSIGNED NOT NULL DEFAULT {$maximum}",
+					'`nullable_decimal` DECIMAL(24,4) UNSIGNED'
+				]
+				as $expected_sql
+			) {
+				self::assertStringContainsString(
+					$expected_sql,
+					$sql
+				);
+			}
+
+			/*
+		 * Insert a record using the original database defaults.
+		 */
+			$first = $class_name::create();
+
+			self::assertTrue($first->save());
+
+			self::assertIsInt($first->id);
+
+			$first_id = $first->id;
+
+			$first_found = $class_name::findOneFresh([
+				'id' => $first_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $first_found);
+
+			foreach (
+				$expected_fields
+				as $name => [$type, $unsigned, $default]
+			) {
+				self::assertSame(
+					$default,
+					$first_found->$name
+				);
+			}
+
+			/*
+		 * Insert adjacent decimal values and approximate
+		 * floating-point values under reduced PHP precision.
+		 */
+			$previous_precision = ini_get('precision');
+
+			self::assertIsString($previous_precision);
+
+			ini_set('precision', '6');
+
+			try {
+				$second = $class_name::create([
+					'signed_float' => -0.1,
+					'unsigned_float' => 0.1,
+					'signed_double' => -$precise_double,
+					'unsigned_double' => $precise_double,
+					'signed_decimal' => $signed_next,
+					'unsigned_decimal' => $previous,
+					'nullable_decimal' => '0.0001'
+				]);
+
+				self::assertTrue($second->save());
+			} finally {
+				ini_set('precision', $previous_precision);
+			}
+
+			self::assertIsInt($second->id);
+
+			$second_id = $second->id;
+
+			self::assertNotSame($first_id, $second_id);
+
+			$second_found = $class_name::findOneFresh([
+				'id' => $second_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $second_found);
+
+			self::assertEqualsWithDelta(
+				-0.1,
+				$second_found->signed_float,
+				0.0000001
+			);
+
+			self::assertEqualsWithDelta(
+				0.1,
+				$second_found->unsigned_float,
+				0.0000001
+			);
+
+			self::assertSame(
+				-$precise_double,
+				$second_found->signed_double
+			);
+
+			self::assertSame(
+				$precise_double,
+				$second_found->unsigned_double
+			);
+
+			self::assertSame(
+				$signed_next,
+				$second_found->signed_decimal
+			);
+
+			self::assertSame(
+				$previous,
+				$second_found->unsigned_decimal
+			);
+
+			self::assertSame(
+				'0.0001',
+				$second_found->nullable_decimal
+			);
+
+			/*
+		 * Independently verify the stored values using native SQL.
+		 */
+			$statement = $pdo->prepare(
+				'SELECT signed_float, unsigned_float, ' .
+					'signed_double, unsigned_double, ' .
+					'CAST(signed_decimal AS CHAR) AS signed_decimal, ' .
+					'CAST(unsigned_decimal AS CHAR) AS unsigned_decimal, ' .
+					'CAST(nullable_decimal AS CHAR) AS nullable_decimal ' .
+					'FROM `orm_contract_numeric_records` ' .
+					'WHERE id = :id'
+			);
+
+			$statement->bindValue(
+				':id',
+				$second_id,
+				PDO::PARAM_INT
+			);
+
+			self::assertTrue($statement->execute());
+
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertIsArray($row);
+
+			self::assertEqualsWithDelta(
+				0.1,
+				(float) $row['unsigned_float'],
+				0.0000001
+			);
+
+			self::assertSame(
+				$precise_double,
+				(float) $row['unsigned_double']
+			);
+
+			self::assertSame(
+				$signed_next,
+				$row['signed_decimal']
+			);
+
+			self::assertSame(
+				$previous,
+				$row['unsigned_decimal']
+			);
+
+			self::assertSame(
+				'0.0001',
+				$row['nullable_decimal']
+			);
+
+			/*
+		 * Exact decimal conditions must distinguish adjacent values.
+		 */
+			foreach (
+				[
+					[
+						'unsigned_decimal',
+						$maximum,
+						$first_id
+					],
+					[
+						'unsigned_decimal',
+						$previous,
+						$second_id
+					],
+					[
+						'signed_decimal',
+						$signed_default,
+						$first_id
+					],
+					[
+						'signed_decimal',
+						$signed_next,
+						$second_id
+					]
+				]
+				as [$field, $value, $expected_id]
+			) {
+				$matches = $class_name::where([
+					$field => $value
+				]);
+
+				self::assertCount(1, $matches);
+
+				self::assertSame(
+					$expected_id,
+					$matches[0]->id
+				);
+
+				self::assertSame(
+					1,
+					$class_name::count([
+						$field => $value
+					])
+				);
+			}
+
+			/*
+		 * Verify floating-point conditions with exactly
+		 * representable values.
+		 */
+			self::assertSame(
+				$first_id,
+				$class_name::findOne([
+					'unsigned_float' => 12.5
+				])?->id
+			);
+
+			self::assertSame(
+				$first_id,
+				$class_name::findOne([
+					'unsigned_double' => 1.25
+				])?->id
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'nullable_decimal' => null
+				])
+			);
+
+			self::assertSame(2, $class_name::count());
+
+			self::assertCount(2, $class_name::all());
+
+			/*
+		 * Verify lossless decimal JSON serialization.
+		 */
+			$json = json_decode(
+				$first_found->toJSON(),
+				true,
+				512,
+				JSON_THROW_ON_ERROR
+			);
+
+			self::assertIsArray($json);
+
+			self::assertSame(
+				$maximum,
+				$json['unsigned_decimal']
+			);
+
+			self::assertSame(
+				$signed_default,
+				$json['signed_decimal']
+			);
+
+			self::assertNull($json['nullable_decimal']);
+
+			/*
+		 * Invalid unsigned values must not modify existing rows.
+		 */
+			foreach (
+				[
+					'unsigned_float' => -1.0,
+					'unsigned_double' => -1.0,
+					'unsigned_decimal' => '-0.0001'
+				]
+				as $field => $invalid_value
+			) {
+				$invalid = $class_name::findOneFresh([
+					'id' => $first_id
+				]);
+
+				self::assertInstanceOf(OModel::class, $invalid);
+
+				$original_value = $invalid->$field;
+
+				$invalid->$field = $invalid_value;
+
+				try {
+					$invalid->save();
+
+					self::fail(
+						"Negative unsigned field '{$field}' was accepted."
+					);
+				} catch (UnexpectedValueException $exception) {
+					self::assertStringContainsString(
+						$field,
+						$exception->getMessage()
+					);
+				}
+
+				self::assertSame(
+					$original_value,
+					$class_name::findOneFresh([
+						'id' => $first_id
+					])?->$field
+				);
+			}
+
+			/*
+		 * Update every numeric family.
+		 */
+			$updated_values = [
+				'signed_float' => -2.5,
+				'unsigned_float' => 2.5,
+				'signed_double' => -2.25,
+				'unsigned_double' => 2.25,
+				'signed_decimal' => '-0.0001',
+				'unsigned_decimal' => '0.0001',
+				'nullable_decimal' => '0.0000'
+			];
+
+			foreach ($updated_values as $name => $value) {
+				$first_found->$name = $value;
+			}
+
+			self::assertTrue($first_found->save());
+
+			$updated = $class_name::findOneFresh([
+				'id' => $first_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $updated);
+
+			foreach ($updated_values as $name => $value) {
+				self::assertSame(
+					$value,
+					$updated->$name
+				);
+			}
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'unsigned_decimal' => $maximum
+				])
+			);
+
+			self::assertSame(
+				$previous,
+				$class_name::findOneFresh([
+					'id' => $second_id
+				])?->unsigned_decimal
+			);
+
+			/*
+		 * Delete only the first record.
+		 */
+			self::assertTrue($updated->delete());
+
+			self::assertNull(
+				$class_name::findOneFresh([
+					'id' => $first_id
+				])
+			);
+
+			self::assertSame(
+				$previous,
+				$class_name::findOneFresh([
+					'id' => $second_id
+				])?->unsigned_decimal
+			);
+
+			self::assertSame(1, $class_name::count());
+
+			/*
+		 * Leave the second record in the transaction.
+		 * The integration harness must roll it back
+		 * and verify the empty dedicated schema.
+		 */
 		});
 	}
 }
