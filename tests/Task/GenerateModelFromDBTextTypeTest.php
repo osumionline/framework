@@ -1,0 +1,582 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Osumi\OsumiFramework\Tests\Task;
+
+use ReflectionMethod;
+use RuntimeException;
+use Osumi\OsumiFramework\Core\OConfig;
+use Osumi\OsumiFramework\ORM\OField;
+use Osumi\OsumiFramework\ORM\OModel;
+use Osumi\OsumiFramework\ORM\OTextType;
+use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
+use Osumi\OsumiFramework\Tools\OBuild;
+use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
+use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class GenerateModelFromDBTextTypeTest extends TestCase {
+	private TemporaryProject $project;
+	private SqlContractPDO $pdo;
+	private bool $had_core;
+	private mixed $previous_core;
+
+	protected function setUp(): void {
+		parent::setUp();
+
+		$this->project = new TemporaryProject();
+
+		$this->had_core = array_key_exists('core', $GLOBALS);
+
+		$this->previous_core = $GLOBALS['core'] ?? null;
+
+		$config = new OConfig($this->project->getBasePath());
+
+		$config->setOrmTimestampPrecision(0);
+
+		$config->setDir('ofw_template', dirname(__DIR__, 2) . '/src/Assets/template/');
+
+		$this->pdo = new SqlContractPDO();
+
+		$GLOBALS['core'] = (object) [
+			'config' => $config,
+			'db_container' => new SqlContractConnectionContainer($this->pdo)
+		];
+	}
+
+	protected function tearDown(): void {
+		if ($this->had_core) {
+			$GLOBALS['core'] = $this->previous_core;
+		} else {
+			unset($GLOBALS['core']);
+		}
+
+		$this->project->remove();
+
+		parent::tearDown();
+	}
+
+	/**
+	 * Build synthetic MariaDB column metadata.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function column(
+		string $name,
+		string $data_type,
+		string $column_type,
+		int|string|null $maximum_length = null,
+		?string $default = null,
+		bool $nullable = true,
+		?int $datetime_precision = null
+	): array {
+		return [
+			'COLUMN_NAME' => $name,
+			'COLUMN_COMMENT' => '',
+			'COLUMN_DEFAULT' => $default,
+			'IS_NULLABLE' => $nullable ? 'YES' : 'NO',
+			'DATA_TYPE' => $data_type,
+			'COLUMN_TYPE' => $column_type,
+			'CHARACTER_MAXIMUM_LENGTH' => $maximum_length,
+			'NUMERIC_PRECISION' => null,
+			'NUMERIC_SCALE' => null,
+			'DATETIME_PRECISION' => $datetime_precision,
+			'GENERATION_EXPRESSION' => ''
+		];
+	}
+
+	/**
+	 * Read synthetic column metadata through the actual task.
+	 *
+	 * @param list<array<string, mixed>> $rows
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function readColumns(array $rows): array {
+		$this->pdo->next_rows = $rows;
+
+		$task = new GenerateModelFromDBTask();
+
+		$method = new ReflectionMethod($task, 'getColumns');
+
+		$result = $method->invoke($task, 'generated_db_text_contract_for_test');
+
+		self::assertIsArray($result);
+
+		return $result;
+	}
+
+	/**
+	 * Apply synthetic primary key metadata.
+	 *
+	 * @param list<array<string, mixed>> $fields
+	 * @param list<array{COLUMN_NAME: string, EXTRA: string}> $keys
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function applyPrimaryKeys(array $fields, array $keys): array {
+		$this->pdo->next_rows = $keys;
+
+		$task = new GenerateModelFromDBTask();
+
+		$method = new ReflectionMethod($task, 'getPK');
+
+		$result = $method->invoke($task, [
+			'name' => 'generated_db_text_contract_for_test',
+			'fields' => $fields
+		]);
+
+		self::assertIsArray($result);
+
+		return $result;
+	}
+
+	/**
+	 * Apply synthetic foreign key metadata.
+	 *
+	 * @param list<array<string, mixed>> $models
+	 * @param list<array<string, mixed>> $refs
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function applyReferences(array $models, array $refs): array {
+		$this->pdo->next_rows = $refs;
+
+		$task = new GenerateModelFromDBTask();
+
+		$method = new ReflectionMethod($task, 'getRefs');
+
+		$result = $method->invoke($task, $models);
+
+		self::assertIsArray($result);
+
+		return $result;
+	}
+
+	/**
+	 * Verify metadata-to-PHP-to-SQL generation for textual fields.
+	 */
+	public function testTextualModelRoundTrip(): void {
+		$tiny_default = str_repeat('🚀', 63) . 'abc';
+
+		$medium_default = str_repeat('á', 256);
+
+		$fields = $this->readColumns([
+			$this->column('id', 'CHAR', 'CHAR(4)', maximum_length: '4', nullable: false),
+			$this->column('fixed_text', 'char', 'char(255)', maximum_length: 255, default: "'á🚀'"),
+			$this->column(
+				'variable_text',
+				'varchar',
+				'varchar(4)',
+				maximum_length: '4',
+				default: "'aé🚀ñ'"
+			),
+			$this->column(
+				'tiny_text',
+				'tinytext',
+				'tinytext',
+				maximum_length: '255',
+				default: "'" . $tiny_default . "'"
+			),
+			$this->column(
+				'medium_text',
+				'mediumtext',
+				'mediumtext',
+				maximum_length: '16777215',
+				default: "'" . $medium_default . "'"
+			),
+			$this->column(
+				'long_text',
+				'longtext',
+				'longtext',
+				maximum_length: '4294967295',
+				default: "'O''Reilly 🚀'"
+			),
+			$this->column('empty_text', 'tinytext', 'tinytext', default: "''"),
+			$this->column('null_text', 'mediumtext', 'mediumtext', default: 'NULL'),
+			$this->column('literal_null_text', 'longtext', 'longtext', default: "'NULL'"),
+			$this->column(
+				'legacy_sql_text',
+				'text',
+				'text',
+				maximum_length: '65535',
+				default: "'Legacy'"
+			),
+			$this->column('created_at', 'datetime', 'datetime', datetime_precision: 0),
+			$this->column('updated_at', 'datetime', 'datetime', datetime_precision: 0)
+		]);
+
+		$definition = $this->applyPrimaryKeys($fields, [
+			[
+				'COLUMN_NAME' => 'id',
+				'EXTRA' => ''
+			]
+		]);
+
+		$by_name = array_column($definition['fields'], null, 'name');
+
+		self::assertSame('OPK', $by_name['id']['decorator']);
+
+		self::assertSame('OField::CHAR', $by_name['id']['type']);
+
+		self::assertSame('string', $by_name['id']['attribute_type']);
+
+		self::assertFalse($by_name['id']['incr']);
+
+		self::assertSame(4, $by_name['id']['max']);
+
+		foreach (
+			[
+				'tiny_text',
+				'medium_text',
+				'long_text',
+				'empty_text',
+				'null_text',
+				'literal_null_text',
+				'legacy_sql_text'
+			]
+			as $field
+		) {
+			self::assertArrayNotHasKey('max', $by_name[$field]);
+		}
+
+		self::assertArrayNotHasKey('default', $by_name['null_text']);
+
+		self::assertSame('OField::LONGTEXT', $by_name['legacy_sql_text']['type']);
+
+		$short_class_name = 'GeneratedDbTextContractForTest';
+
+		$path = $this->project->getPath($short_class_name . '.php');
+
+		self::assertSame(
+			'ok',
+			OBuild::addModelClass([
+				'table_name' => $short_class_name,
+				'class_file' => $path,
+				'fields' => $definition['fields'],
+				'refs' => []
+			])
+		);
+
+		self::assertFileExists($path);
+
+		$source = file_get_contents($path);
+
+		self::assertIsString($source);
+
+		self::assertStringNotContainsString('type: OField::TEXT,', $source);
+
+		require_once $path;
+
+		$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
+
+		$model = new $class_name();
+
+		self::assertInstanceOf(OModel::class, $model);
+
+		$schema = $model->getModel()['fields'];
+
+		$expected_types = [
+			'id' => OField::CHAR,
+			'fixed_text' => OField::CHAR,
+			'variable_text' => OField::VARCHAR,
+			'tiny_text' => OField::TINYTEXT,
+			'medium_text' => OField::MEDIUMTEXT,
+			'long_text' => OField::LONGTEXT,
+			'legacy_sql_text' => OField::LONGTEXT
+		];
+
+		foreach ($expected_types as $field => $type) {
+			self::assertSame($type, $schema[$field]['type']);
+		}
+
+		$expected_defaults = [
+			'fixed_text' => 'á🚀',
+			'variable_text' => 'aé🚀ñ',
+			'tiny_text' => $tiny_default,
+			'medium_text' => $medium_default,
+			'long_text' => "O'Reilly 🚀",
+			'empty_text' => '',
+			'null_text' => null,
+			'literal_null_text' => 'NULL',
+			'legacy_sql_text' => 'Legacy'
+		];
+
+		foreach ($expected_defaults as $field => $default) {
+			self::assertSame($default, $schema[$field]['default']);
+		}
+
+		self::assertSame(255, $schema['tiny_text']['max']);
+
+		self::assertSame(16777215, $schema['medium_text']['max']);
+
+		self::assertSame(
+			OTextType::getMaximumByteLength(OField::LONGTEXT),
+			$schema['long_text']['max']
+		);
+
+		$sql = $model->toSQL();
+
+		$expected_sql = [
+			'`id` CHAR(4) COLLATE utf8mb4_unicode_ci NOT NULL',
+			'`fixed_text` CHAR(255)',
+			'`variable_text` VARCHAR(4)',
+			'`tiny_text` TINYTEXT COLLATE utf8mb4_unicode_ci',
+			'`medium_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci',
+			"`long_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'O''Reilly 🚀'",
+			"`empty_text` TINYTEXT COLLATE utf8mb4_unicode_ci DEFAULT ''",
+			"`literal_null_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'NULL'",
+			'`legacy_sql_text` LONGTEXT',
+			'PRIMARY KEY (`id`)'
+		];
+
+		foreach ($expected_sql as $sql_definition) {
+			self::assertStringContainsString($sql_definition, $sql);
+		}
+
+		self::assertStringNotContainsString('AUTO_INCREMENT', $sql);
+
+		$record = $class_name::from([
+			'id' => 'á🚀'
+		]);
+
+		self::assertSame('á🚀', $record->id);
+	}
+
+	/**
+	 * @return array<string, array{
+	 *     string,
+	 *     string,
+	 *     int|string|null,
+	 *     ?string,
+	 *     string
+	 * }>
+	 */
+	public static function invalidColumnProvider(): array {
+		return [
+			'CHAR missing length' => ['char', 'char(4)', null, null, 'valid maximum length'],
+			'CHAR zero length' => ['char', 'char(0)', 0, null, 'valid maximum length'],
+			'CHAR excessive length' => [
+				'char',
+				'char(256)',
+				256,
+				null,
+				'maximum length greater than 255'
+			],
+			'CHAR malformed length' => ['char', 'char(4)', '4abc', null, 'valid maximum length'],
+			'VARCHAR missing length' => ['varchar', 'varchar(4)', null, null, 'valid maximum length'],
+			'VARCHAR invalid numeric length' => [
+				'varchar',
+				'varchar(4)',
+				'99999999999999999999999',
+				null,
+				'valid maximum length'
+			],
+			'CHAR inconsistent metadata' => [
+				'char',
+				'char(5)',
+				4,
+				null,
+				'unsupported textual column definition'
+			],
+			'compressed LONGTEXT' => [
+				'longtext',
+				'longtext compressed',
+				null,
+				null,
+				'unsupported textual column definition'
+			],
+			'CHAR default overflow' => ['char', 'char(2)', 2, "'🚀áé'", 'longer than 2 characters'],
+			'VARCHAR default overflow' => [
+				'varchar',
+				'varchar(2)',
+				2,
+				"'🚀áé'",
+				'longer than 2 characters'
+			],
+			'TINYTEXT default overflow' => [
+				'tinytext',
+				'tinytext',
+				null,
+				"'" . str_repeat('🚀', 64) . "'",
+				'longer than 255 bytes'
+			],
+			'MEDIUMTEXT invalid UTF-8' => ['mediumtext', 'mediumtext', null, "'\xC3\x28'", 'valid UTF-8'],
+			'LONGTEXT SQL expression' => [
+				'longtext',
+				'longtext',
+				null,
+				'uuid()',
+				'cannot be represented as an ORM default value'
+			],
+			'LONGTEXT quoted expression' => [
+				'longtext',
+				'longtext',
+				null,
+				"'one' || 'two'",
+				'cannot be represented as an ORM default value'
+			],
+			'TINYTEXT invalid literal' => [
+				'tinytext',
+				'tinytext',
+				null,
+				"'one'two'",
+				'cannot be represented as an ORM default value'
+			]
+		];
+	}
+
+	/**
+	 * Verify rejection of unsupported or inconsistent text metadata.
+	 */
+	#[DataProvider('invalidColumnProvider')]
+	public function testInvalidColumnMetadataIsRejected(
+		string $data_type,
+		string $column_type,
+		int|string|null $maximum_length,
+		?string $default,
+		string $message
+	): void {
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage($message);
+
+		$this->readColumns([
+			$this->column(
+				'value',
+				$data_type,
+				$column_type,
+				maximum_length: $maximum_length,
+				default: $default
+			)
+		]);
+	}
+
+	/**
+	 * @return array<string, array{
+	 *     string,
+	 *     string,
+	 *     ?int,
+	 *     string,
+	 *     string
+	 * }>
+	 */
+	public static function invalidPrimaryKeyProvider(): array {
+		return [
+			'TINYTEXT' => ['tinytext', 'tinytext', null, '', 'cannot use OField::TINYTEXT'],
+			'MEDIUMTEXT' => ['mediumtext', 'mediumtext', null, '', 'cannot use OField::MEDIUMTEXT'],
+			'LONGTEXT' => ['longtext', 'longtext', null, '', 'cannot use OField::LONGTEXT'],
+			'CHAR auto-increment' => [
+				'char',
+				'char(4)',
+				4,
+				'auto_increment',
+				'must use an integer ORM field type'
+			]
+		];
+	}
+
+	#[DataProvider('invalidPrimaryKeyProvider')]
+	public function testInvalidTextualPrimaryKeysAreRejected(
+		string $data_type,
+		string $column_type,
+		?int $maximum_length,
+		string $extra,
+		string $message
+	): void {
+		$fields = $this->readColumns([
+			$this->column(
+				'id',
+				$data_type,
+				$column_type,
+				maximum_length: $maximum_length,
+				nullable: false
+			)
+		]);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage($message);
+
+		$this->applyPrimaryKeys($fields, [
+			[
+				'COLUMN_NAME' => 'id',
+				'EXTRA' => $extra
+			]
+		]);
+	}
+
+	/**
+	 * @return array<string, array{string}>
+	 */
+	public static function byteLimitedTypeProvider(): array {
+		return [
+			'TINYTEXT' => ['tinytext'],
+			'MEDIUMTEXT' => ['mediumtext'],
+			'LONGTEXT' => ['longtext']
+		];
+	}
+
+	#[DataProvider('byteLimitedTypeProvider')]
+	public function testByteLimitedForeignKeysAreRejected(string $type): void {
+		$fields = $this->readColumns([$this->column('parent_id', $type, $type)]);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage("Foreign key field 'parent_id'");
+
+		$this->applyReferences(
+			[
+				[
+					'name' => 'child_records',
+					'fields' => $fields
+				]
+			],
+			[
+				[
+					'TABLE_NAME' => 'child_records',
+					'COLUMN_NAME' => 'parent_id',
+					'REFERENCED_TABLE_NAME' => 'parent_records',
+					'REFERENCED_COLUMN_NAME' => 'id'
+				]
+			]
+		);
+	}
+
+	/**
+	 * Verify that canonical CHAR fields retain valid references.
+	 */
+	public function testCharForeignKeyIsPreserved(): void {
+		$fields = $this->readColumns([
+			$this->column('parent_id', 'char', 'char(4)', maximum_length: 4)
+		]);
+
+		$models = $this->applyReferences(
+			[
+				[
+					'name' => 'child_records',
+					'fields' => $fields
+				]
+			],
+			[
+				[
+					'TABLE_NAME' => 'child_records',
+					'COLUMN_NAME' => 'parent_id',
+					'REFERENCED_TABLE_NAME' => 'parent_records',
+					'REFERENCED_COLUMN_NAME' => 'id'
+				]
+			]
+		);
+
+		$field = $models[0]['fields'][0];
+
+		self::assertSame('OField::CHAR', $field['type']);
+
+		self::assertSame(4, $field['max']);
+
+		self::assertSame('parent_records.id', $field['ref']);
+	}
+}

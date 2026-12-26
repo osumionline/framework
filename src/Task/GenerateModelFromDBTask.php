@@ -12,6 +12,7 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OIntegerType;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 use Osumi\OsumiFramework\ORM\OFloatType;
+use Osumi\OsumiFramework\ORM\OTextType;
 
 /**
  * Generates all model files from a database connection
@@ -49,6 +50,35 @@ class GenerateModelFromDBTask extends OTask {
 		}
 
 		return $ret;
+	}
+
+	/**
+	 * Determine whether a column default is a single quoted SQL literal.
+	 *
+	 * Escaped apostrophes are represented by doubled single quotes.
+	 *
+	 * @param string $value Raw MariaDB COLUMN_DEFAULT metadata.
+	 *
+	 * @return bool Whether the value is a single quoted literal.
+	 */
+	private function isQuotedColumnDefault(string $value): bool {
+		$last = strlen($value) - 1;
+
+		if ($last < 1 || $value[0] !== "'" || $value[$last] !== "'") {
+			return false;
+		}
+
+		$offset = 1;
+
+		while (($quote = strpos($value, "'", $offset)) !== false && $quote < $last) {
+			if ($quote + 1 >= $last || $value[$quote + 1] !== "'") {
+				return false;
+			}
+
+			$offset = $quote + 2;
+		}
+
+		return true;
 	}
 
 	/**
@@ -101,9 +131,7 @@ class GenerateModelFromDBTask extends OTask {
 			return null;
 		}
 
-		$length = strlen($column_default);
-
-		$is_quoted = $length >= 2 && $column_default[0] === "'" && $column_default[$length - 1] === "'";
+		$is_quoted = $this->isQuotedColumnDefault($column_default);
 
 		$value = $column_default;
 
@@ -113,16 +141,13 @@ class GenerateModelFromDBTask extends OTask {
 			$value = str_replace("''", "'", $value);
 		}
 
-		$orm_type = $field_type !== null &&
-			str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+		$orm_type =
+			$field_type !== null && str_starts_with($field_type, 'OField::')
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
-			if (
-				$orm_type === null ||
-				!OField::supportsUnsigned($orm_type)
-			) {
+			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
 				throw new \RuntimeException(
 					"Could not determine unsigned ORM type for field '{$field_name}'."
 				);
@@ -130,20 +155,9 @@ class GenerateModelFromDBTask extends OTask {
 
 			if (OIntegerType::supportsUnsigned($orm_type)) {
 				try {
-					return OIntegerType::normalizeUnsignedValue(
-						$field_name,
-						$orm_type,
-						$value
-					);
-				} catch (
-					\InvalidArgumentException |
-					\UnexpectedValueException $exception
-				) {
-					throw new \RuntimeException(
-						$exception->getMessage(),
-						0,
-						$exception
-					);
+					return OIntegerType::normalizeUnsignedValue($field_name, $orm_type, $value);
+				} catch (\InvalidArgumentException | \UnexpectedValueException $exception) {
+					throw new \RuntimeException($exception->getMessage(), 0, $exception);
 				}
 			}
 		}
@@ -171,16 +185,9 @@ class GenerateModelFromDBTask extends OTask {
 		if ($orm_type === OField::DECIMAL) {
 			$matches = [];
 
-			if (
-				preg_match(
-					'/^([+-]?)(\d+)(?:\.(\d+))?$/D',
-					$value,
-					$matches
-				) !== 1
-			) {
+			if (preg_match('/^([+-]?)(\d+)(?:\.(\d+))?$/D', $value, $matches) !== 1) {
 				throw new \RuntimeException(
-					"SQL default '{$column_default}' " .
-						"for DECIMAL field '{$field_name}' is invalid."
+					"SQL default '{$column_default}' " . "for DECIMAL field '{$field_name}' is invalid."
 				);
 			}
 
@@ -193,8 +200,7 @@ class GenerateModelFromDBTask extends OTask {
 			if ($precision !== null && $scale !== null) {
 				if (strlen($fractional_part) > $scale) {
 					throw new \RuntimeException(
-						"DECIMAL default for field '{$field_name}' " .
-							"exceeds scale {$scale}."
+						"DECIMAL default for field '{$field_name}' " . "exceeds scale {$scale}."
 					);
 				}
 
@@ -206,14 +212,12 @@ class GenerateModelFromDBTask extends OTask {
 				}
 			}
 
-			$is_zero = $integer_part === ''
-				&& trim($fractional_part, '0') === '';
+			$is_zero = $integer_part === '' && trim($fractional_part, '0') === '';
 
 			if ($unsigned && $sign === '-') {
 				if (!$is_zero) {
 					throw new \RuntimeException(
-						"Value for field '{$field_name}' " .
-							'must be non-negative for unsigned DECIMAL.'
+						"Value for field '{$field_name}' " . 'must be non-negative for unsigned DECIMAL.'
 					);
 				}
 
@@ -266,15 +270,8 @@ class GenerateModelFromDBTask extends OTask {
 						$value,
 						$unsigned
 					);
-				} catch (
-					\InvalidArgumentException |
-					\UnexpectedValueException $exception
-				) {
-					throw new \RuntimeException(
-						$exception->getMessage(),
-						0,
-						$exception
-					);
+				} catch (\InvalidArgumentException | \UnexpectedValueException $exception) {
+					throw new \RuntimeException($exception->getMessage(), 0, $exception);
 				}
 
 			case 'bool':
@@ -359,10 +356,25 @@ class GenerateModelFromDBTask extends OTask {
 
 		switch ($data_type) {
 			case 'text':
+			case 'tinytext':
+			case 'mediumtext':
 			case 'longtext':
+				if ($column_type !== $data_type) {
+					throw new \RuntimeException(
+						"Database column '{$field_name}' uses an unsupported " .
+							"textual column definition '{$column_type}'."
+					);
+				}
+
+				/*
+				 * SQL TEXT retains its historical LONGTEXT mapping until
+				 * the legacy OField::TEXT naming migration is completed.
+				 *
+				 * This compatibility mapping is not a faithful SQL round-trip.
+				 */
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::LONGTEXT',
+					'type' => 'OField::' . ($data_type === 'text' ? OField::LONGTEXT : $orm_type),
 					'attribute_type' => 'string'
 				];
 
@@ -374,21 +386,31 @@ class GenerateModelFromDBTask extends OTask {
 					);
 				}
 
+				if ($data_type === 'char' && $character_maximum_length > OTextType::CHAR_MAX_LENGTH) {
+					throw new \RuntimeException(
+						"CHAR field '{$field_name}' cannot define a maximum length greater than " .
+							OTextType::CHAR_MAX_LENGTH .
+							'.'
+					);
+				}
+
+				if ($column_type !== "{$data_type}({$character_maximum_length})") {
+					throw new \RuntimeException(
+						"Database column '{$field_name}' uses an unsupported " .
+							"textual column definition '{$column_type}'."
+					);
+				}
+
 				return [
 					'decorator' => 'OField',
-					'type' => 'OField::VARCHAR',
+					'type' => 'OField::' . $orm_type,
 					'attribute_type' => 'string',
 					'max' => $character_maximum_length
 				];
 
 			case 'float':
 			case 'double':
-				if (
-					preg_match(
-						'/^' . $data_type . '(?:\s+(?:signed|unsigned))?$/D',
-						$column_type
-					) !== 1
-				) {
+				if (preg_match('/^' . $data_type . '(?:\s+(?:signed|unsigned))?$/D', $column_type) !== 1) {
 					throw new \RuntimeException(
 						"Database column '{$field_name}' uses an unsupported " .
 							"floating-point column definition '{$column_type}'."
@@ -399,7 +421,7 @@ class GenerateModelFromDBTask extends OTask {
 					'decorator' => 'OField',
 					'type' => 'OField::' . $orm_type,
 					'attribute_type' => 'float',
-					...($unsigned ? ['unsigned' => true] : [])
+					...$unsigned ? ['unsigned' => true] : []
 				];
 
 			case 'decimal':
@@ -435,7 +457,7 @@ class GenerateModelFromDBTask extends OTask {
 					'attribute_type' => 'string',
 					'precision' => $numeric_precision,
 					'scale' => $numeric_scale,
-					...($unsigned ? ['unsigned' => true] : [])
+					...$unsigned ? ['unsigned' => true] : []
 				];
 
 			case 'date':
@@ -524,6 +546,22 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Validate an introspected textual field against the ORM generation contract.
+	 *
+	 * @param array<string, mixed> $field Introspected field definition.
+	 *
+	 * @return void
+	 * @throws \RuntimeException If the field cannot be represented by the ORM.
+	 */
+	private function validateTextFieldDefinition(array $field): void {
+		try {
+			OBuild::validateTextFieldDefinition($field);
+		} catch (\InvalidArgumentException $exception) {
+			throw new \RuntimeException($exception->getMessage(), 0, $exception);
+		}
+	}
+
+	/**
 	 * Get the column definitions for a database table.
 	 *
 	 * @param string $table_name Table name.
@@ -594,11 +632,29 @@ class GenerateModelFromDBTask extends OTask {
 				'comment' => (string) $res['COLUMN_COMMENT']
 			];
 
+			$data_type = strtolower((string) $res['DATA_TYPE']);
+
+			$character_maximum_length = null;
+
+			if (in_array($data_type, ['char', 'varchar'], true)) {
+				$raw_length = $res['CHARACTER_MAXIMUM_LENGTH'] ?? null;
+
+				if (is_int($raw_length)) {
+					$character_maximum_length = $raw_length;
+				} elseif (is_string($raw_length) && preg_match('/^[0-9]+$/D', $raw_length) === 1) {
+					$parsed_length = filter_var($raw_length, FILTER_VALIDATE_INT);
+
+					if (is_int($parsed_length)) {
+						$character_maximum_length = $parsed_length;
+					}
+				}
+			}
+
 			$type_definition = $this->getColumnTypeDefinition(
 				$field_name,
-				(string) $res['DATA_TYPE'],
+				$data_type,
 				(string) $res['COLUMN_TYPE'],
-				$res['CHARACTER_MAXIMUM_LENGTH'] === null ? null : (int) $res['CHARACTER_MAXIMUM_LENGTH'],
+				$character_maximum_length,
 				$res['NUMERIC_PRECISION'] === null ? null : (int) $res['NUMERIC_PRECISION'],
 				$res['NUMERIC_SCALE'] === null ? null : (int) $res['NUMERIC_SCALE'],
 				$res['DATETIME_PRECISION'] ?? null
@@ -645,6 +701,8 @@ class GenerateModelFromDBTask extends OTask {
 			if ($default !== null) {
 				$field['default'] = $default;
 			}
+
+			$this->validateTextFieldDefinition($field);
 
 			$ret[] = $field;
 		}
@@ -777,6 +835,8 @@ class GenerateModelFromDBTask extends OTask {
 
 				unset($field['visible']);
 
+				$this->validateTextFieldDefinition($field);
+
 				break;
 			}
 
@@ -866,6 +926,8 @@ class GenerateModelFromDBTask extends OTask {
 						if ($models[$i]['fields'][$j]['name'] === $ref['COLUMN_NAME']) {
 							$models[$i]['fields'][$j]['ref'] =
 								$ref['REFERENCED_TABLE_NAME'] . '.' . $ref['REFERENCED_COLUMN_NAME'];
+
+							$this->validateTextFieldDefinition($models[$i]['fields'][$j]);
 						}
 					}
 				}
