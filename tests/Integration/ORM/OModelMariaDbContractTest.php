@@ -997,6 +997,11 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(
 				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_text_records`')->fetchColumn()
+			);
+
+			self::assertSame(
+				0,
 				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_unsigned_records`')->fetchColumn()
 			);
 
@@ -1070,6 +1075,10 @@ final class OModelMariaDbContractTest extends TestCase {
 					'ENGINE' => 'InnoDB'
 				],
 				[
+					'TABLE_NAME' => 'orm_contract_text_records',
+					'ENGINE' => 'InnoDB'
+				],
+				[
 					'TABLE_NAME' => 'orm_contract_timestamps',
 					'ENGINE' => 'InnoDB'
 				],
@@ -1084,7 +1093,11 @@ final class OModelMariaDbContractTest extends TestCase {
 		$columns = $pdo
 			->query(
 				"SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME, ':', DATA_TYPE, ':', " .
-					"IS_NULLABLE, ':', COALESCE(DATETIME_PRECISION, CHARACTER_MAXIMUM_LENGTH, -1)) " .
+					"IS_NULLABLE, ':', CASE " .
+					"WHEN TABLE_NAME = 'orm_contract_text_records' " .
+					"AND DATA_TYPE IN ('tinytext', 'mediumtext', 'longtext') THEN -1 " .
+					'ELSE COALESCE(DATETIME_PRECISION, CHARACTER_MAXIMUM_LENGTH, -1) ' .
+					'END) ' .
 					'FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ' .
 					'ORDER BY TABLE_NAME, ORDINAL_POSITION'
 			)
@@ -1111,6 +1124,14 @@ final class OModelMariaDbContractTest extends TestCase {
 				'orm_contract_records.label:varchar:NO:64',
 				'orm_contract_records.created_at:datetime:NO:3',
 				'orm_contract_records.updated_at:datetime:NO:3',
+				'orm_contract_text_records.code:char:NO:4',
+				'orm_contract_text_records.fixed_value:char:NO:4',
+				'orm_contract_text_records.varchar_value:varchar:NO:4',
+				'orm_contract_text_records.tiny_value:tinytext:NO:-1',
+				'orm_contract_text_records.medium_value:mediumtext:NO:-1',
+				'orm_contract_text_records.long_value:longtext:YES:-1',
+				'orm_contract_text_records.created_at:datetime:NO:3',
+				'orm_contract_text_records.updated_at:datetime:NO:3',
 				'orm_contract_timestamps.id:int:NO:-1',
 				'orm_contract_timestamps.label:varchar:NO:64',
 				'orm_contract_timestamps.occurred_at:datetime:YES:6',
@@ -1226,6 +1247,33 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame('auto_increment', $numeric_id_extra);
 
+		$text_columns = $pdo
+			->query(
+				'SELECT COLUMN_NAME, CHARACTER_SET_NAME ' .
+					'FROM information_schema.COLUMNS ' .
+					'WHERE TABLE_SCHEMA = DATABASE() ' .
+					"AND TABLE_NAME = 'orm_contract_text_records' " .
+					'AND CHARACTER_SET_NAME IS NOT NULL ' .
+					'ORDER BY ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_ASSOC);
+
+		self::assertSame(
+			[
+				'code' => 'utf8mb4',
+				'fixed_value' => 'utf8mb4',
+				'varchar_value' => 'utf8mb4',
+				'tiny_value' => 'utf8mb4',
+				'medium_value' => 'utf8mb4',
+				'long_value' => 'utf8mb4'
+			],
+			array_column(
+				$text_columns,
+				'CHARACTER_SET_NAME',
+				'COLUMN_NAME'
+			)
+		);
+
 		$keys = $pdo
 			->query(
 				"SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) " .
@@ -1241,6 +1289,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				'orm_contract_memberships.code',
 				'orm_contract_numeric_records.id',
 				'orm_contract_records.id',
+				'orm_contract_text_records.code',
 				'orm_contract_timestamps.id',
 				'orm_contract_unsigned_records.id'
 			],
@@ -1260,6 +1309,11 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			0,
 			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_timestamps`')->fetchColumn()
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_text_records`')->fetchColumn()
 		);
 
 		self::assertSame(
@@ -2211,6 +2265,89 @@ final class OModelMariaDbContractTest extends TestCase {
 		 * The integration harness must roll it back
 		 * and verify the empty dedicated schema.
 		 */
+		});
+	}
+
+	/**
+	 * Verify the native textual fixture and its physical default values.
+	 *
+	 * The record is inserted directly through PDO so that MariaDB applies
+	 * its own defaults independently of ORM normalization and generation.
+	 *
+	 * The authorized integration harness rolls back the inserted record.
+	 */
+	public function testNativeTextFixtureDefaults(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+
+			self::assertIsString($sql_mode);
+
+			self::assertNotEmpty(
+				array_intersect(
+					['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'],
+					explode(',', $sql_mode)
+				),
+				'Native textual acceptance requires strict MariaDB SQL mode.'
+			);
+
+			$code = 'Ké雪🚀';
+
+			$statement = $pdo->prepare(
+				'INSERT INTO `orm_contract_text_records` ' .
+					'(`code`, `created_at`, `updated_at`) ' .
+					'VALUES (:code, :created_at, :updated_at)'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					'code' => $code,
+					'created_at' => '2026-01-01 00:00:00.000',
+					'updated_at' => '2026-01-01 00:00:00.000'
+				])
+			);
+
+			$statement = $pdo->prepare(
+				'SELECT `code`, `fixed_value`, `varchar_value`, ' .
+					'`tiny_value`, `medium_value`, `long_value` ' .
+					'FROM `orm_contract_text_records` ' .
+					'WHERE `code` = :code'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					'code' => $code
+				])
+			);
+
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertIsArray($row);
+
+			self::assertSame(
+				[
+					'code' => $code,
+					'fixed_value' => 'é雪🚀x',
+					'varchar_value' => 'NULL',
+					'tiny_value' => "O'Brien",
+					'medium_value' => 'C:\\tmp\\file',
+					'long_value' => null
+				],
+				$row
+			);
+
+			self::assertSame(10, strlen($row['fixed_value']));
+
+			self::assertSame(
+				4,
+				preg_match_all('/./us', $row['fixed_value'])
+			);
+
+			self::assertSame(
+				1,
+				(int) $pdo
+					->query('SELECT COUNT(*) FROM `orm_contract_text_records`')
+					->fetchColumn()
+			);
 		});
 	}
 }
