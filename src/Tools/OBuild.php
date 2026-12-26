@@ -13,6 +13,7 @@ use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OFloatType;
+use Osumi\OsumiFramework\ORM\OTextType;
 
 /**
  * OBuild - Utility class with tools to build framework components
@@ -419,7 +420,14 @@ class OBuild {
 			return 'component-folder-cant-create';
 		}
 
-		$text_fields = [OField::VARCHAR, OField::TEXT, OField::LONGTEXT];
+		$text_fields = [
+			OField::CHAR,
+			OField::VARCHAR,
+			OField::TEXT,
+			OField::TINYTEXT,
+			OField::MEDIUMTEXT,
+			OField::LONGTEXT
+		];
 		$number_fields = [
 			OField::TINYINT,
 			OField::SMALLINT,
@@ -481,16 +489,10 @@ class OBuild {
 
 			if (
 				$field['type'] === OField::DECIMAL ||
-				(
-					$field['type'] === OField::BIGINT &&
-					($field['unsigned'] ?? false)
-				)
+				($field['type'] === OField::BIGINT && ($field['unsigned'] ?? false)) ||
+				(OTextType::isCharacterType($field['type']) && ($field['primary'] ?? false))
 			) {
-				$str_fields .= '{{ ' .
-					$values['model_name_lower'] .
-					'.' .
-					$field_name .
-					' | plain }}';
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | plain }}';
 			} elseif (array_key_exists('primary', $field) && $field['primary'] === true) {
 				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' }}';
 			} elseif ($field['type'] === OField::BOOL) {
@@ -621,6 +623,125 @@ class OBuild {
 	}
 
 	/**
+	 * Validate a canonical textual field definition before model generation.
+	 *
+	 * Legacy TEXT is deliberately excluded from this contract.
+	 *
+	 * @param array<string, mixed> $field Field definition.
+	 *
+	 * @return void
+	 * @throws \InvalidArgumentException If the definition is invalid.
+	 */
+	public static function validateTextFieldDefinition(array $field): void {
+		$field_type = $field['type'] ?? null;
+
+		if (
+			$field_type === null &&
+			$field['decorator'] === 'OField' &&
+			($field['attribute_type'] ?? null) === 'string'
+		) {
+			$field_type = 'OField::VARCHAR';
+		}
+
+		$type = match ($field_type) {
+			'OField::CHAR' => OField::CHAR,
+			'OField::VARCHAR' => OField::VARCHAR,
+			'OField::TINYTEXT' => OField::TINYTEXT,
+			'OField::MEDIUMTEXT' => OField::MEDIUMTEXT,
+			'OField::LONGTEXT' => OField::LONGTEXT,
+			default => null
+		};
+
+		if ($type === null) {
+			return;
+		}
+
+		$field_name = $field['name'];
+
+		$is_primary = $field['decorator'] === 'OPK';
+
+		$is_byte_limited = OTextType::isByteLimitedType($type);
+
+		if ($is_primary && $is_byte_limited) {
+			throw new \InvalidArgumentException(
+				"Primary key field '{$field_name}' cannot use OField::{$type}."
+			);
+		}
+
+		if ($is_primary && ($field['incr'] ?? true)) {
+			throw new \InvalidArgumentException(
+				"Auto-increment primary key '{$field_name}' " . 'must use an integer ORM field type.'
+			);
+		}
+
+		if ($is_byte_limited && ($field['ref'] ?? '') !== '') {
+			throw new \InvalidArgumentException(
+				"Foreign key field '{$field_name}' cannot use OField::{$type}."
+			);
+		}
+
+		if ($field['unsigned'] ?? false) {
+			throw new \InvalidArgumentException(
+				"ORM field '{$field_name}' of type '{$type}' " . 'does not support UNSIGNED.'
+			);
+		}
+
+		if (!$is_primary && !array_key_exists('attribute_type', $field)) {
+			throw new \InvalidArgumentException("Field '{$field_name}' must define an attribute type.");
+		}
+
+		if (array_key_exists('attribute_type', $field) && $field['attribute_type'] !== 'string') {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' type '{$field_type}' is incompatible with PHP attribute type."
+			);
+		}
+
+		$max = array_key_exists('max', $field) ? $field['max'] : 50;
+
+		if (!is_int($max) || $max <= 0) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'max' must be a positive integer."
+			);
+		}
+
+		if ($type === OField::CHAR && $max > OTextType::CHAR_MAX_LENGTH) {
+			throw new \InvalidArgumentException(
+				"CHAR field '{$field_name}' cannot define a maximum length greater than " .
+					OTextType::CHAR_MAX_LENGTH .
+					'.'
+			);
+		}
+
+		if (!isset($field['default'])) {
+			return;
+		}
+
+		$default = $field['default'];
+
+		if ($default === OField::CURRENT_TIMESTAMP) {
+			throw new \InvalidArgumentException(
+				"CURRENT_TIMESTAMP default can only be used with DATETIME field '{$field_name}'."
+			);
+		}
+
+		if (!is_string($default)) {
+			throw new \InvalidArgumentException(
+				"{$type} field '{$field_name}' default value must be a string."
+			);
+		}
+
+		try {
+			if ($is_byte_limited) {
+				OTextType::normalizeByteLimitedValue($field_name, $type, $default);
+			} else {
+				OTextType::normalizeCharacterValue($field_name, $type, $default, $max);
+			}
+		} catch (\UnexpectedValueException $exception) {
+			throw new \InvalidArgumentException($exception->getMessage(), 0, $exception);
+		}
+	}
+
+	/**
 	 * Create a model class.
 	 *
 	 * @param array{
@@ -670,6 +791,19 @@ class OBuild {
 
 		// Add fields and check validations
 		foreach ($values['fields'] as $field) {
+			self::validateTextFieldDefinition($field);
+
+			if (
+				in_array(
+					$field['type'] ?? null,
+					['OField::TINYTEXT', 'OField::MEDIUMTEXT', 'OField::LONGTEXT'],
+					true
+				)
+			) {
+				// Native text types use intrinsic byte limits.
+				unset($field['max']);
+			}
+
 			if ($field['decorator'] === 'OPK' && ($field['type'] ?? null) === 'OField::DECIMAL') {
 				throw new \InvalidArgumentException(
 					"Primary key field '{$field['name']}' cannot use OField::DECIMAL."
@@ -701,21 +835,20 @@ class OBuild {
 					'OField::MEDIUMINT',
 					'OField::INT',
 					'OField::NUMBER'
-					=> 'int',
+						=> 'int',
 
 					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
-					'OField::FLOAT',
-					'OField::DOUBLE' => 'float',
+					'OField::FLOAT', 'OField::DOUBLE' => 'float',
 
 					'OField::BOOL' => 'bool',
 
+					'OField::CHAR',
 					'OField::VARCHAR',
 					'OField::TEXT',
-					'OField::LONGTEXT',
 					'OField::DATE',
 					'OField::DATETIME'
-					=> 'string',
+						=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -748,10 +881,7 @@ class OBuild {
 
 						if ($value === 0.0 && fdiv(1.0, $value) === -INF) {
 							$field_value = '-0.0';
-						} elseif (
-							!str_contains($field_value, '.') &&
-							strpbrk($field_value, 'eE') === false
-						) {
+						} elseif (!str_contains($field_value, '.') && strpbrk($field_value, 'eE') === false) {
 							$field_value .= '.0';
 						}
 					} else {

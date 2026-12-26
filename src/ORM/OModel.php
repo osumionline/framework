@@ -371,24 +371,20 @@ abstract class OModel {
 				break;
 
 			case OField::TINYTEXT:
-case OField::MEDIUMTEXT:
-case OField::LONGTEXT:
-    return OTextType::normalizeByteLimitedValue(
-        $field_name,
-        $field_type,
-        $value
-    );
+			case OField::MEDIUMTEXT:
+			case OField::LONGTEXT:
+				return OTextType::normalizeByteLimitedValue($field_name, $field_type, $value);
 
-case OField::CHAR:
-case OField::VARCHAR:
-case OField::TEXT:
-case OField::DATE:
-case OField::DATETIME:
-    if (is_string($value)) {
-        return $value;
-    }
+			case OField::CHAR:
+			case OField::VARCHAR:
+			case OField::TEXT:
+			case OField::DATE:
+			case OField::DATETIME:
+				if (is_string($value)) {
+					return $value;
+				}
 
-    break;
+				break;
 
 			default:
 				throw new \UnexpectedValueException(
@@ -512,16 +508,8 @@ case OField::DATETIME:
 	): string|int|float|bool|null {
 		$field = $schema['fields'][$field_name];
 
-		if (
-			$value !== null &&
-			OTextType::isCharacterType($field['type'])
-		) {
-			return OTextType::normalizeCharacterValue(
-				$field_name,
-				$field['type'],
-				$value,
-				$field['max']
-			);
+		if ($value !== null && OTextType::isCharacterType($field['type'])) {
+			return OTextType::normalizeCharacterValue($field_name, $field['type'], $value, $field['max']);
 		}
 
 		if ($field['unsigned'] && $value !== null) {
@@ -629,45 +617,30 @@ case OField::DATETIME:
 				);
 			}
 
-			    if ($type === OField::DECIMAL) {
-        throw new Exception("Primary key field '{$field_name}' cannot use OField::DECIMAL.");
-    }
+			if ($type === OField::DECIMAL) {
+				throw new Exception("Primary key field '{$field_name}' cannot use OField::DECIMAL.");
+			}
 
-    if (OTextType::isByteLimitedType($type)) {
-        throw new Exception(
-            "Primary key field '{$field_name}' cannot use OField::{$type}."
-        );
-    }
-}
+			if (OTextType::isByteLimitedType($type)) {
+				throw new Exception("Primary key field '{$field_name}' cannot use OField::{$type}.");
+			}
+		}
 
-if (
-    OTextType::isByteLimitedType($type) &&
-    $field->ref !== ''
-) {
-    throw new Exception(
-        "Foreign key field '{$field_name}' cannot use OField::{$type}."
-    );
-}
+		if (OTextType::isByteLimitedType($type) && $field->ref !== '') {
+			throw new Exception("Foreign key field '{$field_name}' cannot use OField::{$type}.");
+		}
 
-		if (
-			(
-				OTextType::isCharacterType($type) ||
-				$type === OField::TEXT
-			) &&
-			$field->max <= 0
-		) {
+		if ((OTextType::isCharacterType($type) || $type === OField::TEXT) && $field->max <= 0) {
 			throw new Exception(
 				"Text field '{$field_name}' must define a maximum length greater than zero."
 			);
 		}
 
-		if (
-			$type === OField::CHAR &&
-			$field->max > OTextType::CHAR_MAX_LENGTH
-		) {
+		if ($type === OField::CHAR && $field->max > OTextType::CHAR_MAX_LENGTH) {
 			throw new Exception(
 				"CHAR field '{$field_name}' cannot define a maximum length greater than " .
-					OTextType::CHAR_MAX_LENGTH . '.'
+					OTextType::CHAR_MAX_LENGTH .
+					'.'
 			);
 		}
 
@@ -744,17 +717,17 @@ if (
 				break;
 
 			case OField::CHAR:
-case OField::VARCHAR:
-case OField::TEXT:
-case OField::TINYTEXT:
-case OField::MEDIUMTEXT:
-case OField::LONGTEXT:
-    if ($property_type_name !== 'string') {
-        throw new Exception(
-            "The type of the property '{$field_name}' does not match the expected type '{$type}'."
-        );
-    }
-    break;
+			case OField::VARCHAR:
+			case OField::TEXT:
+			case OField::TINYTEXT:
+			case OField::MEDIUMTEXT:
+			case OField::LONGTEXT:
+				if ($property_type_name !== 'string') {
+					throw new Exception(
+						"The type of the property '{$field_name}' does not match the expected type '{$type}'."
+					);
+				}
+				break;
 
 			case OField::BOOL:
 				if ($property_type_name !== 'bool') {
@@ -981,13 +954,11 @@ case OField::LONGTEXT:
 						);
 					}
 				}
-				
+
 				// Byte-limited text types use their intrinsic SQL length limit.
-if (OTextType::isByteLimitedType($field_schema['type'])) {
-    $field_schema['max'] = OTextType::getMaximumByteLength(
-        $field_schema['type']
-    );
-}
+				if (OTextType::isByteLimitedType($field_schema['type'])) {
+					$field_schema['max'] = OTextType::getMaximumByteLength($field_schema['type']);
+				}
 
 				// Get property default value if one is explicitly defined
 				$default_value = $property->hasDefaultValue() ? $property->getDefaultValue() : null;
@@ -998,10 +969,7 @@ if (OTextType::isByteLimitedType($field_schema['type'])) {
 
 				if (
 					$field_schema['default'] !== null &&
-					!self::isCurrentTimestampDefault(
-						$field_schema['type'],
-						$field_schema['default']
-					)
+					!self::isCurrentTimestampDefault($field_schema['type'], $field_schema['default'])
 				) {
 					if (OTextType::isCharacterType($field_schema['type'])) {
 						$field_schema['default'] = OTextType::normalizeCharacterValue(
@@ -1230,9 +1198,7 @@ if (OTextType::isByteLimitedType($field_schema['type'])) {
 
 				case OField::TEXT:
 					if (!is_string($value)) {
-						throw new Exception(
-							"The '{$field_name}' field must be a text string."
-						);
+						throw new Exception("The '{$field_name}' field must be a text string.");
 					}
 					if (isset($field['max']) && strlen($value) > $field['max']) {
 						throw new Exception(
@@ -1242,14 +1208,14 @@ if (OTextType::isByteLimitedType($field_schema['type'])) {
 					break;
 
 				case OField::TINYTEXT:
-case OField::MEDIUMTEXT:
-case OField::LONGTEXT:
-    $this->$field_name = OTextType::normalizeByteLimitedValue(
-        $field_name,
-        $field['type'],
-        $value
-    );
-    break;
+				case OField::MEDIUMTEXT:
+				case OField::LONGTEXT:
+					$this->$field_name = OTextType::normalizeByteLimitedValue(
+						$field_name,
+						$field['type'],
+						$value
+					);
+					break;
 
 				case OField::BOOL:
 					if (!is_bool($value)) {
@@ -1282,8 +1248,8 @@ case OField::LONGTEXT:
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-							? 'Y-m-d H:i:s'
-							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+								? 'Y-m-d H:i:s'
+								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1470,13 +1436,13 @@ case OField::LONGTEXT:
 
 		$max_entries =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntries()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+				? $config->getOrmResultsCacheMaxEntries()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntryBytes()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+				? $config->getOrmResultsCacheMaxEntryBytes()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1541,8 +1507,8 @@ case OField::LONGTEXT:
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-			? self::generateCacheKey($table, $method, $conditions, $options)
-			: null;
+				? self::generateCacheKey($table, $method, $conditions, $options)
+				: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -1733,22 +1699,16 @@ case OField::LONGTEXT:
 	 *
 	 * @return string SQL parameter expression.
 	 */
-	private static function getSqlParameterExpression(
-		string $field_name
-	): string {
+	private static function getSqlParameterExpression(string $field_name): string {
 		$placeholder = ':' . $field_name;
 
-		$field = self::$schema_cache[static::class]['fields'][$field_name]
-			?? null;
+		$field = self::$schema_cache[static::class]['fields'][$field_name] ?? null;
 
 		if ($field === null) {
 			return $placeholder;
 		}
 
-		if (
-			$field['type'] === OField::BIGINT &&
-			$field['unsigned']
-		) {
+		if ($field['type'] === OField::BIGINT && $field['unsigned']) {
 			return "CAST({$placeholder} AS UNSIGNED)";
 		}
 
@@ -2192,8 +2152,8 @@ case OField::LONGTEXT:
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-				? is_string($id) && $id !== '0'
-				: is_int($id) && $id > 0;
+					? is_string($id) && $id !== '0'
+					: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2565,15 +2525,15 @@ case OField::LONGTEXT:
 
 			$date =
 				$field_schema['type'] === OField::DATE
-				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-				: OTimestampPrecision::parseDateTimeValue(
-					$value,
-					self::resolveTimestampPrecision(
-						$schema,
-						$field,
-						self::getConfiguredTimestampPrecision()
-					)
-				);
+					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+					: OTimestampPrecision::parseDateTimeValue(
+						$value,
+						self::resolveTimestampPrecision(
+							$schema,
+							$field,
+							self::getConfiguredTimestampPrecision()
+						)
+					);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
@@ -2655,11 +2615,7 @@ case OField::LONGTEXT:
 			} elseif (OIntegerType::hasExplicitSignedRange($field_type)) {
 				OIntegerType::normalizeSignedValue($primary_key, $field_type, $this->$primary_key);
 			} elseif (OFloatType::isFloatingPoint($field_type)) {
-				OFloatType::normalizeValue(
-					$primary_key,
-					$field_type,
-					$this->$primary_key
-				);
+				OFloatType::normalizeValue($primary_key, $field_type, $this->$primary_key);
 			} elseif (OTextType::isCharacterType($field_type)) {
 				OTextType::normalizeCharacterValue(
 					$primary_key,
@@ -2921,10 +2877,10 @@ case OField::LONGTEXT:
 					break;
 
 				case OField::TINYTEXT:
-case OField::MEDIUMTEXT:
-case OField::LONGTEXT:
-    $sql_field .= " {$field['type']} COLLATE utf8mb4_unicode_ci";
-    break;
+				case OField::MEDIUMTEXT:
+				case OField::LONGTEXT:
+					$sql_field .= " {$field['type']} COLLATE utf8mb4_unicode_ci";
+					break;
 
 				case OField::BOOL:
 					$sql_field .= ' TINYINT(1)';

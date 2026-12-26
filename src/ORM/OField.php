@@ -16,10 +16,10 @@ class OField {
 	public const INT = 'INT';
 	public const BIGINT = 'BIGINT';
 	public const CHAR = 'CHAR';
-public const VARCHAR = 'VARCHAR';
-public const TINYTEXT = 'TINYTEXT';
-public const MEDIUMTEXT = 'MEDIUMTEXT';
-public const LONGTEXT = 'LONGTEXT';
+	public const VARCHAR = 'VARCHAR';
+	public const TINYTEXT = 'TINYTEXT';
+	public const MEDIUMTEXT = 'MEDIUMTEXT';
+	public const LONGTEXT = 'LONGTEXT';
 	public const FLOAT = 'FLOAT';
 	public const DOUBLE = 'DOUBLE';
 	public const BOOL = 'BOOL';
@@ -77,12 +77,12 @@ public const LONGTEXT = 'LONGTEXT';
 	 * @param mixed $default Default value applied to new records when the field is
 	 *                       null. Also used when generating the SQL column definition.
 	 *                       Defaults to null.
-	  * @param int $max Maximum field size. For CHAR and VARCHAR, this is the
- *                 maximum number of Unicode code points. For legacy TEXT,
- *                 the existing byte-based validation is preserved.
- *                 TINYTEXT, MEDIUMTEXT and LONGTEXT use their intrinsic
- *                 byte limits independently of this parameter.
- *                 Default is 50.
+	 * @param int $max Maximum field size. For CHAR and VARCHAR, this is the
+	 *                 maximum number of Unicode code points. For legacy TEXT,
+	 *                 the existing byte-based validation is preserved.
+	 *                 TINYTEXT, MEDIUMTEXT and LONGTEXT use their intrinsic
+	 *                 byte limits independently of this parameter.
+	 *                 Default is 50.
 	 * @param string $comment Field comment. Default is empty string.
 	 * @param bool $visible Indicates whether the field is visible when serializing.
 	 *                      Defaults to true.
