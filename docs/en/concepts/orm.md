@@ -1,5 +1,7 @@
 # ORM (Object-Relational Mapping)
 
+> Development documentation for OFW 10.0 (`10.x-dev`), not a released version. The field type migration is pending.
+
 The Osumi Framework includes a lightweight ORM that maps PHP classes to database tables using PHP Attributes. All models must extend the `OModel` class.
 
 ---
@@ -7,6 +9,8 @@ The Osumi Framework includes a lightweight ORM that maps PHP classes to database
 ## Defining a Model
 
 Models are stored in `src/Model/`. The framework automatically infers the table name from the class name using snake_case (e.g., `ProductCategory` class maps to `product_category` table).
+
+Models may be organized recursively in namespaces below `src/Model/`. Override `protected static function getTableName(): string` when the physical table differs from the inferred name; ORM reads and writes use this effective name.
 
 ### Mandatory Fields
 
@@ -410,7 +414,29 @@ public ?int $id = null;
 
 `BIGINT` requires a 64-bit PHP environment.
 
-The ORM does not support `BIGINT UNSIGNED` columns or `ZEROFILL` modifiers.
+### Canonical SQL field types (OFW 10 development)
+
+| Field type | PHP property | MariaDB type |
+| --- | --- | --- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | Same SQL type |
+| `BIGINT` | `?int` (signed, 64-bit PHP) / `?string` (unsigned) | `BIGINT` |
+| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
+| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
+| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
+| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `BOOL` | `?bool` | `TINYINT(1)` |
+| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
+| `NUMBER` (legacy) | `?int` | `INT(11)` |
+| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
+
+- Canonical integer types enforce their signed/unsigned SQL ranges. `unsigned: true` is supported on canonical integers, `FLOAT`, `DOUBLE` and `DECIMAL`, not on `NUMBER`, `BOOL` or text fields. `INT UNSIGNED` requires 64-bit PHP. `BIGINT UNSIGNED` uses exact decimal strings, including generated identities and query parameters; its range is `0` to `18446744073709551615`. Never convert it to PHP `float` or an out-of-range PHP `int`.
+- `FLOAT` and `DOUBLE` are approximate; non-finite values and nonzero inputs that underflow to zero are rejected. MariaDB may round `FLOAT` to binary32 on storage. `DECIMAL` is exact, with no automatic rounding. Unsigned numeric fields reject negative values. `ZEROFILL` is not supported by database introspection.
+- `CHAR` and `VARCHAR` use valid UTF-8 strings and count Unicode code points, not bytes or grapheme clusters. `CHAR` accepts `max` from 1 to 255; `VARCHAR` requires a positive `max`, subject to server/row limits. No automatic padding, trimming or Unicode normalization is performed by PHP; MariaDB may strip trailing spaces on `CHAR` retrieval. Length and encoding are checked on normalization (constructor, hydration, conditions, defaults) and before saving direct assignments.
+- `NUMBER` and `TEXT` are deprecated compatibility types. At this checkpoint `TEXT` still generates `VARCHAR(max)` and retains the old byte-based save validation. Do not treat it as native SQL `TEXT` yet. The migration to canonical names will be implemented at the end of the development cycle.
+
+Auto-increment requires an integer type and no default. `CHAR` and `VARCHAR` can be non-incremental primary keys; `DECIMAL` cannot be a primary key.
+
+`generateModel` already emits canonical numeric types and `CHAR`/`VARCHAR`. JSON-based `generateModelFrom`, `OBuild` and `generateModelFromDB` support the canonical numeric types and `VARCHAR`; `CHAR` generation and database introspection are still pending. Native `TINYTEXT`, `TEXT`, `MEDIUMTEXT` and JSON support are not complete.
 
 ---
 

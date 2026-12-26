@@ -2,14 +2,14 @@
 
 **Propósito**
 
-Este documento proporciona un contexto compacto pero autoritativo para sistemas de IA que expliquen o generen código para **Osumi Framework 9.12.2**.
+Este documento proporciona un contexto compacto pero autoritativo para sistemas de IA que expliquen o generen código para **Osumi Framework 10.0 en desarrollo (`10.x-dev`; sin publicar)**.
 
 Cuando un comportamiento del framework no esté documentado aquí, no debe inventarse.
 
 ## 0. Identidad del framework
 
 - **Nombre:** Osumi Framework
-- **Versión:** 9.12.2
+- **Versión:** 10.0 en desarrollo (`10.x-dev`; sin publicar)
 - **Lenguaje:** PHP
 - **PHP mínimo:** 8.5+
 - **Tipado:** usar `declare(strict_types=1);`
@@ -223,7 +223,16 @@ Los campos `OField::DATETIME` pueden utilizar `default: OField::CURRENT_TIMESTAM
 
 Los campos SQL `BIGINT` con signo usan `OField::BIGINT` y propiedades PHP `?int`. Requieren PHP de 64 bits y pueden utilizarse en `#[OPK]`, incluido autoincremento.
 
-No se soportan `BIGINT UNSIGNED` ni `ZEROFILL`.
+Estado de desarrollo: 9.12.2 es la última release. El descubrimiento de modelos es recursivo y la tabla física efectiva puede especificarse con `protected static function getTableName(): string`. Los timestamps automáticos heredan `orm.timestamp_precision` (por defecto 0, rango 0–6); los DATETIME ordinarios usan segundos salvo indicación explícita. La caché acotada de resultados admite por defecto 128 entradas y 65536 bytes estimados por entrada, se evita en transacciones activas y ofrece `findOneFresh()`, `where()`/`all()` con `['cache' => false]` y `OModel::invalidateResultsCache()`.
+
+- Los tipos enteros canónicos validan sus rangos SQL con y sin signo. `unsigned: true` se admite en enteros canónicos, `FLOAT`, `DOUBLE` y `DECIMAL`, no en `NUMBER`, `BOOL` ni campos textuales. `INT UNSIGNED` requiere PHP de 64 bits. `BIGINT UNSIGNED` usa cadenas decimales exactas, también en identificadores generados y condiciones de consulta; su rango es de `0` a `18446744073709551615`. Nunca debe convertirse a `float` ni a un `int` fuera de rango.
+- `FLOAT` y `DOUBLE` son aproximados; se rechazan valores no finitos y entradas distintas de cero que sufran subdesbordamiento a cero. MariaDB puede redondear `FLOAT` a binary32 al almacenarlo. `DECIMAL` es exacto y no realiza redondeo automático. Los campos numéricos sin signo rechazan negativos. La introspección no admite `ZEROFILL`.
+- `CHAR` y `VARCHAR` usan cadenas UTF-8 válidas y cuentan puntos de código Unicode, no bytes ni grafemas. `CHAR` admite `max` de 1 a 255; `VARCHAR` requiere un `max` positivo, sujeto a los límites del servidor y de fila. PHP no añade ni elimina espacios ni normaliza Unicode; MariaDB puede eliminar los espacios finales al recuperar `CHAR`. La longitud y la codificación se validan durante la normalización (constructor, hidratación, condiciones y defaults), y antes de guardar asignaciones directas.
+- `NUMBER` y `TEXT` son tipos de compatibilidad obsoletos. En este checkpoint `TEXT` sigue generando `VARCHAR(max)` y mantiene la validación antigua en bytes al guardar. No debe interpretarse aún como SQL `TEXT` nativo. La migración a la nomenclatura canónica se implementará al final del ciclo de desarrollo.
+
+El autoincremento requiere un tipo entero y ningún default. `CHAR` y `VARCHAR` pueden ser claves primarias no autoincrementales; `DECIMAL` no puede ser clave primaria.
+
+`generateModel` ya genera los tipos numéricos canónicos y `CHAR`/`VARCHAR`. `generateModelFrom` (JSON), `OBuild` y `generateModelFromDB` admiten los tipos numéricos canónicos y `VARCHAR`; la generación e introspección de `CHAR` siguen pendientes. El soporte nativo de `TINYTEXT`, `TEXT`, `MEDIUMTEXT` y JSON no está completo.
 
 Las condiciones de `where()` y `count()` también se validan y normalizan según el tipo ORM del campo.
 

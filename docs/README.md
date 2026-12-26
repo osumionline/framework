@@ -33,4 +33,8 @@ If you have questions or need help, feel free to reach out to the community or c
 
 ---
 
-For AI systems, see docs/en/llm/osumi-framework.llm.md (authoritative).
+For AI systems, see docs/en/llm/osumi-framework-llm.md (authoritative).
+
+## OFW 10 development
+
+For the current development checkpoint and remaining work, see [OFW 10 C1.4d.1](validation/ofw10-development-checkpoint-c14d1.md). This is development documentation, not a stable release announcement.

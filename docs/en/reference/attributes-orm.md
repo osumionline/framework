@@ -1,5 +1,7 @@
 # ORM Attributes Reference
 
+> Development documentation for OFW 10.0 (`10.x-dev`), not a released version. The field type migration is pending.
+
 In Osumi Framework, database mappings are defined using PHP Attributes on model class properties. This document details all available attributes, their parameters, and expected behaviors.
 
 ---
@@ -10,12 +12,14 @@ Defines a Primary Key field. Every model must have at least one.
 
 | Parameter  | Type     | Default          | Description                                      |
 | :--------- | :------- | :--------------- | :----------------------------------------------- |
-| `type`     | `string` | `OField::NUMBER` | Data type (see Types below).                     |
+| `type`     | `string` | `OField::INT` | Data type (see Types below).                     |
 | `incr`     | `bool`   | `true`           | Whether the field is auto-incremental.           |
 | `comment`  | `string` | `''`             | Comment for the database column.                 |
 | `ref`      | `string` | `''`             | Foreign key reference (format: `'table.field'`). |
-| `nullable` | `bool`   | `true`           | Whether the field can store `null` values.       |
+| `nullable` | `bool`   | `false`           | Whether the field can store `null` values.       |
 | `default`  | `mixed`  | `null`           | Default value for the column.                    |
+| `max` | `int` | `50` | Maximum length for textual primary keys. |
+| `unsigned` | `bool` | `false` | Whether the supported numeric field is unsigned. |
 
 ---
 
@@ -25,15 +29,17 @@ Defines a standard database column.
 
 | Parameter   | Type     | Default | Description                                                                                                     |
 | :---------- | :------- | :------ | :-------------------------------------------------------------------------------------------------------------- |
-| `type`      | `string` | `null`  | Data type (Mandatory).                                                                                          |
+| `type`      | `?string` | `null`  | Data type; inferred from the PHP property when `null`. |
 | `nullable`  | `bool`   | `true`  | Whether the field can store `null` values.                                                                      |
 | `default`   | `mixed`  | `null`  | Default value for the column.                                                                                   |
-| `max`       | `int`    | `50`    | Maximum size/length for the field.                                                                              |
+| `max`       | `int`    | `50`    | Maximum characters for `CHAR`/`VARCHAR`; legacy `TEXT` uses bytes. |
 | `comment`   | `string` | `''`    | Comment for the database column.                                                                                |
 | `visible`   | `bool`   | `true`  | Whether the field is included when serializing the model.                                                       |
 | `ref`       | `string` | `''`    | Foreign key reference (format: `'table.field'`).                                                                |
 | `precision` | `?int`   | `null`  | Total precision of a `DECIMAL` field. Only valid with `OField::DECIMAL`; when omitted, `10` is used.            |
 | `scale`     | `?int`   | `null`  | Number of fractional digits of a `DECIMAL` field. Only valid with `OField::DECIMAL`; when omitted, `2` is used. |
+| `timestamp_precision` | `?int` | `null` | DATETIME fractional-second precision (0–6); `null` uses 0. |
+| `unsigned` | `bool` | `false` | Whether the supported numeric field is unsigned. |
 
 ---
 
@@ -59,19 +65,33 @@ Used for soft-delete functionality (tracking when a record was "removed").
 
 - **Parameter**: `comment` (string) - Column comment.
 
+Automatic timestamp fields also accept `timestamp_precision` (`?int`, 0–6). When omitted, they inherit the global ORM timestamp precision.
+
 ---
 
 ## Data Types (`OField` Constants)
 
-When defining `type` in `#[OPK]` or `#[OField]`, use these constants from the `Osumi\OsumiFramework\ORM\OField` class:
+| Field type | PHP property | MariaDB type |
+| --- | --- | --- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | Same SQL type |
+| `BIGINT` | `?int` (signed, 64-bit PHP) / `?string` (unsigned) | `BIGINT` |
+| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
+| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
+| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
+| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `BOOL` | `?bool` | `TINYINT(1)` |
+| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
+| `NUMBER` (legacy) | `?int` | `INT(11)` |
+| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
 
-- `OField::NUMBER`: Integer values (`?int`).
-- `OField::TEXT`: Short strings (`?string`, normally mapped to `VARCHAR`).
-- `OField::LONGTEXT`: Large text blocks (`?string`, normally mapped to `LONGTEXT`).
-- `OField::FLOAT`: Floating-point numbers (`?float`).
-- `OField::BOOL`: Boolean values (`?bool`).
-- `OField::DATE`: Date/time strings (`?string`).
-- `OField::DECIMAL`: Exact decimal values (`?string`, generates `DECIMAL(precision,scale)`).
+- Canonical integer types enforce their signed/unsigned SQL ranges. `unsigned: true` is supported on canonical integers, `FLOAT`, `DOUBLE` and `DECIMAL`, not on `NUMBER`, `BOOL` or text fields. `INT UNSIGNED` requires 64-bit PHP. `BIGINT UNSIGNED` uses exact decimal strings, including generated identities and query parameters; its range is `0` to `18446744073709551615`. Never convert it to PHP `float` or an out-of-range PHP `int`.
+- `FLOAT` and `DOUBLE` are approximate; non-finite values and nonzero inputs that underflow to zero are rejected. MariaDB may round `FLOAT` to binary32 on storage. `DECIMAL` is exact, with no automatic rounding. Unsigned numeric fields reject negative values. `ZEROFILL` is not supported by database introspection.
+- `CHAR` and `VARCHAR` use valid UTF-8 strings and count Unicode code points, not bytes or grapheme clusters. `CHAR` accepts `max` from 1 to 255; `VARCHAR` requires a positive `max`, subject to server/row limits. No automatic padding, trimming or Unicode normalization is performed by PHP; MariaDB may strip trailing spaces on `CHAR` retrieval. Length and encoding are checked on normalization (constructor, hydration, conditions, defaults) and before saving direct assignments.
+- `NUMBER` and `TEXT` are deprecated compatibility types. At this checkpoint `TEXT` still generates `VARCHAR(max)` and retains the old byte-based save validation. Do not treat it as native SQL `TEXT` yet. The migration to canonical names will be implemented at the end of the development cycle.
+
+Auto-increment requires an integer type and no default. `CHAR` and `VARCHAR` can be non-incremental primary keys; `DECIMAL` cannot be a primary key.
+
+`generateModel` already emits canonical numeric types and `CHAR`/`VARCHAR`. JSON-based `generateModelFrom`, `OBuild` and `generateModelFromDB` support the canonical numeric types and `VARCHAR`; `CHAR` generation and database introspection are still pending. Native `TINYTEXT`, `TEXT`, `MEDIUMTEXT` and JSON support are not complete.
 
 ### DECIMAL Fields
 
@@ -121,10 +141,10 @@ class Product extends OModel {
     #[OPK(comment: 'Unique product ID')]
     public ?int $id = null;
 
-    #[OField(type: OField::TEXT, max: 150, nullable: false, comment: 'Product name')]
+    #[OField(type: OField::VARCHAR, max: 150, nullable: false, comment: 'Product name')]
     public ?string $name = null;
 
-    #[OField(type: OField::NUMBER, ref: 'category.id', comment: 'Link to category')]
+    #[OField(type: OField::INT, ref: 'category.id', comment: 'Link to category')]
     public ?int $id_category = null;
 
     #[OCreatedAt(comment: 'Creation timestamp')]
@@ -141,6 +161,6 @@ class Product extends OModel {
 
 The `OModel` base class uses these attributes during the `save()` process:
 
-1. **Length Check**: If a property string exceeds the `max` value, an exception is thrown.
+1. **Length and encoding**: Canonical `CHAR`/`VARCHAR` use UTF-8 code points; legacy `TEXT` still uses bytes. Invalid normalized values may be rejected before `save()`.
 2. **Nullability**: If a property is `null` but `nullable` is set to `false`, an exception is thrown.
 3. **Primary Key**: Ensures at least one `#[OPK]` is defined before proceeding.

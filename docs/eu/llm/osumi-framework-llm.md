@@ -2,14 +2,14 @@
 
 **Helburua**
 
-Dokumentu honek **Osumi Framework 9.12.2** azaltzen edo harentzat kodea sortzen duten IA sistemetarako testuinguru trinko baina autoritarioa eskaintzen du.
+Dokumentu honek **Osumi Framework 10.0 garapenean (`10.x-dev`; argitaratu gabe)** azaltzen edo harentzat kodea sortzen duten IA sistemetarako testuinguru trinko baina autoritarioa eskaintzen du.
 
 Framework-aren portaera bat hemen dokumentatuta ez badago, ez asmatu.
 
 ## 0. Framework-aren identitatea
 
 - **Izena:** Osumi Framework
-- **Bertsioa:** 9.12.2
+- **Bertsioa:** 10.0 garapenean (`10.x-dev`; argitaratu gabe)
 - **Hizkuntza:** PHP
 - **Gutxieneko PHP bertsioa:** 8.5+
 - **Tipatzea:** erabili `declare(strict_types=1);`
@@ -111,7 +111,16 @@ SQL `DATETIME` eremuek `OField::DATETIME`, PHP `?string` propietateak eta `Y-m-d
 
 SQL `BIGINT` sinatutako eremuek `OField::BIGINT` eta PHP `?int` propietateak erabiltzen dituzte. 64 biteko PHP ingurunea behar dute eta `#[OPK]` atributuan erabil daitezke, autoincrement motako lehen mailako gakoetan barne.
 
-`BIGINT UNSIGNED` eta `ZEROFILL` ez dira onartzen.
+Garapen egoera: 9.12.2 da azken bertsio argitaratua. Modeloak modu errekurtsiboan aurkitzen dira eta taula fisiko eraginkorra `protected static function getTableName(): string` metodoarekin zehaztu daiteke. Denbora-zigilu automatikoek `orm.timestamp_precision` heredatzen dute (lehenetsia 0, 0–6 bitartean); DATETIME arruntek segundoen zehaztasuna dute, esplizituki aldatu ezean. Emaitzen cache mugatuak lehenespenez 128 sarrera eta sarrerako 65536 byte estimatu ditu; ez da erabiltzen transakzio aktiboetan eta `findOneFresh()`, `where()`/`all()` metodoak `['cache' => false]` aukerarekin eta `OModel::invalidateResultsCache()` eskaintzen ditu.
+
+- Zenbaki osoen mota kanonikoek SQLko tarte sinatuak eta sinatu gabeak balidatzen dituzte. `unsigned: true` zenbaki oso kanonikoek, `FLOAT`, `DOUBLE` eta `DECIMAL` motek onartzen dute; `NUMBER`, `BOOL` eta testu-eremuek ez. `INT UNSIGNED` motak 64 biteko PHP behar du. `BIGINT UNSIGNED` motak kate hamartar zehatzak erabiltzen ditu, sortutako identifikatzaileetan eta kontsulta-baldintzetan ere; tartea `0` eta `18446744073709551615` artekoa da. Ez bihurtu `float` motara edo tartetik kanpoko `int` batera.
+- `FLOAT` eta `DOUBLE` gutxi gorabeherakoak dira; balio ez-finituak eta zerora azpigainezkatzen diren balio ez-nuluak baztertzen dira. MariaDBk `FLOAT` binary32 zehaztasunera biribil dezake gordetzean. `DECIMAL` zehatza da, biribiltze automatikorik gabe. Sinatu gabeko zenbakizko eremuek balio negatiboak baztertzen dituzte. Introspekzioak ez du `ZEROFILL` onartzen.
+- `CHAR` eta `VARCHAR` motek UTF-8 kate baliozkoak erabiltzen dituzte eta Unicode kode-puntuak zenbatzen dituzte, ez byteak edo grafemak. `CHAR` motak 1 eta 255 arteko `max` onartzen du; `VARCHAR` motak `max` positiboa behar du, zerbitzariaren eta errenkadaren mugen barruan. PHPk ez du espaziorik gehitu edo kentzen, ezta Unicode normalizatzen ere; MariaDBk amaierako espazioak ken ditzake `CHAR` berreskuratzean. Luzera eta kodeketa normalizazioan (eraikitzailea, hidratazioa, baldintzak eta balio lehenetsiak) eta zuzeneko esleipenak gorde aurretik balidatzen dira.
+- `NUMBER` eta `TEXT` bateragarritasunerako mota zaharkituak dira. Checkpoint honetan `TEXT` motak oraindik `VARCHAR(max)` sortzen du eta gordetzean byteen araberako balidazio zaharra mantentzen du. Ez da oraindik SQL `TEXT` mota natiboa. Izen kanonikoetarako migrazioa garapen-zikloaren amaieran ezarriko da.
+
+Autoinkrementuak zenbaki osoaren mota eta balio lehenetsirik eza eskatzen ditu. `CHAR` eta `VARCHAR` autoinkrementurik gabeko lehen mailako gakoak izan daitezke; `DECIMAL` ezin da lehen mailako gakoa izan.
+
+`generateModel` tresnak dagoeneko zenbakizko mota kanonikoak eta `CHAR`/`VARCHAR` sortzen ditu. `generateModelFrom` (JSON), `OBuild` eta `generateModelFromDB` tresnek zenbakizko mota kanonikoak eta `VARCHAR` onartzen dituzte; `CHAR` sortzea eta introspekzioa egiteke daude. `TINYTEXT`, `TEXT`, `MEDIUMTEXT` eta JSON moten euskarri natiboa ez dago osatuta.
 
 `where()` eta `count()` baldintzak ere eremuaren ORM motaren arabera balidatu eta normalizatzen dira.
 

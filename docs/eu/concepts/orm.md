@@ -1,5 +1,7 @@
 # ORM (Objektu-Erlazio Mapeatzea)
 
+> OFW 10.0 garapeneko dokumentazioa (`10.x-dev`), oraindik argitaratu gabea. Eremu moten migrazioa egiteke dago.
+
 Osumi Framework-ak ORM arin bat dauka, PHP klaseak datu-baseko tauletara PHP Atributuak erabiliz mapatzen dituena. Modelo guztiek `OModel` klasea zabaldu behar dute.
 
 ---
@@ -7,6 +9,8 @@ Osumi Framework-ak ORM arin bat dauka, PHP klaseak datu-baseko tauletara PHP Atr
 ## Modelo bat definitzea
 
 Modeloak `src/Model/`-n gordetzen dira. Framework-ak automatikoki ondorioztatzen du taularen izena klase-izenetik snake_case erabiliz (adibidez, `ProductCategory` klasea `product_category` taulara mapatzen da).
+
+Modeloak `src/Model/` azpiko izen-espazioetan modu errekurtsiboan antola daitezke. Gainidatzi `protected static function getTableName(): string` taula fisikoaren izena ondorioztatutakoaren desberdina bada; ORMaren irakurketek eta idazketek izen eraginkor hori erabiltzen dute.
 
 ### Nahitaezko eremuak
 
@@ -414,7 +418,29 @@ public ?int $id = null;
 
 `BIGINT` erabiltzeko 64 biteko PHP ingurunea behar da.
 
-ORM-ak ez ditu `BIGINT UNSIGNED` zutabeak edo `ZEROFILL` modifikatzaileak onartzen.
+### SQL eremu mota kanonikoak (OFW 10 garapenean)
+
+| Eremu mota | PHP propietatea | MariaDB mota |
+| --- | --- | --- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | SQL mota bera |
+| `BIGINT` | `?int` (sinatua, 64 biteko PHP) / `?string` (sinatu gabea) | `BIGINT` |
+| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
+| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
+| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
+| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `BOOL` | `?bool` | `TINYINT(1)` |
+| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
+| `NUMBER` (legacy) | `?int` | `INT(11)` |
+| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
+
+- Zenbaki osoen mota kanonikoek SQLko tarte sinatuak eta sinatu gabeak balidatzen dituzte. `unsigned: true` zenbaki oso kanonikoek, `FLOAT`, `DOUBLE` eta `DECIMAL` motek onartzen dute; `NUMBER`, `BOOL` eta testu-eremuek ez. `INT UNSIGNED` motak 64 biteko PHP behar du. `BIGINT UNSIGNED` motak kate hamartar zehatzak erabiltzen ditu, sortutako identifikatzaileetan eta kontsulta-baldintzetan ere; tartea `0` eta `18446744073709551615` artekoa da. Ez bihurtu `float` motara edo tartetik kanpoko `int` batera.
+- `FLOAT` eta `DOUBLE` gutxi gorabeherakoak dira; balio ez-finituak eta zerora azpigainezkatzen diren balio ez-nuluak baztertzen dira. MariaDBk `FLOAT` binary32 zehaztasunera biribil dezake gordetzean. `DECIMAL` zehatza da, biribiltze automatikorik gabe. Sinatu gabeko zenbakizko eremuek balio negatiboak baztertzen dituzte. Introspekzioak ez du `ZEROFILL` onartzen.
+- `CHAR` eta `VARCHAR` motek UTF-8 kate baliozkoak erabiltzen dituzte eta Unicode kode-puntuak zenbatzen dituzte, ez byteak edo grafemak. `CHAR` motak 1 eta 255 arteko `max` onartzen du; `VARCHAR` motak `max` positiboa behar du, zerbitzariaren eta errenkadaren mugen barruan. PHPk ez du espaziorik gehitu edo kentzen, ezta Unicode normalizatzen ere; MariaDBk amaierako espazioak ken ditzake `CHAR` berreskuratzean. Luzera eta kodeketa normalizazioan (eraikitzailea, hidratazioa, baldintzak eta balio lehenetsiak) eta zuzeneko esleipenak gorde aurretik balidatzen dira.
+- `NUMBER` eta `TEXT` bateragarritasunerako mota zaharkituak dira. Checkpoint honetan `TEXT` motak oraindik `VARCHAR(max)` sortzen du eta gordetzean byteen araberako balidazio zaharra mantentzen du. Ez da oraindik SQL `TEXT` mota natiboa. Izen kanonikoetarako migrazioa garapen-zikloaren amaieran ezarriko da.
+
+Autoinkrementuak zenbaki osoaren mota eta balio lehenetsirik eza eskatzen ditu. `CHAR` eta `VARCHAR` autoinkrementurik gabeko lehen mailako gakoak izan daitezke; `DECIMAL` ezin da lehen mailako gakoa izan.
+
+`generateModel` tresnak dagoeneko zenbakizko mota kanonikoak eta `CHAR`/`VARCHAR` sortzen ditu. `generateModelFrom` (JSON), `OBuild` eta `generateModelFromDB` tresnek zenbakizko mota kanonikoak eta `VARCHAR` onartzen dituzte; `CHAR` sortzea eta introspekzioa egiteke daude. `TINYTEXT`, `TEXT`, `MEDIUMTEXT` eta JSON moten euskarri natiboa ez dago osatuta.
 
 ---
 

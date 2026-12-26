@@ -1,5 +1,7 @@
 # ORM Atributuen Erreferentzia
 
+> OFW 10.0 garapeneko dokumentazioa (`10.x-dev`), oraindik argitaratu gabea. Eremu moten migrazioa egiteke dago.
+
 Osumi Framework-en, datu-baseen mapaketak PHP Atributuak erabiliz definitzen dira modelo klaseko propietateetan. Dokumentu honek eskuragarri dauden atributu guztiak, haien parametroak eta espero diren portaerak zehazten ditu.
 
 ---
@@ -10,12 +12,14 @@ Lehen Mailako Gako eremu bat definitzen du. Modelo guztiek gutxienez bat izan be
 
 | Parametroa | Mota     | Lehenetsia       | Deskribapena                                              |
 | :--------- | :------- | :--------------- | --------------------------------------------------------- |
-| `type`     | `string` | `OField::NUMBER` | Datu mota (ikus beheko Motak).                            |
+| `type`     | `string` | `OField::INT` | Datu mota (ikus beheko Motak).                            |
 | `incr`     | `bool`   | `true`           | Eremua auto-inkrementala den ala ez.                      |
 | `comment`  | `string` | `''`             | Datu-baseko zutabearen iruzkina.                          |
 | `ref`      | `string` | `''`             | Atzerriko gako erreferentzia (formatua: `'table.field'`). |
-| `nullable` | `bool`   | `true`           | Eremuak `null` balioak gorde ditzakeen ala ez.            |
+| `nullable` | `bool`   | `false`           | Eremuak `null` balioak gorde ditzakeen ala ez.            |
 | `default`  | `mixed`  | `null`           | Zutabearen balio lehenetsia.                              |
+| `max` | `int` | `50` | Testuzko lehen mailako gakoen gehieneko luzera. |
+| `unsigned` | `bool` | `false` | Onartutako zenbakizko eremua sinatu gabea den. |
 
 ---
 
@@ -25,15 +29,17 @@ Datu-baseko zutabe estandar bat definitzen du.
 
 | Parametroa  | Mota     | Lehenetsia | Deskribapena                                                                                                                                  |
 | :---------- | :------- | :--------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `type`      | `string` | `null`     | Datu mota (Derrigorrezkoa).                                                                                                                   |
+| `type`      | `?string` | `null`     | `null` bada, PHP propietatetik ondorioztatutako mota. |
 | `nullable`  | `bool`   | `true`     | Eremuak `null` balioak gorde ditzakeen ala ez.                                                                                                |
 | `default`   | `mixed`  | `null`     | Zutabearen balio lehenetsia.                                                                                                                  |
-| `max`       | `int`    | `50`       | Eremuaren gehienezko tamaina/luzera.                                                                                                          |
+| `max`       | `int`    | `50`       | Gehieneko karaktere kopurua `CHAR`/`VARCHAR` motetan; legacy `TEXT` motak byteak erabiltzen ditu. |
 | `comment`   | `string` | `''`       | Datu-baseko zutabearen iruzkina.                                                                                                              |
 | `visible`   | `bool`   | `true`     | Eremua eredua serializatzean sartzen den ala ez.                                                                                              |
 | `ref`       | `string` | `''`       | Atzerriko gako erreferentzia (formatua: `'table.field'`).                                                                                     |
 | `precision` | `?int`   | `null`     | `DECIMAL` eremu baten guztizko zehaztasuna. `OField::DECIMAL` motarekin soilik da baliozkoa; zehazten ez bada, `10` erabiltzen da.            |
 | `scale`     | `?int`   | `null`     | `DECIMAL` eremu baten zati hamartarreko digitu kopurua. `OField::DECIMAL` motarekin soilik da baliozkoa; zehazten ez bada, `2` erabiltzen da. |
+| `timestamp_precision` | `?int` | `null` | DATETIMEren segundo-zatien zehaztasuna (0–6); `null` bada, 0. |
+| `unsigned` | `bool` | `false` | Onartutako zenbakizko eremua sinatu gabea den. |
 
 ---
 
@@ -59,19 +65,33 @@ Ezabatze leunaren funtzionalitaterako erabiltzen da (erregistro bat noiz "kendu"
 
 - **Parametroa**: `comment` (katea) - Zutabearen iruzkina.
 
+Denbora-zigilu automatikoen atributuek `timestamp_precision` (`?int`, 0–6) ere onartzen dute. Zehaztu ezean, ORMaren denbora-zigiluen zehaztasun globala heredatzen dute.
+
 ---
 
 ## Datu motak (`OField` konstanteak)
 
-`#[OPK]` edo `#[OField]` atributuetan `type` definitzean, erabili `Osumi\OsumiFramework\ORM\OField` klaseko konstante hauek:
+| Eremu mota | PHP propietatea | MariaDB mota |
+| --- | --- | --- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | SQL mota bera |
+| `BIGINT` | `?int` (sinatua, 64 biteko PHP) / `?string` (sinatu gabea) | `BIGINT` |
+| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
+| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
+| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
+| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `BOOL` | `?bool` | `TINYINT(1)` |
+| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
+| `NUMBER` (legacy) | `?int` | `INT(11)` |
+| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
 
-- `OField::NUMBER`: Balio osoak (`?int`).
-- `OField::TEXT`: Kate laburrak (`?string`, normalean `VARCHAR` gisa mapatuak).
-- `OField::LONGTEXT`: Testu-bloke handiak (`?string`, normalean `LONGTEXT` gisa mapatuak).
-- `OField::FLOAT`: Puntu mugikorreko zenbakiak (`?float`).
-- `OField::BOOL`: Balio boolearrak (`?bool`).
-- `OField::DATE`: Data/ordu kateak (`?string`).
-- `OField::DECIMAL`: Balio hamartar zehatzak (`?string`, `DECIMAL(precision,scale)` sortzen du).
+- Zenbaki osoen mota kanonikoek SQLko tarte sinatuak eta sinatu gabeak balidatzen dituzte. `unsigned: true` zenbaki oso kanonikoek, `FLOAT`, `DOUBLE` eta `DECIMAL` motek onartzen dute; `NUMBER`, `BOOL` eta testu-eremuek ez. `INT UNSIGNED` motak 64 biteko PHP behar du. `BIGINT UNSIGNED` motak kate hamartar zehatzak erabiltzen ditu, sortutako identifikatzaileetan eta kontsulta-baldintzetan ere; tartea `0` eta `18446744073709551615` artekoa da. Ez bihurtu `float` motara edo tartetik kanpoko `int` batera.
+- `FLOAT` eta `DOUBLE` gutxi gorabeherakoak dira; balio ez-finituak eta zerora azpigainezkatzen diren balio ez-nuluak baztertzen dira. MariaDBk `FLOAT` binary32 zehaztasunera biribil dezake gordetzean. `DECIMAL` zehatza da, biribiltze automatikorik gabe. Sinatu gabeko zenbakizko eremuek balio negatiboak baztertzen dituzte. Introspekzioak ez du `ZEROFILL` onartzen.
+- `CHAR` eta `VARCHAR` motek UTF-8 kate baliozkoak erabiltzen dituzte eta Unicode kode-puntuak zenbatzen dituzte, ez byteak edo grafemak. `CHAR` motak 1 eta 255 arteko `max` onartzen du; `VARCHAR` motak `max` positiboa behar du, zerbitzariaren eta errenkadaren mugen barruan. PHPk ez du espaziorik gehitu edo kentzen, ezta Unicode normalizatzen ere; MariaDBk amaierako espazioak ken ditzake `CHAR` berreskuratzean. Luzera eta kodeketa normalizazioan (eraikitzailea, hidratazioa, baldintzak eta balio lehenetsiak) eta zuzeneko esleipenak gorde aurretik balidatzen dira.
+- `NUMBER` eta `TEXT` bateragarritasunerako mota zaharkituak dira. Checkpoint honetan `TEXT` motak oraindik `VARCHAR(max)` sortzen du eta gordetzean byteen araberako balidazio zaharra mantentzen du. Ez da oraindik SQL `TEXT` mota natiboa. Izen kanonikoetarako migrazioa garapen-zikloaren amaieran ezarriko da.
+
+Autoinkrementuak zenbaki osoaren mota eta balio lehenetsirik eza eskatzen ditu. `CHAR` eta `VARCHAR` autoinkrementurik gabeko lehen mailako gakoak izan daitezke; `DECIMAL` ezin da lehen mailako gakoa izan.
+
+`generateModel` tresnak dagoeneko zenbakizko mota kanonikoak eta `CHAR`/`VARCHAR` sortzen ditu. `generateModelFrom` (JSON), `OBuild` eta `generateModelFromDB` tresnek zenbakizko mota kanonikoak eta `VARCHAR` onartzen dituzte; `CHAR` sortzea eta introspekzioa egiteke daude. `TINYTEXT`, `TEXT`, `MEDIUMTEXT` eta JSON moten euskarri natiboa ez dago osatuta.
 
 ### DECIMAL eremuak
 
@@ -121,10 +141,10 @@ class Product extends OModel {
     #[OPK(comment: 'Produktuaren ID bakarra')]
     public ?int $id = null;
 
-    #[OField(type: OField::TEXT, max: 150, nullable: false, comment: 'Produktuaren izena')]
+    #[OField(type: OField::VARCHAR, max: 150, nullable: false, comment: 'Produktuaren izena')]
     public ?string $name = null;
 
-    #[OField(type: OField::NUMBER, ref: 'category.id', comment: 'Kategoriara esteka')]
+    #[OField(type: OField::INT, ref: 'category.id', comment: 'Kategoriara esteka')]
     public ?int $id_category = null;
 
     #[OCreatedAt(comment: 'Sorkuntzaren denbora-zigilua')]
@@ -142,6 +162,6 @@ class Product extends OModel {
 
 `OModel` oinarrizko klaseak atributu hauek erabiltzen ditu `save()` prozesuan:
 
-1. **Luzeraren egiaztapena**: Propietate-kate batek `max` balioa gainditzen badu, salbuespen bat botatzen da.
+1. **Luzera eta kodeketa**: `CHAR`/`VARCHAR` mota kanonikoek UTF-8 kode-puntuak zenbatzen dituzte; legacy `TEXT` motak byteak erabiltzen jarraitzen du. Balio baliogabeak `save()` baino lehen bazter daitezke.
 2. **Nullability**: Propietate bat `null` bada baina `nullable` `false` baliora ezartzen bada, salbuespen bat botatzen da.
 3. **Lehen mailako giltza**: Gutxienez `#[OPK]` bat definituta dagoela ziurtatzen du jarraitu aurretik.

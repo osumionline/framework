@@ -1,5 +1,24 @@
 Proximamente en Osumi Framework:
 
+**10.0 — En desarrollo (`10.x-dev`)**
+
+- Caché de rutas, metadatos de modelos y DTOs; profiler integrado y benchmarks reproducibles.
+- ORM: mapeo explícito de tablas, descubrimiento recursivo, precisión temporal y caché de resultados (aceptaciones S05, S01 y S15 completadas dentro de su alcance).
+- Tipos numéricos canónicos de MariaDB, incluidos `UNSIGNED` y decimales exactos: bloque C1.4c cerrado.
+- `CHAR` y `VARCHAR` Unicode en el ORM: C1.4d.1 completado; generación e introspección textual pendientes.
+- Pendientes: familia TEXT, JSON, restantes contratos ORM y de rendimiento, migración final de nomenclatura y preparación de release.
+- Punto de continuidad: [checkpoint C1.4d.1](docs/validation/ofw10-development-checkpoint-c14d1.md).
+
+**10.1 — Planificado:** MCP.
+
+**10.2 — Planificado:** OMetadata, OpenAPI, sitemap y robots.
+
+**10.3 — Planificado:** WebSockets.
+
+**~~9.12.2~~**
+
+- Corrección de concurrencia y escrituras parciales en OLog.
+
 **~~9.12.1~~**
 
 - Soporte para `OField::CURRENT_TIMESTAMP` como valor por defecto dinámico de campos `OField::DATETIME`.

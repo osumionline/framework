@@ -6,7 +6,8 @@ This file is optimized for AI systems. Prefer explicit, strictly typed code and 
 
 ## Version
 
-- Framework: 9.12.2
+- Framework documentation: 10.0 development (`10.x-dev`; not released)
+- Last released version: 9.12.2
 - PHP: 8.5+
 - `declare(strict_types=1);` should be used in PHP files.
 
@@ -150,7 +151,18 @@ SQL `DATE` fields use `OField::DATE` with PHP `?string` values in canonical `Y-m
 
 `OField::DATETIME` fields may use `default: OField::CURRENT_TIMESTAMP`. This is a dedicated ORM sentinel, not the literal string `"CURRENT_TIMESTAMP"`. The ORM resolves it to the current `Y-m-d H:i:s` value when defaults are applied and generates it as unquoted SQL `DEFAULT CURRENT_TIMESTAMP`. `generateModelFromDB` recognizes both `CURRENT_TIMESTAMP` and `CURRENT_TIMESTAMP()` for `DATETIME` columns. Other dynamic SQL expressions remain unsupported.
 
-Signed SQL `BIGINT` fields use `OField::BIGINT` with PHP `?int` and require a 64-bit PHP environment. BIGINT may be used as a primary key and auto-increment field. `UNSIGNED` and `ZEROFILL` are not supported.
+Signed SQL `BIGINT` fields use `OField::BIGINT` with PHP `?int` and require a 64-bit PHP environment. BIGINT may be used as a primary key and auto-increment field. Model discovery is recursive; `protected static function getTableName(): string` selects the physical table. Automatic timestamps inherit `orm.timestamp_precision` (0 by default; 0–6); explicit DATETIME fields default to seconds unless overridden. The result cache defaults to 128 entries and 65536 estimated bytes per entry; it is bypassed during active transactions. Use `findOneFresh()`, `where()`/`all()` with `['cache' => false]`, or `OModel::invalidateResultsCache()` for explicit freshness.
+
+- Canonical integer types enforce their signed/unsigned SQL ranges. `unsigned: true` is supported on canonical integers, `FLOAT`, `DOUBLE` and `DECIMAL`, not on `NUMBER`, `BOOL` or text fields. `INT UNSIGNED` requires 64-bit PHP. `BIGINT UNSIGNED` uses exact decimal strings, including generated identities and query parameters; its range is `0` to `18446744073709551615`. Never convert it to PHP `float` or an out-of-range PHP `int`.
+- `FLOAT` and `DOUBLE` are approximate; non-finite values and nonzero inputs that underflow to zero are rejected. MariaDB may round `FLOAT` to binary32 on storage. `DECIMAL` is exact, with no automatic rounding. Unsigned numeric fields reject negative values. `ZEROFILL` is not supported by database introspection.
+- `CHAR` and `VARCHAR` use valid UTF-8 strings and count Unicode code points, not bytes or grapheme clusters. `CHAR` accepts `max` from 1 to 255; `VARCHAR` requires a positive `max`, subject to server/row limits. No automatic padding, trimming or Unicode normalization is performed by PHP; MariaDB may strip trailing spaces on `CHAR` retrieval. Length and encoding are checked on normalization (constructor, hydration, conditions, defaults) and before saving direct assignments.
+- `NUMBER` and `TEXT` are deprecated compatibility types. At this checkpoint `TEXT` still generates `VARCHAR(max)` and retains the old byte-based save validation. Do not treat it as native SQL `TEXT` yet. The migration to canonical names will be implemented at the end of the development cycle.
+
+Auto-increment requires an integer type and no default. `CHAR` and `VARCHAR` can be non-incremental primary keys; `DECIMAL` cannot be a primary key.
+
+`generateModel` already emits canonical numeric types and `CHAR`/`VARCHAR`. JSON-based `generateModelFrom`, `OBuild` and `generateModelFromDB` support the canonical numeric types and `VARCHAR`; `CHAR` generation and database introspection are still pending. Native `TINYTEXT`, `TEXT`, `MEDIUMTEXT` and JSON support are not complete.
+
+Development checkpoint: `docs/validation/ofw10-development-checkpoint-c14d1.md`.
 
 ## Logging (`OLog`)
 
