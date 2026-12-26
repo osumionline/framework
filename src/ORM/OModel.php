@@ -370,6 +370,7 @@ abstract class OModel {
 
 				break;
 
+			case OField::CHAR:
 			case OField::VARCHAR:
 			case OField::TEXT:
 			case OField::LONGTEXT:
@@ -478,6 +479,7 @@ abstract class OModel {
 	 *     fields: array<string, array{
 	 *         type: string,
 	 *         unsigned: bool,
+	 *         max: int|null,
 	 *         precision: int|null,
 	 *         scale: int|null,
 	 *         timestamp_precision: int|null
@@ -501,6 +503,18 @@ abstract class OModel {
 		int $default_precision
 	): string|int|float|bool|null {
 		$field = $schema['fields'][$field_name];
+
+		if (
+			$value !== null &&
+			OTextType::isCharacterType($field['type'])
+		) {
+			return OTextType::normalizeCharacterValue(
+				$field_name,
+				$field['type'],
+				$value,
+				$field['max']
+			);
+		}
 
 		if ($field['unsigned'] && $value !== null) {
 			return self::normalizeUnsignedModelValue(
@@ -612,9 +626,25 @@ abstract class OModel {
 			}
 		}
 
-		if (($type === OField::VARCHAR || $type === OField::TEXT) && $field->max <= 0) {
+		if (
+			(
+				OTextType::isCharacterType($type) ||
+				$type === OField::TEXT
+			) &&
+			$field->max <= 0
+		) {
 			throw new Exception(
 				"Text field '{$field_name}' must define a maximum length greater than zero."
+			);
+		}
+
+		if (
+			$type === OField::CHAR &&
+			$field->max > OTextType::CHAR_MAX_LENGTH
+		) {
+			throw new Exception(
+				"CHAR field '{$field_name}' cannot define a maximum length greater than " .
+					OTextType::CHAR_MAX_LENGTH . '.'
 			);
 		}
 
@@ -690,6 +720,7 @@ abstract class OModel {
 				}
 				break;
 
+			case OField::CHAR:
 			case OField::VARCHAR:
 			case OField::TEXT:
 			case OField::LONGTEXT:
@@ -935,23 +966,35 @@ abstract class OModel {
 
 				if (
 					$field_schema['default'] !== null &&
-					!self::isCurrentTimestampDefault($field_schema['type'], $field_schema['default'])
+					!self::isCurrentTimestampDefault(
+						$field_schema['type'],
+						$field_schema['default']
+					)
 				) {
-					$field_schema['default'] = $field_schema['unsigned']
-						? self::normalizeUnsignedModelValue(
+					if (OTextType::isCharacterType($field_schema['type'])) {
+						$field_schema['default'] = OTextType::normalizeCharacterValue(
 							$field_name,
 							$field_schema['type'],
 							$field_schema['default'],
-							$field_schema['precision'],
-							$field_schema['scale']
-						)
-						: self::normalizeModelValue(
-							$field_name,
-							$field_schema['type'],
-							$field_schema['default'],
-							$field_schema['precision'],
-							$field_schema['scale']
+							$field_schema['max']
 						);
+					} else {
+						$field_schema['default'] = $field_schema['unsigned']
+							? self::normalizeUnsignedModelValue(
+								$field_name,
+								$field_schema['type'],
+								$field_schema['default'],
+								$field_schema['precision'],
+								$field_schema['scale']
+							)
+							: self::normalizeModelValue(
+								$field_name,
+								$field_schema['type'],
+								$field_schema['default'],
+								$field_schema['precision'],
+								$field_schema['scale']
+							);
+					}
 				}
 
 				$schema['fields'][$field_name] = $field_schema;
@@ -1143,10 +1186,21 @@ abstract class OModel {
 					);
 					break;
 
+				case OField::CHAR:
 				case OField::VARCHAR:
+					$this->$field_name = OTextType::normalizeCharacterValue(
+						$field_name,
+						$field['type'],
+						$value,
+						$field['max']
+					);
+					break;
+
 				case OField::TEXT:
 					if (!is_string($value)) {
-						throw new Exception("The '{$field_name}' field must be a text string.");
+						throw new Exception(
+							"The '{$field_name}' field must be a text string."
+						);
 					}
 					if (isset($field['max']) && strlen($value) > $field['max']) {
 						throw new Exception(
@@ -2565,7 +2619,18 @@ abstract class OModel {
 			} elseif (OIntegerType::hasExplicitSignedRange($field_type)) {
 				OIntegerType::normalizeSignedValue($primary_key, $field_type, $this->$primary_key);
 			} elseif (OFloatType::isFloatingPoint($field_type)) {
-				OFloatType::normalizeValue($primary_key, $field_type, $this->$primary_key);
+				OFloatType::normalizeValue(
+					$primary_key,
+					$field_type,
+					$this->$primary_key
+				);
+			} elseif (OTextType::isCharacterType($field_type)) {
+				OTextType::normalizeCharacterValue(
+					$primary_key,
+					$field_type,
+					$this->$primary_key,
+					$field['max']
+				);
 			}
 		}
 	}
@@ -2806,6 +2871,11 @@ abstract class OModel {
 
 				case OField::DECIMAL:
 					$sql_field .= " DECIMAL({$field['precision']},{$field['scale']})";
+					break;
+
+				case OField::CHAR:
+					$sql_field .= " CHAR({$field['max']})";
+					$sql_field .= ' COLLATE utf8mb4_unicode_ci';
 					break;
 
 				case OField::VARCHAR:

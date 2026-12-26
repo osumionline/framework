@@ -15,6 +15,7 @@ class OField {
 	public const MEDIUMINT = 'MEDIUMINT';
 	public const INT = 'INT';
 	public const BIGINT = 'BIGINT';
+	public const CHAR = 'CHAR';
 	public const VARCHAR = 'VARCHAR';
 	public const LONGTEXT = 'LONGTEXT';
 	public const FLOAT = 'FLOAT';
@@ -74,7 +75,8 @@ class OField {
 	 * @param mixed $default Default value applied to new records when the field is
 	 *                       null. Also used when generating the SQL column definition.
 	 *                       Defaults to null.
-	 * @param int $max Maximum field size. Default is 50.
+	 * @param int $max Maximum field size. For CHAR and VARCHAR, this is the
+	 *                 maximum number of Unicode characters. Default is 50.
 	 * @param string $comment Field comment. Default is empty string.
 	 * @param bool $visible Indicates whether the field is visible when serializing.
 	 *                      Defaults to true.
