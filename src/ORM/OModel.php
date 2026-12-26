@@ -370,17 +370,25 @@ abstract class OModel {
 
 				break;
 
-			case OField::CHAR:
-			case OField::VARCHAR:
-			case OField::TEXT:
-			case OField::LONGTEXT:
-			case OField::DATE:
-			case OField::DATETIME:
-				if (is_string($value)) {
-					return $value;
-				}
+			case OField::TINYTEXT:
+case OField::MEDIUMTEXT:
+case OField::LONGTEXT:
+    return OTextType::normalizeByteLimitedValue(
+        $field_name,
+        $field_type,
+        $value
+    );
 
-				break;
+case OField::CHAR:
+case OField::VARCHAR:
+case OField::TEXT:
+case OField::DATE:
+case OField::DATETIME:
+    if (is_string($value)) {
+        return $value;
+    }
+
+    break;
 
 			default:
 				throw new \UnexpectedValueException(
@@ -621,10 +629,25 @@ abstract class OModel {
 				);
 			}
 
-			if ($type === OField::DECIMAL) {
-				throw new Exception("Primary key field '{$field_name}' cannot use OField::DECIMAL.");
-			}
-		}
+			    if ($type === OField::DECIMAL) {
+        throw new Exception("Primary key field '{$field_name}' cannot use OField::DECIMAL.");
+    }
+
+    if (OTextType::isByteLimitedType($type)) {
+        throw new Exception(
+            "Primary key field '{$field_name}' cannot use OField::{$type}."
+        );
+    }
+}
+
+if (
+    OTextType::isByteLimitedType($type) &&
+    $field->ref !== ''
+) {
+    throw new Exception(
+        "Foreign key field '{$field_name}' cannot use OField::{$type}."
+    );
+}
 
 		if (
 			(
@@ -721,15 +744,17 @@ abstract class OModel {
 				break;
 
 			case OField::CHAR:
-			case OField::VARCHAR:
-			case OField::TEXT:
-			case OField::LONGTEXT:
-				if ($property_type_name !== 'string') {
-					throw new Exception(
-						"The type of the property '{$field_name}' does not match the expected type '{$type}'."
-					);
-				}
-				break;
+case OField::VARCHAR:
+case OField::TEXT:
+case OField::TINYTEXT:
+case OField::MEDIUMTEXT:
+case OField::LONGTEXT:
+    if ($property_type_name !== 'string') {
+        throw new Exception(
+            "The type of the property '{$field_name}' does not match the expected type '{$type}'."
+        );
+    }
+    break;
 
 			case OField::BOOL:
 				if ($property_type_name !== 'bool') {
@@ -956,6 +981,13 @@ abstract class OModel {
 						);
 					}
 				}
+				
+				// Byte-limited text types use their intrinsic SQL length limit.
+if (OTextType::isByteLimitedType($field_schema['type'])) {
+    $field_schema['max'] = OTextType::getMaximumByteLength(
+        $field_schema['type']
+    );
+}
 
 				// Get property default value if one is explicitly defined
 				$default_value = $property->hasDefaultValue() ? $property->getDefaultValue() : null;
@@ -1209,11 +1241,15 @@ abstract class OModel {
 					}
 					break;
 
-				case OField::LONGTEXT:
-					if (!is_string($value)) {
-						throw new Exception("The '{$field_name}' field must be a text string.");
-					}
-					break;
+				case OField::TINYTEXT:
+case OField::MEDIUMTEXT:
+case OField::LONGTEXT:
+    $this->$field_name = OTextType::normalizeByteLimitedValue(
+        $field_name,
+        $field['type'],
+        $value
+    );
+    break;
 
 				case OField::BOOL:
 					if (!is_bool($value)) {
@@ -2884,9 +2920,11 @@ abstract class OModel {
 					$sql_field .= ' COLLATE utf8mb4_unicode_ci';
 					break;
 
-				case OField::LONGTEXT:
-					$sql_field .= ' LONGTEXT COLLATE utf8mb4_unicode_ci';
-					break;
+				case OField::TINYTEXT:
+case OField::MEDIUMTEXT:
+case OField::LONGTEXT:
+    $sql_field .= " {$field['type']} COLLATE utf8mb4_unicode_ci";
+    break;
 
 				case OField::BOOL:
 					$sql_field .= ' TINYINT(1)';
