@@ -187,8 +187,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {

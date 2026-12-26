@@ -1007,9 +1007,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(
 				0,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')->fetchColumn()
 			);
 		} finally {
 			try {
@@ -1210,29 +1208,14 @@ final class OModelMariaDbContractTest extends TestCase {
 				'unsigned_decimal' => 'decimal(24,4) unsigned',
 				'nullable_decimal' => 'decimal(24,4) unsigned'
 			],
-			array_column(
-				$numeric_columns,
-				'COLUMN_TYPE',
-				'COLUMN_NAME'
-			)
+			array_column($numeric_columns, 'COLUMN_TYPE', 'COLUMN_NAME')
 		);
 
 		foreach ($numeric_columns as $column) {
-			if (
-				str_starts_with(
-					$column['COLUMN_TYPE'],
-					'decimal'
-				)
-			) {
-				self::assertSame(
-					24,
-					(int) $column['NUMERIC_PRECISION']
-				);
+			if (str_starts_with($column['COLUMN_TYPE'], 'decimal')) {
+				self::assertSame(24, (int) $column['NUMERIC_PRECISION']);
 
-				self::assertSame(
-					4,
-					(int) $column['NUMERIC_SCALE']
-				);
+				self::assertSame(4, (int) $column['NUMERIC_SCALE']);
 			}
 		}
 
@@ -1267,11 +1250,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				'medium_value' => 'utf8mb4',
 				'long_value' => 'utf8mb4'
 			],
-			array_column(
-				$text_columns,
-				'CHARACTER_SET_NAME',
-				'COLUMN_NAME'
-			)
+			array_column($text_columns, 'CHARACTER_SET_NAME', 'COLUMN_NAME')
 		);
 
 		$keys = $pdo
@@ -1323,9 +1302,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame(
 			0,
-			(int) $pdo
-				->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')
-				->fetchColumn()
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_numeric_records`')->fetchColumn()
 		);
 	}
 
@@ -1686,23 +1663,17 @@ final class OModelMariaDbContractTest extends TestCase {
 			$precise_double = 1.2345678901234567;
 
 			/*
-		 * Read real MariaDB metadata.
-		 */
+			 * Read real MariaDB metadata.
+			 */
 			$task = new GenerateModelFromDBTask();
 
 			$db_name = new ReflectionProperty($task, 'db_name');
 
 			$db_name->setValue($task, self::DATABASE);
 
-			$get_columns = new ReflectionMethod(
-				$task,
-				'getColumns'
-			);
+			$get_columns = new ReflectionMethod($task, 'getColumns');
 
-			$columns = $get_columns->invoke(
-				$task,
-				'orm_contract_numeric_records'
-			);
+			$columns = $get_columns->invoke($task, 'orm_contract_numeric_records');
 
 			self::assertIsArray($columns);
 			self::assertCount(10, $columns);
@@ -1716,120 +1687,57 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertIsArray($definition);
 
-			$fields = array_column(
-				$definition['fields'],
-				null,
-				'name'
-			);
+			$fields = array_column($definition['fields'], null, 'name');
 
 			self::assertSame('OPK', $fields['id']['decorator']);
 
-			self::assertSame(
-				'OField::INT',
-				$fields['id']['type']
-			);
+			self::assertSame('OField::INT', $fields['id']['type']);
 
 			self::assertTrue($fields['id']['incr']);
 
 			$expected_fields = [
-				'signed_float' => [
-					OField::FLOAT,
-					false,
-					-12.5
-				],
-				'unsigned_float' => [
-					OField::FLOAT,
-					true,
-					12.5
-				],
-				'signed_double' => [
-					OField::DOUBLE,
-					false,
-					-1.25
-				],
-				'unsigned_double' => [
-					OField::DOUBLE,
-					true,
-					1.25
-				],
-				'signed_decimal' => [
-					OField::DECIMAL,
-					false,
-					$signed_default
-				],
-				'unsigned_decimal' => [
-					OField::DECIMAL,
-					true,
-					$maximum
-				],
-				'nullable_decimal' => [
-					OField::DECIMAL,
-					true,
-					null
-				]
+				'signed_float' => [OField::FLOAT, false, -12.5],
+				'unsigned_float' => [OField::FLOAT, true, 12.5],
+				'signed_double' => [OField::DOUBLE, false, -1.25],
+				'unsigned_double' => [OField::DOUBLE, true, 1.25],
+				'signed_decimal' => [OField::DECIMAL, false, $signed_default],
+				'unsigned_decimal' => [OField::DECIMAL, true, $maximum],
+				'nullable_decimal' => [OField::DECIMAL, true, null]
 			];
 
-			foreach (
-				$expected_fields
-				as $name => [$type, $unsigned, $default]
-			) {
-				self::assertSame(
-					'OField::' . $type,
-					$fields[$name]['type']
-				);
+			foreach ($expected_fields as $name => [$type, $unsigned, $default]) {
+				self::assertSame('OField::' . $type, $fields[$name]['type']);
 
 				self::assertSame(
-					$type === OField::DECIMAL
-						? 'string'
-						: 'float',
+					$type === OField::DECIMAL ? 'string' : 'float',
 					$fields[$name]['attribute_type']
 				);
 
-				self::assertSame(
-					$unsigned,
-					$fields[$name]['unsigned'] ?? false
-				);
+				self::assertSame($unsigned, $fields[$name]['unsigned'] ?? false);
 
-				self::assertSame(
-					$default,
-					$fields[$name]['default'] ?? null
-				);
+				self::assertSame($default, $fields[$name]['default'] ?? null);
 
-				self::assertSame(
-					$name === 'nullable_decimal',
-					$fields[$name]['nullable']
-				);
+				self::assertSame($name === 'nullable_decimal', $fields[$name]['nullable']);
 
 				if ($type === OField::DECIMAL) {
-					self::assertSame(
-						24,
-						$fields[$name]['precision']
-					);
+					self::assertSame(24, $fields[$name]['precision']);
 
-					self::assertSame(
-						4,
-						$fields[$name]['scale']
-					);
+					self::assertSame(4, $fields[$name]['scale']);
 				}
 			}
 
 			/*
-		 * Generate the actual ORM model.
-		 */
+			 * Generate the actual ORM model.
+			 */
 			$config = $GLOBALS['core']->config;
 
 			self::assertInstanceOf(OConfig::class, $config);
 
-			$config->setDir(
-				'ofw_template',
-				dirname(__DIR__, 3) . '/src/Assets/template/'
-			);
+			$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
 
 			$short_class_name = 'OrmContractNumericRecords';
 
-			$path = $config->getDir('base') .
-				$short_class_name .
-				'.php';
+			$path = $config->getDir('base') . $short_class_name . '.php';
 
 			self::assertSame(
 				'ok',
@@ -1845,37 +1753,20 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			require_once $path;
 
-			$class_name =
-				'Osumi\\OsumiFramework\\App\\Model\\' .
-				$short_class_name;
+			$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
 
 			$prototype = new $class_name();
 
 			$schema = $prototype->getModel();
 
-			self::assertSame(
-				'orm_contract_numeric_records',
-				$schema['table_name']
-			);
+			self::assertSame('orm_contract_numeric_records', $schema['table_name']);
 
-			foreach (
-				$expected_fields
-				as $name => [$type, $unsigned, $default]
-			) {
-				self::assertSame(
-					$type,
-					$schema['fields'][$name]['type']
-				);
+			foreach ($expected_fields as $name => [$type, $unsigned, $default]) {
+				self::assertSame($type, $schema['fields'][$name]['type']);
 
-				self::assertSame(
-					$unsigned,
-					$schema['fields'][$name]['unsigned']
-				);
+				self::assertSame($unsigned, $schema['fields'][$name]['unsigned']);
 
-				self::assertSame(
-					$default,
-					$schema['fields'][$name]['default']
-				);
+				self::assertSame($default, $schema['fields'][$name]['default']);
 			}
 
 			$sql = $prototype->toSQL();
@@ -1893,15 +1784,12 @@ final class OModelMariaDbContractTest extends TestCase {
 				]
 				as $expected_sql
 			) {
-				self::assertStringContainsString(
-					$expected_sql,
-					$sql
-				);
+				self::assertStringContainsString($expected_sql, $sql);
 			}
 
 			/*
-		 * Insert a record using the original database defaults.
-		 */
+			 * Insert a record using the original database defaults.
+			 */
 			$first = $class_name::create();
 
 			self::assertTrue($first->save());
@@ -1916,20 +1804,14 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertInstanceOf(OModel::class, $first_found);
 
-			foreach (
-				$expected_fields
-				as $name => [$type, $unsigned, $default]
-			) {
-				self::assertSame(
-					$default,
-					$first_found->$name
-				);
+			foreach ($expected_fields as $name => [$type, $unsigned, $default]) {
+				self::assertSame($default, $first_found->$name);
 			}
 
 			/*
-		 * Insert adjacent decimal values and approximate
-		 * floating-point values under reduced PHP precision.
-		 */
+			 * Insert adjacent decimal values and approximate
+			 * floating-point values under reduced PHP precision.
+			 */
 			$previous_precision = ini_get('precision');
 
 			self::assertIsString($previous_precision);
@@ -1964,46 +1846,23 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertInstanceOf(OModel::class, $second_found);
 
-			self::assertEqualsWithDelta(
-				-0.1,
-				$second_found->signed_float,
-				0.0000001
-			);
+			self::assertEqualsWithDelta(-0.1, $second_found->signed_float, 0.0000001);
 
-			self::assertEqualsWithDelta(
-				0.1,
-				$second_found->unsigned_float,
-				0.0000001
-			);
+			self::assertEqualsWithDelta(0.1, $second_found->unsigned_float, 0.0000001);
 
-			self::assertSame(
-				-$precise_double,
-				$second_found->signed_double
-			);
+			self::assertSame(-$precise_double, $second_found->signed_double);
 
-			self::assertSame(
-				$precise_double,
-				$second_found->unsigned_double
-			);
+			self::assertSame($precise_double, $second_found->unsigned_double);
 
-			self::assertSame(
-				$signed_next,
-				$second_found->signed_decimal
-			);
+			self::assertSame($signed_next, $second_found->signed_decimal);
 
-			self::assertSame(
-				$previous,
-				$second_found->unsigned_decimal
-			);
+			self::assertSame($previous, $second_found->unsigned_decimal);
 
-			self::assertSame(
-				'0.0001',
-				$second_found->nullable_decimal
-			);
+			self::assertSame('0.0001', $second_found->nullable_decimal);
 
 			/*
-		 * Independently verify the stored values using native SQL.
-		 */
+			 * Independently verify the stored values using native SQL.
+			 */
 			$statement = $pdo->prepare(
 				'SELECT signed_float, unsigned_float, ' .
 					'signed_double, unsigned_double, ' .
@@ -2014,11 +1873,7 @@ final class OModelMariaDbContractTest extends TestCase {
 					'WHERE id = :id'
 			);
 
-			$statement->bindValue(
-				':id',
-				$second_id,
-				PDO::PARAM_INT
-			);
+			$statement->bindValue(':id', $second_id, PDO::PARAM_INT);
 
 			self::assertTrue($statement->execute());
 
@@ -2026,57 +1881,25 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertIsArray($row);
 
-			self::assertEqualsWithDelta(
-				0.1,
-				(float) $row['unsigned_float'],
-				0.0000001
-			);
+			self::assertEqualsWithDelta(0.1, (float) $row['unsigned_float'], 0.0000001);
 
-			self::assertSame(
-				$precise_double,
-				(float) $row['unsigned_double']
-			);
+			self::assertSame($precise_double, (float) $row['unsigned_double']);
 
-			self::assertSame(
-				$signed_next,
-				$row['signed_decimal']
-			);
+			self::assertSame($signed_next, $row['signed_decimal']);
 
-			self::assertSame(
-				$previous,
-				$row['unsigned_decimal']
-			);
+			self::assertSame($previous, $row['unsigned_decimal']);
 
-			self::assertSame(
-				'0.0001',
-				$row['nullable_decimal']
-			);
+			self::assertSame('0.0001', $row['nullable_decimal']);
 
 			/*
-		 * Exact decimal conditions must distinguish adjacent values.
-		 */
+			 * Exact decimal conditions must distinguish adjacent values.
+			 */
 			foreach (
 				[
-					[
-						'unsigned_decimal',
-						$maximum,
-						$first_id
-					],
-					[
-						'unsigned_decimal',
-						$previous,
-						$second_id
-					],
-					[
-						'signed_decimal',
-						$signed_default,
-						$first_id
-					],
-					[
-						'signed_decimal',
-						$signed_next,
-						$second_id
-					]
+					['unsigned_decimal', $maximum, $first_id],
+					['unsigned_decimal', $previous, $second_id],
+					['signed_decimal', $signed_default, $first_id],
+					['signed_decimal', $signed_next, $second_id]
 				]
 				as [$field, $value, $expected_id]
 			) {
@@ -2086,10 +1909,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 				self::assertCount(1, $matches);
 
-				self::assertSame(
-					$expected_id,
-					$matches[0]->id
-				);
+				self::assertSame($expected_id, $matches[0]->id);
 
 				self::assertSame(
 					1,
@@ -2100,9 +1920,9 @@ final class OModelMariaDbContractTest extends TestCase {
 			}
 
 			/*
-		 * Verify floating-point conditions with exactly
-		 * representable values.
-		 */
+			 * Verify floating-point conditions with exactly
+			 * representable values.
+			 */
 			self::assertSame(
 				$first_id,
 				$class_name::findOne([
@@ -2129,32 +1949,21 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertCount(2, $class_name::all());
 
 			/*
-		 * Verify lossless decimal JSON serialization.
-		 */
-			$json = json_decode(
-				$first_found->toJSON(),
-				true,
-				512,
-				JSON_THROW_ON_ERROR
-			);
+			 * Verify lossless decimal JSON serialization.
+			 */
+			$json = json_decode($first_found->toJSON(), true, 512, JSON_THROW_ON_ERROR);
 
 			self::assertIsArray($json);
 
-			self::assertSame(
-				$maximum,
-				$json['unsigned_decimal']
-			);
+			self::assertSame($maximum, $json['unsigned_decimal']);
 
-			self::assertSame(
-				$signed_default,
-				$json['signed_decimal']
-			);
+			self::assertSame($signed_default, $json['signed_decimal']);
 
 			self::assertNull($json['nullable_decimal']);
 
 			/*
-		 * Invalid unsigned values must not modify existing rows.
-		 */
+			 * Invalid unsigned values must not modify existing rows.
+			 */
 			foreach (
 				[
 					'unsigned_float' => -1.0,
@@ -2176,14 +1985,9 @@ final class OModelMariaDbContractTest extends TestCase {
 				try {
 					$invalid->save();
 
-					self::fail(
-						"Negative unsigned field '{$field}' was accepted."
-					);
+					self::fail("Negative unsigned field '{$field}' was accepted.");
 				} catch (UnexpectedValueException $exception) {
-					self::assertStringContainsString(
-						$field,
-						$exception->getMessage()
-					);
+					self::assertStringContainsString($field, $exception->getMessage());
 				}
 
 				self::assertSame(
@@ -2195,8 +1999,8 @@ final class OModelMariaDbContractTest extends TestCase {
 			}
 
 			/*
-		 * Update every numeric family.
-		 */
+			 * Update every numeric family.
+			 */
 			$updated_values = [
 				'signed_float' => -2.5,
 				'unsigned_float' => 2.5,
@@ -2220,10 +2024,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertInstanceOf(OModel::class, $updated);
 
 			foreach ($updated_values as $name => $value) {
-				self::assertSame(
-					$value,
-					$updated->$name
-				);
+				self::assertSame($value, $updated->$name);
 			}
 
 			self::assertSame(
@@ -2241,8 +2042,8 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 
 			/*
-		 * Delete only the first record.
-		 */
+			 * Delete only the first record.
+			 */
 			self::assertTrue($updated->delete());
 
 			self::assertNull(
@@ -2261,10 +2062,10 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame(1, $class_name::count());
 
 			/*
-		 * Leave the second record in the transaction.
-		 * The integration harness must roll it back
-		 * and verify the empty dedicated schema.
-		 */
+			 * Leave the second record in the transaction.
+			 * The integration harness must roll it back
+			 * and verify the empty dedicated schema.
+			 */
 		});
 	}
 
@@ -2283,10 +2084,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertIsString($sql_mode);
 
 			self::assertNotEmpty(
-				array_intersect(
-					['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'],
-					explode(',', $sql_mode)
-				),
+				array_intersect(['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'], explode(',', $sql_mode)),
 				'Native textual acceptance requires strict MariaDB SQL mode.'
 			);
 
@@ -2337,15 +2135,12 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(10, strlen($row['fixed_value']));
 
-			self::assertSame(
-				4,
-				preg_match_all('/./us', $row['fixed_value'])
-			);
+			self::assertSame(4, preg_match_all('/./us', $row['fixed_value']));
 
 			/*
- * Decode real MariaDB metadata independently of the physical
- * default values already verified above.
- */
+			 * Decode real MariaDB metadata independently of the physical
+			 * default values already verified above.
+			 */
 			$metadata = $pdo
 				->query(
 					'SELECT COLUMN_NAME, COLUMN_DEFAULT ' .
@@ -2359,13 +2154,10 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			$task = new GenerateModelFromDBTask();
 
-			$parser = new ReflectionMethod(
-				$task,
-				'parseColumnDefault'
-			);
+			$parser = new ReflectionMethod($task, 'parseColumnDefault');
 
 			$expected_defaults = [
-				'varchar_value' => ["NULL", 'OField::VARCHAR'],
+				'varchar_value' => ['NULL', 'OField::VARCHAR'],
 				'tiny_value' => ["O'Brien", 'OField::TINYTEXT'],
 				'medium_value' => ['C:\\tmp\\file', 'OField::MEDIUMTEXT'],
 				'long_value' => [null, 'OField::LONGTEXT']
@@ -2376,37 +2168,23 @@ final class OModelMariaDbContractTest extends TestCase {
 
 				self::assertSame(
 					$expected,
-					$parser->invoke(
-						$task,
-						$field,
-						'string',
-						$metadata[$field],
-						$type
-					)
+					$parser->invoke($task, $field, 'string', $metadata[$field], $type)
 				);
 			}
 
 			/*
- * Verify whether DEFAULT() preserves supplementary Unicode
- * characters when a physical record exists.
- */
+			 * Verify whether DEFAULT() preserves supplementary Unicode
+			 * characters when a physical record exists.
+			 */
 			$physical_default = $pdo
-				->query(
-					'SELECT HEX(DEFAULT(`fixed_value`)) ' .
-						'FROM `orm_contract_text_records` LIMIT 1'
-				)
+				->query('SELECT HEX(DEFAULT(`fixed_value`)) ' . 'FROM `orm_contract_text_records` LIMIT 1')
 				->fetchColumn();
 
-			self::assertSame(
-				strtoupper(bin2hex('é雪🚀x')),
-				$physical_default
-			);
+			self::assertSame(strtoupper(bin2hex('é雪🚀x')), $physical_default);
 
 			self::assertSame(
 				1,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_text_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_text_records`')->fetchColumn()
 			);
 		});
 	}
