@@ -90,12 +90,95 @@ final class GenerateModelFromDBTaskTest extends TestCase {
 			'literal null string' => ['string', "'NULL'", 'NULL'],
 			'string literal' => ['string', "'Hello'", 'Hello'],
 			'escaped apostrophe' => ['string', "'O''Reilly'", "O'Reilly"],
+			'MariaDB escaped apostrophe' => [
+				'string',
+				"'O\\'Brien'",
+				"O'Brien"
+			],
+			'MariaDB escaped backslashes' => [
+				'string',
+				"'C:\\\\tmp\\\\file'",
+				'C:\\tmp\\file'
+			],
+			'escaped double quote' => [
+				'string',
+				"'\\\"'",
+				'"'
+			],
+			'escaped control characters' => [
+				'string',
+				"'\\0\\b\\n\\r\\t\\Z'",
+				"\0\x08\n\r\t\x1a"
+			],
+			'backslash followed by apostrophe' => [
+				'string',
+				"'" . "\\\\" . "\\'" . "'",
+				"\\'"
+			],
+			'apostrophe at end of literal' => [
+				'string',
+				"'end\\''",
+				"end'"
+			],
+			'backslash at end of literal' => [
+				'string',
+				"'end\\\\'",
+				'end\\'
+			],
+			'Unicode with escaped apostrophe' => [
+				'string',
+				"'é雪🚀 O\\'Brien'",
+				"é雪🚀 O'Brien"
+			],
+			'empty string' => [
+				'string',
+				"''",
+				''
+			],
 			'integer' => ['int', '42', 42],
 			'negative integer' => ['int', '-42', -42],
 			'float' => ['float', '12.50', 12.5],
 			'boolean true' => ['bool', '1', true],
 			'boolean false' => ['bool', '0', false]
 		];
+	}
+
+	/**
+	 * Provide malformed literals and unsupported SQL expressions.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function invalidQuotedDefaultProvider(): array {
+		return [
+			'unknown escape' => ["'value\\q'"],
+			'escaped closing quote' => ["'value\\'"],
+			'unescaped internal quote' => ["'one'two'"],
+			'concatenated literals' => ["'one' || 'two'"],
+			'adjacent literals' => ["'one' 'two'"],
+			'expression after escaped apostrophe' => [
+				"'O\\'Brien' || 'other'"
+			]
+		];
+	}
+
+	/**
+	 * Verify that malformed literals and SQL expressions remain rejected.
+	 */
+	#[DataProvider('invalidQuotedDefaultProvider')]
+	public function testInvalidQuotedDefaultsAreRejected(
+		string $column_default
+	): void {
+		$this->expectException(\RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			'cannot be represented as an ORM default value'
+		);
+
+		$this->parseColumnDefault(
+			'field',
+			'string',
+			$column_default
+		);
 	}
 
 	/**

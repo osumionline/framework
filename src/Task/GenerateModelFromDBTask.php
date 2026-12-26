@@ -53,32 +53,80 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
-	 * Determine whether a column default is a single quoted SQL literal.
+	 * Decode a single quoted MariaDB column default literal.
 	 *
-	 * Escaped apostrophes are represented by doubled single quotes.
+	 * MariaDB metadata uses backslash escape sequences independently
+	 * of the session's NO_BACKSLASH_ESCAPES mode.
+	 * Doubled apostrophes are also supported.
 	 *
 	 * @param string $value Raw MariaDB COLUMN_DEFAULT metadata.
 	 *
-	 * @return bool Whether the value is a single quoted literal.
+	 * @return string|null Decoded literal, or null if the value is not
+	 *                     a supported single quoted literal.
 	 */
-	private function isQuotedColumnDefault(string $value): bool {
+	private function decodeQuotedColumnDefault(string $value): ?string {
 		$last = strlen($value) - 1;
 
 		if ($last < 1 || $value[0] !== "'" || $value[$last] !== "'") {
-			return false;
+			return null;
 		}
 
+		$decoded = '';
 		$offset = 1;
 
-		while (($quote = strpos($value, "'", $offset)) !== false && $quote < $last) {
-			if ($quote + 1 >= $last || $value[$quote + 1] !== "'") {
-				return false;
+		while ($offset < $last) {
+			$length = strcspn($value, "'\\", $offset, $last - $offset);
+
+			if ($length > 0) {
+				$decoded .= substr($value, $offset, $length);
+				$offset += $length;
 			}
 
-			$offset = $quote + 2;
+			if ($offset === $last) {
+				break;
+			}
+
+			$character = $value[$offset++];
+
+			if ($offset >= $last) {
+				return null;
+			}
+
+			$escaped = $value[$offset++];
+
+			if ($character === "'") {
+				if ($escaped !== "'") {
+					return null;
+				}
+
+				$decoded .= "'";
+
+				continue;
+			}
+
+			$replacement = match ($escaped) {
+				'\\' => '\\',
+				"'" => "'",
+				'"' => '"',
+				'0' => "\0",
+				'b' => "\x08",
+				'n' => "\n",
+				'r' => "\r",
+				't' => "\t",
+				'Z' => "\x1a",
+				'%' => '\\%',
+				'_' => '\\_',
+				default => null
+			};
+
+			if ($replacement === null) {
+				return null;
+			}
+
+			$decoded .= $replacement;
 		}
 
-		return true;
+		return $decoded;
 	}
 
 	/**
@@ -131,20 +179,16 @@ class GenerateModelFromDBTask extends OTask {
 			return null;
 		}
 
-		$is_quoted = $this->isQuotedColumnDefault($column_default);
+		$decoded = $this->decodeQuotedColumnDefault($column_default);
 
-		$value = $column_default;
+		$is_quoted = $decoded !== null;
 
-		if ($is_quoted) {
-			$value = substr($column_default, 1, -1);
-
-			$value = str_replace("''", "'", $value);
-		}
+		$value = $decoded ?? $column_default;
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-				? substr($field_type, strlen('OField::'))
-				: null;
+			? substr($field_type, strlen('OField::'))
+			: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {

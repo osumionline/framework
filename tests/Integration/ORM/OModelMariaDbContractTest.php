@@ -2342,6 +2342,66 @@ final class OModelMariaDbContractTest extends TestCase {
 				preg_match_all('/./us', $row['fixed_value'])
 			);
 
+			/*
+ * Decode real MariaDB metadata independently of the physical
+ * default values already verified above.
+ */
+			$metadata = $pdo
+				->query(
+					'SELECT COLUMN_NAME, COLUMN_DEFAULT ' .
+						'FROM information_schema.COLUMNS ' .
+						'WHERE TABLE_SCHEMA = DATABASE() ' .
+						"AND TABLE_NAME = 'orm_contract_text_records' " .
+						"AND COLUMN_NAME IN ('varchar_value', 'tiny_value', " .
+						"'medium_value', 'long_value')"
+				)
+				->fetchAll(PDO::FETCH_KEY_PAIR);
+
+			$task = new GenerateModelFromDBTask();
+
+			$parser = new ReflectionMethod(
+				$task,
+				'parseColumnDefault'
+			);
+
+			$expected_defaults = [
+				'varchar_value' => ["NULL", 'OField::VARCHAR'],
+				'tiny_value' => ["O'Brien", 'OField::TINYTEXT'],
+				'medium_value' => ['C:\\tmp\\file', 'OField::MEDIUMTEXT'],
+				'long_value' => [null, 'OField::LONGTEXT']
+			];
+
+			foreach ($expected_defaults as $field => [$expected, $type]) {
+				self::assertArrayHasKey($field, $metadata);
+
+				self::assertSame(
+					$expected,
+					$parser->invoke(
+						$task,
+						$field,
+						'string',
+						$metadata[$field],
+						$type
+					)
+				);
+			}
+
+			/*
+ * Verify whether DEFAULT() preserves supplementary Unicode
+ * characters when a physical record exists.
+ */
+			$physical_default = $pdo
+				->query(
+					'SELECT HEX(DEFAULT(`fixed_value`)) ' .
+						'FROM `orm_contract_text_records` LIMIT 1'
+				)
+				->fetchColumn();
+
+			self::assertSame(
+				strtoupper(bin2hex('é雪🚀x')),
+				$physical_default
+			);
+
 			self::assertSame(
 				1,
 				(int) $pdo
