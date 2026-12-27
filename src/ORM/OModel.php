@@ -375,6 +375,9 @@ abstract class OModel {
 			case OField::LONGTEXT:
 				return OTextType::normalizeByteLimitedValue($field_name, $field_type, $value);
 
+			case OField::JSON:
+				return OJsonType::normalizeValue($field_name, $value);
+
 			case OField::CHAR:
 			case OField::VARCHAR:
 			case OField::TEXT:
@@ -621,12 +624,15 @@ abstract class OModel {
 				throw new Exception("Primary key field '{$field_name}' cannot use OField::DECIMAL.");
 			}
 
-			if (OTextType::isByteLimitedType($type)) {
+			if (OTextType::isByteLimitedType($type) || $type === OField::JSON) {
 				throw new Exception("Primary key field '{$field_name}' cannot use OField::{$type}.");
 			}
 		}
 
-		if (OTextType::isByteLimitedType($type) && $field->ref !== '') {
+		if (
+			(OTextType::isByteLimitedType($type) || $type === OField::JSON) &&
+			$field->ref !== ''
+		) {
 			throw new Exception("Foreign key field '{$field_name}' cannot use OField::{$type}.");
 		}
 
@@ -722,6 +728,7 @@ abstract class OModel {
 			case OField::TINYTEXT:
 			case OField::MEDIUMTEXT:
 			case OField::LONGTEXT:
+			case OField::JSON:
 				if ($property_type_name !== 'string') {
 					throw new Exception(
 						"The type of the property '{$field_name}' does not match the expected type '{$type}'."
@@ -955,9 +962,11 @@ abstract class OModel {
 					}
 				}
 
-				// Byte-limited text types use their intrinsic SQL length limit.
+				// Byte-limited text types and JSON use their intrinsic SQL length limit.
 				if (OTextType::isByteLimitedType($field_schema['type'])) {
 					$field_schema['max'] = OTextType::getMaximumByteLength($field_schema['type']);
+				} elseif ($field_schema['type'] === OField::JSON) {
+					$field_schema['max'] = OTextType::getMaximumByteLength(OField::LONGTEXT);
 				}
 
 				// Get property default value if one is explicitly defined
@@ -1217,6 +1226,13 @@ abstract class OModel {
 					);
 					break;
 
+				case OField::JSON:
+					$this->$field_name = OJsonType::normalizeValue(
+						$field_name,
+						$value
+					);
+					break;
+
 				case OField::BOOL:
 					if (!is_bool($value)) {
 						throw new Exception("The '{$field_name}' field must be a boolean value.");
@@ -1248,8 +1264,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1436,13 +1452,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1507,8 +1523,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -2173,8 +2189,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2546,15 +2562,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
@@ -2903,6 +2919,10 @@ abstract class OModel {
 					$sql_field .= " {$field['type']} COLLATE utf8mb4_unicode_ci";
 					break;
 
+				case OField::JSON:
+					$sql_field .= ' JSON';
+					break;
+
 				case OField::BOOL:
 					$sql_field .= ' TINYINT(1)';
 					break;
@@ -2956,7 +2976,8 @@ abstract class OModel {
 					);
 				} elseif (
 					OTextType::isCharacterType($field['type']) ||
-					OTextType::isByteLimitedType($field['type'])
+					OTextType::isByteLimitedType($field['type']) ||
+					$field['type'] === OField::JSON
 				) {
 					$sql_field .= self::quoteCanonicalTextDefault($field['default']);
 				} else {

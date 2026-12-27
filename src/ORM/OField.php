@@ -20,6 +20,7 @@ class OField {
 	public const TINYTEXT = 'TINYTEXT';
 	public const MEDIUMTEXT = 'MEDIUMTEXT';
 	public const LONGTEXT = 'LONGTEXT';
+	public const JSON = 'JSON';
 	public const FLOAT = 'FLOAT';
 	public const DOUBLE = 'DOUBLE';
 	public const BOOL = 'BOOL';
@@ -80,8 +81,8 @@ class OField {
 	 * @param int $max Maximum field size. For CHAR and VARCHAR, this is the
 	 *                 maximum number of Unicode code points. For legacy TEXT,
 	 *                 the existing byte-based validation is preserved.
-	 *                 TINYTEXT, MEDIUMTEXT and LONGTEXT use their intrinsic
-	 *                 byte limits independently of this parameter.
+	 *                 TINYTEXT, MEDIUMTEXT, LONGTEXT and JSON use their
+	 *                 intrinsic byte limits independently of this parameter.
 	 *                 Default is 50.
 	 * @param string $comment Field comment. Default is empty string.
 	 * @param bool $visible Indicates whether the field is visible when serializing.
