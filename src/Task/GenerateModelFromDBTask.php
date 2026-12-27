@@ -224,8 +224,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -313,11 +313,9 @@ class GenerateModelFromDBTask extends OTask {
 				if (!$is_quoted) {
 					if (
 						$orm_type !== null &&
-						(
-							OTextType::isCharacterType($orm_type) ||
+						(OTextType::isCharacterType($orm_type) ||
 							OTextType::isByteLimitedType($orm_type) ||
-							$orm_type === OField::JSON
-						)
+							$orm_type === OField::JSON)
 					) {
 						$literal = $this->decodeCanonicalTextDefaultExpression($column_default);
 
@@ -399,15 +397,11 @@ class GenerateModelFromDBTask extends OTask {
 	 * @return bool Whether the column represents a JSON field.
 	 */
 	private function isJsonColumn(array $column): bool {
-		return strtolower((string) ($column['DATA_TYPE'] ?? '')) === 'longtext'
-			&& strtolower((string) ($column['COLUMN_TYPE'] ?? '')) === 'longtext'
-			&& ($column['CHARACTER_SET_NAME'] ?? null) === 'utf8mb4'
-			&& ($column['COLLATION_NAME'] ?? null) === 'utf8mb4_bin'
-			&& in_array(
-				$column['HAS_JSON_VALID_CHECK'] ?? null,
-				[1, '1'],
-				true
-			);
+		return strtolower((string) ($column['DATA_TYPE'] ?? '')) === 'longtext' &&
+			strtolower((string) ($column['COLUMN_TYPE'] ?? '')) === 'longtext' &&
+			($column['CHARACTER_SET_NAME'] ?? null) === 'utf8mb4' &&
+			($column['COLLATION_NAME'] ?? null) === 'utf8mb4_bin' &&
+			in_array($column['HAS_JSON_VALID_CHECK'] ?? null, [1, '1'], true);
 	}
 
 	/**
@@ -775,10 +769,7 @@ class GenerateModelFromDBTask extends OTask {
 
 		if (OTextType::isCharacterType($field_type)) {
 			$sql .= "FROM {$table} AS t LIMIT 1";
-		} elseif (
-			OTextType::isByteLimitedType($field_type) ||
-			$field_type === OField::JSON
-		) {
+		} elseif (OTextType::isByteLimitedType($field_type) || $field_type === OField::JSON) {
 			$sql .= 'FROM (SELECT 1 AS anchor) AS seed ' . "LEFT JOIN {$table} AS t ON 1 = 0";
 		} else {
 			throw new \RuntimeException("Unsupported textual default recovery type '{$field_type}'.");
@@ -848,11 +839,7 @@ class GenerateModelFromDBTask extends OTask {
 			return $recovered;
 		}
 
-		$metadata_representation = preg_replace(
-			'/[\x{10000}-\x{10ffff}]/u',
-			'?',
-			$recovered
-		);
+		$metadata_representation = preg_replace('/[\x{10000}-\x{10ffff}]/u', '?', $recovered);
 
 		if ($metadata_representation === $default) {
 			return $recovered;
@@ -867,11 +854,7 @@ class GenerateModelFromDBTask extends OTask {
 		 * default matches the potentially lossy metadata.
 		 */
 		if ($field_type === OField::JSON) {
-			$byte_representation = preg_replace(
-				'/[\x{10000}-\x{10ffff}]/u',
-				'????',
-				$recovered
-			);
+			$byte_representation = preg_replace('/[\x{10000}-\x{10ffff}]/u', '????', $recovered);
 
 			if ($byte_representation === $default) {
 				return $recovered;
@@ -1052,11 +1035,9 @@ c.`IS_NULLABLE`,
 				is_string($default) &&
 				is_string($column_default) &&
 				str_contains($column_default, '?') &&
-				(
-					OTextType::isCharacterType($orm_type) ||
+				(OTextType::isCharacterType($orm_type) ||
 					OTextType::isByteLimitedType($orm_type) ||
-					$orm_type === OField::JSON
-				)
+					$orm_type === OField::JSON)
 			) {
 				$default = $this->recoverTextualColumnDefault(
 					$table_name,
