@@ -197,7 +197,12 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				maximum_length: '4294967295',
 				default: "'O''Reilly 🚀'"
 			),
-			$this->column('escaped_text', 'mediumtext', 'mediumtext', default: "'C:\\\\tmp\\\\file'"),
+			$this->column(
+				'escaped_text',
+				'mediumtext',
+				'mediumtext',
+				default: "convert(unhex('433A5C746D705C66696C65') using utf8mb4)"
+			),
 			$this->column('empty_text', 'tinytext', 'tinytext', default: "''"),
 			$this->column('null_text', 'mediumtext', 'mediumtext', default: 'NULL'),
 			$this->column('literal_null_text', 'longtext', 'longtext', default: "'NULL'"),
@@ -306,7 +311,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			'empty_text' => '',
 			'null_text' => null,
 			'literal_null_text' => 'NULL',
-			'legacy_sql_text' => 'Legacy'
+			'legacy_sql_text' => 'Legacy',
+			'escaped_text' => 'C:\\tmp\\file',
 		];
 
 		foreach ($expected_defaults as $field => $default) {
@@ -335,7 +341,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			"`literal_null_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'NULL'",
 			'`legacy_sql_text` LONGTEXT',
 			'PRIMARY KEY (`id`)',
-			"`escaped_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'433A5C746D705C66696C65'"
+			"`escaped_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('433A5C746D705C66696C65') USING utf8mb4))"
 		];
 
 		foreach ($expected_sql as $sql_definition) {
@@ -430,7 +436,35 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				null,
 				"'one'two'",
 				'cannot be represented as an ORM default value'
-			]
+			],
+			'LONGTEXT odd encoded default' => [
+				'longtext',
+				'longtext',
+				null,
+				"convert(unhex('ABC') using utf8mb4)",
+				'cannot be represented as an ORM default value'
+			],
+			'LONGTEXT malformed encoded default' => [
+				'longtext',
+				'longtext',
+				null,
+				"convert(unhex('XYZ') using utf8mb4)",
+				'cannot be represented as an ORM default value'
+			],
+			'LONGTEXT unsupported default charset' => [
+				'longtext',
+				'longtext',
+				null,
+				"convert(unhex('4142') using latin1)",
+				'cannot be represented as an ORM default value'
+			],
+			'LONGTEXT nested default expression' => [
+				'longtext',
+				'longtext',
+				null,
+				"convert(unhex(concat('41', '42')) using utf8mb4)",
+				'cannot be represented as an ORM default value'
+			],
 		];
 	}
 
@@ -719,5 +753,31 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		self::assertSame('é雪', $fields[0]['default']);
 
 		self::assertCount(1, $this->pdo->queries);
+	}
+
+	/**
+	 * Verify that encoded defaults remain exact without querying
+	 * physical records in the database.
+	 */
+	public function testEncodedTextDefaultDoesNotRequireRecovery(): void {
+		$fields = $this->readColumns([
+			$this->column(
+				'value',
+				'varchar',
+				'varchar(4)',
+				maximum_length: 4,
+				default: "convert(unhex('413F5C42') using utf8mb4)"
+			)
+		]);
+
+		self::assertSame(
+			'A?\\B',
+			$fields[0]['default']
+		);
+
+		self::assertCount(
+			1,
+			$this->pdo->queries
+		);
 	}
 }

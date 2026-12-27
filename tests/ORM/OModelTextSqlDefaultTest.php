@@ -15,17 +15,17 @@ final class OModelTextSqlDefaultTest extends TestCase {
 	/**
 	 * Verify mode-independent SQL literals for canonical text types.
 	 */
-	public function testEscapedTextDefaultsUseHexadecimalLiterals(): void {
+	public function testEscapedTextDefaultsUseConstantExpressions(): void {
 		$model = new TextSqlDefaultContractModel();
 
 		$sql = $model->toSQL();
 
 		$expected = [
-			"`fixed_text` CHAR(4) COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'415C42'",
-			"`variable_text` VARCHAR(16) COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'4F5C27427269656E'",
-			"`tiny_text` TINYTEXT COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'6C696E650A09'",
-			"`medium_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'433A5C746D705C66696C65'",
-			"`long_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'F09F9A8000080D1A7F'"
+			"`fixed_text` CHAR(4) COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('415C42') USING utf8mb4))",
+			"`variable_text` VARCHAR(16) COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('4F5C27427269656E') USING utf8mb4))",
+			"`tiny_text` TINYTEXT COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('6C696E650A09') USING utf8mb4))",
+			"`medium_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('433A5C746D705C66696C65') USING utf8mb4))",
+			"`long_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT (CONVERT(UNHEX('F09F9A8000080D1A7F') USING utf8mb4))"
 		];
 
 		foreach ($expected as $definition) {
