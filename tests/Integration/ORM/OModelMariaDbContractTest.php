@@ -23,6 +23,7 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
 use Osumi\OsumiFramework\Tools\OBuild;
+use Osumi\OsumiFramework\ORM\OTextType;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -2400,6 +2401,506 @@ final class OModelMariaDbContractTest extends TestCase {
 					])
 				);
 			}
+		});
+	}
+
+	/**
+	 * Verify the complete textual ORM contract against native MariaDB.
+	 *
+	 * The model is generated from real database metadata and used
+	 * for CRUD, Unicode queries, default handling and length validation.
+	 *
+	 * All fixture writes remain inside the authorized rollback-only
+	 * transaction.
+	 */
+	public function testNativeTextualModelRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$table_name = 'orm_contract_text_records';
+
+			$sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+
+			self::assertIsString($sql_mode);
+
+			$mode_flags = explode(',', $sql_mode);
+
+			self::assertNotEmpty(
+				array_intersect(['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'], $mode_flags)
+			);
+
+			/*
+			 * Provide a physical row for supplementary Unicode
+			 * default recovery during introspection.
+			 */
+			$statement = $pdo->prepare(
+				'INSERT INTO `orm_contract_text_records` ' .
+					'(`code`, `created_at`, `updated_at`) ' .
+					'VALUES (:code, :created_at, :updated_at)'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					'code' => 'SEED',
+					'created_at' => '2026-01-01 00:00:00.000',
+					'updated_at' => '2026-01-01 00:00:00.000'
+				])
+			);
+
+			/*
+			 * Read native column and primary key metadata.
+			 */
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$get_columns = new ReflectionMethod($task, 'getColumns');
+
+			$columns = $get_columns->invoke($task, $table_name);
+
+			self::assertIsArray($columns);
+			self::assertCount(8, $columns);
+
+			$get_pk = new ReflectionMethod($task, 'getPK');
+
+			$definition = $get_pk->invoke($task, [
+				'name' => $table_name,
+				'fields' => $columns
+			]);
+
+			self::assertIsArray($definition);
+
+			$metadata = array_column($definition['fields'], null, 'name');
+
+			self::assertSame('OPK', $metadata['code']['decorator']);
+			self::assertSame('OField::CHAR', $metadata['code']['type']);
+			self::assertSame('string', $metadata['code']['attribute_type']);
+			self::assertFalse($metadata['code']['incr']);
+			self::assertSame(4, $metadata['code']['max']);
+
+			$expected_types = [
+				'code' => OField::CHAR,
+				'fixed_value' => OField::CHAR,
+				'varchar_value' => OField::VARCHAR,
+				'tiny_value' => OField::TINYTEXT,
+				'medium_value' => OField::MEDIUMTEXT,
+				'long_value' => OField::LONGTEXT
+			];
+
+			$expected_defaults = [
+				'fixed_value' => 'é雪🚀x',
+				'varchar_value' => 'NULL',
+				'tiny_value' => "O'Brien",
+				'medium_value' => 'C:\\tmp\\file',
+				'long_value' => null
+			];
+
+			/*
+			 * Generate and load the native model.
+			 */
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
+
+			$short_class_name = 'OrmContractTextRecords';
+
+			$path = $config->getDir('base') . $short_class_name . '.php';
+
+			self::assertSame(
+				'ok',
+				OBuild::addModelClass([
+					'table_name' => $short_class_name,
+					'class_file' => $path,
+					'fields' => $definition['fields'],
+					'refs' => []
+				])
+			);
+
+			self::assertFileExists($path);
+
+			require_once $path;
+
+			$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
+
+			$prototype = new $class_name();
+
+			self::assertInstanceOf(OModel::class, $prototype);
+
+			$schema = $prototype->getModel();
+
+			self::assertSame($table_name, $schema['table_name']);
+
+			self::assertSame(['code'], $schema['primary_key']);
+
+			self::assertFalse($schema['fields']['code']['auto_increment']);
+
+			foreach ($expected_types as $field => $type) {
+				self::assertSame($type, $schema['fields'][$field]['type']);
+
+				self::assertSame($field === 'long_value', $schema['fields'][$field]['nullable']);
+			}
+
+			foreach ($expected_defaults as $field => $default) {
+				self::assertSame($default, $schema['fields'][$field]['default']);
+			}
+
+			self::assertSame(4, $schema['fields']['fixed_value']['max']);
+			self::assertSame(4, $schema['fields']['varchar_value']['max']);
+			self::assertSame(255, $schema['fields']['tiny_value']['max']);
+			self::assertSame(16777215, $schema['fields']['medium_value']['max']);
+
+			self::assertSame(
+				OTextType::getMaximumByteLength(OField::LONGTEXT),
+				$schema['fields']['long_value']['max']
+			);
+
+			self::assertSame(3, $schema['fields']['created_at']['timestamp_precision']);
+
+			self::assertSame(3, $schema['fields']['updated_at']['timestamp_precision']);
+
+			/*
+			 * Verify the regenerated SQL without executing DDL.
+			 */
+			$sql = $prototype->toSQL();
+
+			$expected_sql = [
+				'`code` CHAR(4) COLLATE utf8mb4_unicode_ci NOT NULL',
+				"`fixed_value` CHAR(4) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'é雪🚀x'",
+				"`varchar_value` VARCHAR(4) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'NULL'",
+				"`tiny_value` TINYTEXT COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'O''Brien'",
+				"`medium_value` MEDIUMTEXT COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT (CONVERT(UNHEX('433A5C746D705C66696C65') USING utf8mb4))",
+				'`long_value` LONGTEXT COLLATE utf8mb4_unicode_ci',
+				'`created_at` DATETIME(3)',
+				'`updated_at` DATETIME(3)',
+				'PRIMARY KEY (`code`)'
+			];
+
+			foreach ($expected_sql as $sql_definition) {
+				self::assertStringContainsString($sql_definition, $sql);
+			}
+
+			self::assertStringNotContainsString('AUTO_INCREMENT', $sql);
+
+			/*
+			 * Remove the seed using the generated model.
+			 */
+			$seed = $class_name::findOneFresh([
+				'code' => 'SEED'
+			]);
+
+			self::assertInstanceOf(OModel::class, $seed);
+			self::assertTrue($seed->delete());
+			self::assertSame(0, $class_name::count());
+
+			/*
+			 * Insert a record using the recovered model defaults.
+			 */
+			$first_code = 'Fé雪🚀';
+
+			$first = $class_name::create([
+				'code' => $first_code
+			]);
+
+			self::assertTrue($first->save());
+			self::assertSame($first_code, $first->code);
+
+			$first_found = $class_name::findOne([
+				'code' => $first_code
+			]);
+
+			self::assertInstanceOf(OModel::class, $first_found);
+
+			foreach ($expected_defaults as $field => $default) {
+				self::assertSame($default, $first->$field);
+				self::assertSame($default, $first_found->$field);
+			}
+
+			/*
+			 * Insert Unicode boundary values.
+			 *
+			 * MEDIUMTEXT and LONGTEXT are tested with values larger
+			 * than the native SQL TEXT byte limit, without allocating
+			 * strings near their maximum capacities.
+			 */
+			$second_code = 'Sé雪🚀';
+
+			$values = [
+				'fixed_value' => 'é雪🚀Y',
+				'varchar_value' => '🚀é雪!',
+				'tiny_value' => str_repeat('🚀', 63) . 'abc',
+				'medium_value' => str_repeat('é', 32768) . '🚀',
+				'long_value' => str_repeat('L', 65536) . "🚀\\'\0\n"
+			];
+
+			self::assertSame(4, preg_match_all('/./us', $values['fixed_value']));
+
+			self::assertSame(4, preg_match_all('/./us', $values['varchar_value']));
+
+			self::assertSame(255, strlen($values['tiny_value']));
+
+			self::assertGreaterThan(65535, strlen($values['medium_value']));
+
+			self::assertGreaterThan(65535, strlen($values['long_value']));
+
+			$second = $class_name::create([
+				'code' => $second_code,
+				...$values
+			]);
+
+			self::assertTrue($second->save());
+			self::assertSame($second_code, $second->code);
+
+			$second_found = $class_name::findOneFresh([
+				'code' => $second_code
+			]);
+
+			self::assertInstanceOf(OModel::class, $second_found);
+
+			/*
+			 * Verify exact physical values independently of ORM hydration.
+			 */
+			$statement = $pdo->prepare(
+				'SELECT `code`, `fixed_value`, `varchar_value`, ' .
+					'`tiny_value`, `medium_value`, `long_value` ' .
+					'FROM `orm_contract_text_records` ' .
+					'WHERE `code` = :code'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					'code' => $second_code
+				])
+			);
+
+			$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+			self::assertSame(
+				[
+					'code' => $second_code,
+					...$values
+				],
+				$row
+			);
+
+			/*
+			 * Verify hydration and all read paths.
+			 */
+			foreach ($values as $field => $value) {
+				self::assertSame($value, $second_found->$field);
+
+				$matches = $class_name::where([
+					$field => $value
+				]);
+
+				self::assertCount(1, $matches);
+				self::assertSame($second_code, $matches[0]->code);
+
+				self::assertSame(
+					1,
+					$class_name::count([
+						$field => $value
+					])
+				);
+			}
+
+			self::assertSame(
+				$second_code,
+				$class_name::findOne([
+					'code' => $second_code
+				])?->code
+			);
+
+			self::assertCount(2, $class_name::all());
+			self::assertSame(2, $class_name::count());
+
+			/*
+			 * Verify lossless JSON serialization.
+			 */
+			$json = json_decode($second_found->toJSON(), true, 512, JSON_THROW_ON_ERROR);
+
+			self::assertIsArray($json);
+
+			self::assertSame($second_code, $json['code']);
+
+			foreach ($values as $field => $value) {
+				self::assertSame($value, $json[$field]);
+			}
+
+			/*
+			 * Invalid direct assignments and query conditions
+			 * must be rejected before reaching MariaDB.
+			 */
+			$invalid_values = [
+				'fixed_value' => str_repeat('🚀', 5),
+				'varchar_value' => str_repeat('é', 5),
+				'tiny_value' => str_repeat('🚀', 64),
+				'medium_value' => "\xC3\x28",
+				'long_value' => "\xF0\x9F"
+			];
+
+			foreach ($invalid_values as $field => $invalid_value) {
+				$invalid = $class_name::findOneFresh([
+					'code' => $second_code
+				]);
+
+				self::assertInstanceOf(OModel::class, $invalid);
+
+				$invalid->$field = $invalid_value;
+
+				try {
+					$invalid->save();
+
+					self::fail("Invalid assignment to '{$field}' was accepted.");
+				} catch (UnexpectedValueException $exception) {
+					self::assertStringContainsString($field, $exception->getMessage());
+				}
+
+				try {
+					$class_name::where([
+						$field => $invalid_value
+					]);
+
+					self::fail("Invalid query value for '{$field}' was accepted.");
+				} catch (UnexpectedValueException $exception) {
+					self::assertStringContainsString($field, $exception->getMessage());
+				}
+
+				self::assertSame(
+					$values[$field],
+					$class_name::findOneFresh([
+						'code' => $second_code
+					])?->$field
+				);
+			}
+
+			/*
+			 * Verify the native TINYTEXT boundary independently
+			 * of ORM validation.
+			 */
+			$statement = $pdo->prepare(
+				'UPDATE `orm_contract_text_records` ' .
+					'SET `tiny_value` = :value ' .
+					'WHERE `code` = :code'
+			);
+
+			try {
+				$statement->execute([
+					'value' => str_repeat('x', 256),
+					'code' => $second_code
+				]);
+				self::fail('MariaDB accepted a TINYTEXT value of 256 bytes.');
+			} catch (\PDOException $exception) {
+				self::assertContains(
+					$exception->errorInfo[1] ?? null,
+					[1265, 1406],
+					$exception->getMessage()
+				);
+
+				self::assertStringContainsString('tiny_value', $exception->getMessage());
+			}
+
+			$overflow_check = $pdo->prepare(
+				'SELECT tiny_value FROM `orm_contract_text_records` WHERE code = :code'
+			);
+
+			self::assertTrue(
+				$overflow_check->execute([
+					'code' => 'Sé雪🚀'
+				])
+			);
+
+			self::assertSame(str_repeat('🚀', 63) . 'abc', $overflow_check->fetchColumn());
+
+			self::assertSame(
+				$values['tiny_value'],
+				$class_name::findOneFresh([
+					'code' => $second_code
+				])?->tiny_value
+			);
+
+			/*
+			 * Verify CHAR trailing spaces and empty text values.
+			 */
+			$updated = $class_name::findOneFresh([
+				'code' => $second_code
+			]);
+
+			self::assertInstanceOf(OModel::class, $updated);
+
+			$created_at = $updated->created_at;
+
+			$updated->fixed_value = 'A ';
+			$updated->varchar_value = 'B ';
+			$updated->tiny_value = '';
+			$updated->medium_value = '';
+			$updated->long_value = '';
+
+			self::assertTrue($updated->save());
+
+			/*
+			 * PHP preserves the assigned CHAR value without trimming.
+			 */
+			self::assertSame('A ', $updated->fixed_value);
+			self::assertSame('B ', $updated->varchar_value);
+
+			$stored = $class_name::findOneFresh([
+				'code' => $second_code
+			]);
+
+			self::assertInstanceOf(OModel::class, $stored);
+
+			$expected_char = in_array('PAD_CHAR_TO_FULL_LENGTH', $mode_flags, true) ? 'A   ' : 'A';
+
+			self::assertSame($expected_char, $stored->fixed_value);
+			self::assertSame('B ', $stored->varchar_value);
+			self::assertSame('', $stored->tiny_value);
+			self::assertSame('', $stored->medium_value);
+			self::assertSame('', $stored->long_value);
+			self::assertSame($created_at, $stored->created_at);
+
+			/*
+			 * SQL NULL and an empty string remain distinct.
+			 */
+			self::assertSame(
+				1,
+				$class_name::count([
+					'long_value' => null
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'long_value' => ''
+				])
+			);
+
+			/*
+			 * Delete the updated record using its CHAR primary key.
+			 */
+			self::assertTrue($stored->delete());
+
+			self::assertNull(
+				$class_name::findOneFresh([
+					'code' => $second_code
+				])
+			);
+
+			self::assertSame(1, $class_name::count());
+
+			self::assertSame(
+				'é雪🚀x',
+				$class_name::findOneFresh([
+					'code' => $first_code
+				])?->fixed_value
+			);
+
+			/*
+			 * Leave the first record for the integration harness
+			 * to roll back and verify the empty dedicated schema.
+			 */
 		});
 	}
 }
