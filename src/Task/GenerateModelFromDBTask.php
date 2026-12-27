@@ -224,8 +224,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-				? substr($field_type, strlen('OField::'))
-				: null;
+			? substr($field_type, strlen('OField::'))
+			: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -313,7 +313,11 @@ class GenerateModelFromDBTask extends OTask {
 				if (!$is_quoted) {
 					if (
 						$orm_type !== null &&
-						(OTextType::isCharacterType($orm_type) || OTextType::isByteLimitedType($orm_type))
+						(
+							OTextType::isCharacterType($orm_type) ||
+							OTextType::isByteLimitedType($orm_type) ||
+							$orm_type === OField::JSON
+						)
 					) {
 						$literal = $this->decodeCanonicalTextDefaultExpression($column_default);
 
@@ -382,6 +386,31 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Determine whether a column uses the physical MariaDB JSON representation.
+	 *
+	 * MariaDB exposes JSON columns as LONGTEXT with the utf8mb4_bin
+	 * collation and a JSON_VALID check constraint.
+	 *
+	 * Equivalent column-level and table-level checks are accepted.
+	 * Arbitrary compound check expressions are not interpreted.
+	 *
+	 * @param array<string, mixed> $column Column metadata.
+	 *
+	 * @return bool Whether the column represents a JSON field.
+	 */
+	private function isJsonColumn(array $column): bool {
+		return strtolower((string) ($column['DATA_TYPE'] ?? '')) === 'longtext'
+			&& strtolower((string) ($column['COLUMN_TYPE'] ?? '')) === 'longtext'
+			&& ($column['CHARACTER_SET_NAME'] ?? null) === 'utf8mb4'
+			&& ($column['COLLATION_NAME'] ?? null) === 'utf8mb4_bin'
+			&& in_array(
+				$column['HAS_JSON_VALID_CHECK'] ?? null,
+				[1, '1'],
+				true
+			);
+	}
+
+	/**
 	 * Convert MariaDB column type metadata into an ORM field definition.
 	 *
 	 * @param string $field_name Field name.
@@ -391,6 +420,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param int|null $numeric_precision Numeric precision.
 	 * @param int|null $numeric_scale Numeric scale.
 	 * @param mixed $datetime_precision Raw MariaDB DATETIME_PRECISION metadata.
+	 * @param bool $is_json Whether the column uses the physical MariaDB JSON representation.
 	 *
 	 * @return array{
 	 *     decorator: string,
@@ -412,7 +442,8 @@ class GenerateModelFromDBTask extends OTask {
 		?int $character_maximum_length,
 		?int $numeric_precision,
 		?int $numeric_scale,
-		mixed $datetime_precision = null
+		mixed $datetime_precision = null,
+		bool $is_json = false
 	): array {
 		$data_type = strtolower($data_type);
 
@@ -456,6 +487,14 @@ class GenerateModelFromDBTask extends OTask {
 						"Database column '{$field_name}' uses an unsupported " .
 							"textual column definition '{$column_type}'."
 					);
+				}
+
+				if ($data_type === 'longtext' && $is_json) {
+					return [
+						'decorator' => 'OField',
+						'type' => 'OField::JSON',
+						'attribute_type' => 'string'
+					];
 				}
 
 				/*
@@ -638,7 +677,8 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
-	 * Validate an introspected textual field against the ORM generation contract.
+	 * Validate an introspected textual or JSON field against the ORM
+	 * generation contract.
 	 *
 	 * @param array<string, mixed> $field Introspected field definition.
 	 *
@@ -648,6 +688,7 @@ class GenerateModelFromDBTask extends OTask {
 	private function validateTextFieldDefinition(array $field): void {
 		try {
 			OBuild::validateTextFieldDefinition($field);
+			OBuild::validateJsonFieldDefinition($field);
 		} catch (\InvalidArgumentException $exception) {
 			throw new \RuntimeException($exception->getMessage(), 0, $exception);
 		}
@@ -734,7 +775,10 @@ class GenerateModelFromDBTask extends OTask {
 
 		if (OTextType::isCharacterType($field_type)) {
 			$sql .= "FROM {$table} AS t LIMIT 1";
-		} elseif (OTextType::isByteLimitedType($field_type)) {
+		} elseif (
+			OTextType::isByteLimitedType($field_type) ||
+			$field_type === OField::JSON
+		) {
 			$sql .= 'FROM (SELECT 1 AS anchor) AS seed ' . "LEFT JOIN {$table} AS t ON 1 = 0";
 		} else {
 			throw new \RuntimeException("Unsupported textual default recovery type '{$field_type}'.");
@@ -804,13 +848,37 @@ class GenerateModelFromDBTask extends OTask {
 			return $recovered;
 		}
 
-		$metadata_representation = preg_replace('/[\x{10000}-\x{10ffff}]/u', '?', $recovered);
+		$metadata_representation = preg_replace(
+			'/[\x{10000}-\x{10ffff}]/u',
+			'?',
+			$recovered
+		);
 
-		if ($metadata_representation !== $default) {
-			throw new \RuntimeException($error_message);
+		if ($metadata_representation === $default) {
+			return $recovered;
 		}
 
-		return $recovered;
+		/*
+		 * MariaDB JSON default metadata may replace each byte of a
+		 * supplementary UTF-8 character with a question mark.
+		 *
+		 * Supplementary Unicode characters occupy four UTF-8 bytes.
+		 * Only accept this representation when the complete native
+		 * default matches the potentially lossy metadata.
+		 */
+		if ($field_type === OField::JSON) {
+			$byte_representation = preg_replace(
+				'/[\x{10000}-\x{10ffff}]/u',
+				'????',
+				$recovered
+			);
+
+			if ($byte_representation === $default) {
+				return $recovered;
+			}
+		}
+
+		throw new \RuntimeException($error_message);
 	}
 
 	/**
@@ -853,7 +921,31 @@ c.`IS_NULLABLE`,
 		c.`COLUMN_KEY`,
 		c.`EXTRA`,
 		c.`GENERATION_EXPRESSION`,
+		c.`CHARACTER_SET_NAME`,
 		c.`COLLATION_NAME`,
+		CASE
+			WHEN c.`DATA_TYPE` = 'longtext'
+			AND EXISTS (
+				SELECT 1
+				FROM INFORMATION_SCHEMA.`CHECK_CONSTRAINTS` cc
+				WHERE cc.`CONSTRAINT_SCHEMA` = c.`TABLE_SCHEMA`
+				AND cc.`TABLE_NAME` = c.`TABLE_NAME`
+				AND CAST(cc.`CONSTRAINT_SCHEMA` AS BINARY) =
+					CAST(c.`TABLE_SCHEMA` AS BINARY)
+				AND CAST(cc.`TABLE_NAME` AS BINARY) =
+					CAST(c.`TABLE_NAME` AS BINARY)
+				AND CAST(cc.`CHECK_CLAUSE` AS BINARY) =
+					CAST(
+						CONCAT(
+							'json_valid(`',
+							REPLACE(c.`COLUMN_NAME`, '`', '``'),
+							'`)'
+						) AS BINARY
+					)
+			)
+			THEN 1
+			ELSE 0
+		END AS `HAS_JSON_VALID_CHECK`,
 		c.`COLUMN_COMMENT`
 		FROM INFORMATION_SCHEMA.`COLUMNS` c
 		WHERE c.`TABLE_SCHEMA` = :db_name
@@ -910,7 +1002,8 @@ c.`IS_NULLABLE`,
 				$character_maximum_length,
 				$res['NUMERIC_PRECISION'] === null ? null : (int) $res['NUMERIC_PRECISION'],
 				$res['NUMERIC_SCALE'] === null ? null : (int) $res['NUMERIC_SCALE'],
-				$res['DATETIME_PRECISION'] ?? null
+				$res['DATETIME_PRECISION'] ?? null,
+				$this->isJsonColumn($res)
 			);
 
 			$timestamp_decorator = match ($field_name) {
@@ -959,7 +1052,11 @@ c.`IS_NULLABLE`,
 				is_string($default) &&
 				is_string($column_default) &&
 				str_contains($column_default, '?') &&
-				(OTextType::isCharacterType($orm_type) || OTextType::isByteLimitedType($orm_type))
+				(
+					OTextType::isCharacterType($orm_type) ||
+					OTextType::isByteLimitedType($orm_type) ||
+					$orm_type === OField::JSON
+				)
 			) {
 				$default = $this->recoverTextualColumnDefault(
 					$table_name,
