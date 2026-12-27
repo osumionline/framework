@@ -312,7 +312,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			'null_text' => null,
 			'literal_null_text' => 'NULL',
 			'legacy_sql_text' => 'Legacy',
-			'escaped_text' => 'C:\\tmp\\file',
+			'escaped_text' => 'C:\\tmp\\file'
 		];
 
 		foreach ($expected_defaults as $field => $default) {
@@ -464,7 +464,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				null,
 				"convert(unhex(concat('41', '42')) using utf8mb4)",
 				'cannot be represented as an ORM default value'
-			],
+			]
 		];
 	}
 
@@ -770,14 +770,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			)
 		]);
 
-		self::assertSame(
-			'A?\\B',
-			$fields[0]['default']
-		);
+		self::assertSame('A?\\B', $fields[0]['default']);
 
-		self::assertCount(
-			1,
-			$this->pdo->queries
-		);
+		self::assertCount(1, $this->pdo->queries);
 	}
 }

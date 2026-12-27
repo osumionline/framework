@@ -139,24 +139,17 @@ class GenerateModelFromDBTask extends OTask {
 	 *
 	 * @return string|null Decoded value, or null if unsupported.
 	 */
-	private function decodeCanonicalTextDefaultExpression(
-		string $value
-	): ?string {
+	private function decodeCanonicalTextDefaultExpression(string $value): ?string {
 		$expression = trim($value);
 
-		if (
-			str_starts_with($expression, '(') &&
-			str_ends_with($expression, ')')
-		) {
-			$expression = trim(
-				substr($expression, 1, -1)
-			);
+		if (str_starts_with($expression, '(') && str_ends_with($expression, ')')) {
+			$expression = trim(substr($expression, 1, -1));
 		}
 
 		$pattern =
-			"/\ACONVERT\s*\(\s*UNHEX\s*\(\s*" .
+			'/\ACONVERT\s*\(\s*UNHEX\s*\(\s*' .
 			"(?:_utf8mb[34]\s*)?'([0-9a-f]*)'\s*\)" .
-			"\s+USING\s+utf8mb4\s*\)\z/i";
+			'\s+USING\s+utf8mb4\s*\)\z/i';
 
 		if (preg_match($pattern, $expression, $matches) !== 1) {
 			return null;
@@ -231,8 +224,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -320,14 +313,9 @@ class GenerateModelFromDBTask extends OTask {
 				if (!$is_quoted) {
 					if (
 						$orm_type !== null &&
-						(
-							OTextType::isCharacterType($orm_type) ||
-							OTextType::isByteLimitedType($orm_type)
-						)
+						(OTextType::isCharacterType($orm_type) || OTextType::isByteLimitedType($orm_type))
 					) {
-						$literal = $this->decodeCanonicalTextDefaultExpression(
-							$column_default
-						);
+						$literal = $this->decodeCanonicalTextDefaultExpression($column_default);
 
 						if ($literal !== null) {
 							return $literal;
@@ -971,10 +959,7 @@ c.`IS_NULLABLE`,
 				is_string($default) &&
 				is_string($column_default) &&
 				str_contains($column_default, '?') &&
-				(
-					OTextType::isCharacterType($orm_type) ||
-					OTextType::isByteLimitedType($orm_type)
-				)
+				(OTextType::isCharacterType($orm_type) || OTextType::isByteLimitedType($orm_type))
 			) {
 				$default = $this->recoverTextualColumnDefault(
 					$table_name,
