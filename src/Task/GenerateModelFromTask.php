@@ -275,6 +275,7 @@ class GenerateModelFromTask extends OTask {
 						'OField::TINYTEXT',
 						'OField::MEDIUMTEXT',
 						'OField::LONGTEXT',
+						'OField::JSON',
 						'OField::FLOAT',
 						'OField::DOUBLE',
 						'OField::BOOL',
@@ -337,7 +338,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::MEDIUMINT',
 				'OField::INT',
 				'OField::NUMBER'
-					=> 'int',
+				=> 'int',
 
 				'OField::BIGINT' => $unsigned ? 'string' : 'int',
 
@@ -351,10 +352,11 @@ class GenerateModelFromTask extends OTask {
 				'OField::TINYTEXT',
 				'OField::MEDIUMTEXT',
 				'OField::LONGTEXT',
+				'OField::JSON',
 				'OField::DATE',
 				'OField::DATETIME',
 				'OField::DECIMAL'
-					=> 'string'
+				=> 'string'
 			};
 
 			if ($field['attribute_type'] !== $expected_attribute_type) {
@@ -521,6 +523,8 @@ class GenerateModelFromTask extends OTask {
 		}
 
 		OBuild::validateTextFieldDefinition($field);
+
+		OBuild::validateJsonFieldDefinition($field);
 	}
 
 	/**

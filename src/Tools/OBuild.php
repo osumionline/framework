@@ -14,6 +14,7 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OFloatType;
 use Osumi\OsumiFramework\ORM\OTextType;
+use Osumi\OsumiFramework\ORM\OJsonType;
 
 /**
  * OBuild - Utility class with tools to build framework components
@@ -489,6 +490,7 @@ class OBuild {
 
 			if (
 				$field['type'] === OField::DECIMAL ||
+				$field['type'] === OField::JSON ||
 				($field['type'] === OField::BIGINT && ($field['unsigned'] ?? false)) ||
 				(OTextType::isCharacterType($field['type']) && ($field['primary'] ?? false))
 			) {
@@ -742,6 +744,162 @@ class OBuild {
 	}
 
 	/**
+	 * Validate a JSON field definition before model generation.
+	 *
+	 * JSON defaults must contain their original encoded documents.
+	 * No implicit PHP-to-JSON conversion is performed.
+	 *
+	 * @param array<string, mixed> $field Field definition.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the definition is invalid.
+	 */
+	public static function validateJsonFieldDefinition(
+		array $field
+	): void {
+		if (($field['type'] ?? null) !== 'OField::JSON') {
+			return;
+		}
+
+		$field_name = $field['name'] ?? null;
+
+		if (
+			!is_string($field_name) ||
+			preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field_name) !== 1
+		) {
+			throw new \InvalidArgumentException(
+				'Every JSON field must contain a valid "name".'
+			);
+		}
+
+		if (($field['decorator'] ?? null) === 'OPK') {
+			throw new \InvalidArgumentException(
+				"Primary key field '{$field_name}' cannot use OField::JSON."
+			);
+		}
+
+		if (($field['decorator'] ?? null) !== 'OField') {
+			throw new \InvalidArgumentException(
+				"JSON field '{$field_name}' must use the OField decorator."
+			);
+		}
+
+		if (!array_key_exists('attribute_type', $field)) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' must define an attribute type."
+			);
+		}
+
+		if ($field['attribute_type'] !== 'string') {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' type 'OField::JSON' " .
+					'is incompatible with PHP attribute type.'
+			);
+		}
+
+		if (
+			array_key_exists('ref', $field) &&
+			$field['ref'] !== ''
+		) {
+			throw new \InvalidArgumentException(
+				"Foreign key field '{$field_name}' cannot use OField::JSON."
+			);
+		}
+
+		if (
+			array_key_exists('unsigned', $field) &&
+			$field['unsigned'] !== false
+		) {
+			throw new \InvalidArgumentException(
+				"ORM field '{$field_name}' of type 'JSON' " .
+					'does not support UNSIGNED.'
+			);
+		}
+
+		if (
+			array_key_exists('precision', $field) ||
+			array_key_exists('scale', $field)
+		) {
+			throw new \InvalidArgumentException(
+				'Precision and scale can only be defined for ' .
+					"OField::DECIMAL field '{$field_name}'."
+			);
+		}
+
+		if (array_key_exists('timestamp_precision', $field)) {
+			throw new \InvalidArgumentException(
+				'Timestamp precision can only be defined for DATETIME ' .
+					"or automatic timestamp field '{$field_name}'."
+			);
+		}
+
+		if (
+			array_key_exists('max', $field) &&
+			(!is_int($field['max']) || $field['max'] <= 0)
+		) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'max' must be a positive integer."
+			);
+		}
+
+		foreach (['nullable', 'visible'] as $key) {
+			if (
+				array_key_exists($key, $field) &&
+				!is_bool($field[$key])
+			) {
+				throw new \InvalidArgumentException(
+					"Field '{$field_name}' property '{$key}' must be boolean."
+				);
+			}
+		}
+
+		if (
+			array_key_exists('comment', $field) &&
+			!is_string($field['comment'])
+		) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'comment' must be a string."
+			);
+		}
+
+		if (array_key_exists('incr', $field)) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' contains unsupported property 'incr'."
+			);
+		}
+
+		if (!isset($field['default'])) {
+			return;
+		}
+
+		$default = $field['default'];
+
+		if ($default === OField::CURRENT_TIMESTAMP) {
+			throw new \InvalidArgumentException(
+				'CURRENT_TIMESTAMP default can only be used with ' .
+					"DATETIME field '{$field_name}'."
+			);
+		}
+
+		if (!is_string($default)) {
+			throw new \InvalidArgumentException(
+				"JSON field '{$field_name}' default value must be a string."
+			);
+		}
+
+		try {
+			OJsonType::normalizeValue($field_name, $default);
+		} catch (\UnexpectedValueException $exception) {
+			throw new \InvalidArgumentException(
+				$exception->getMessage(),
+				0,
+				$exception
+			);
+		}
+	}
+
+	/**
 	 * Create a model class.
 	 *
 	 * @param array{
@@ -792,15 +950,21 @@ class OBuild {
 		// Add fields and check validations
 		foreach ($values['fields'] as $field) {
 			self::validateTextFieldDefinition($field);
+			self::validateJsonFieldDefinition($field);
 
 			if (
 				in_array(
 					$field['type'] ?? null,
-					['OField::TINYTEXT', 'OField::MEDIUMTEXT', 'OField::LONGTEXT'],
+					[
+						'OField::TINYTEXT',
+						'OField::MEDIUMTEXT',
+						'OField::LONGTEXT',
+						'OField::JSON'
+					],
 					true
 				)
 			) {
-				// Native text types use intrinsic byte limits.
+				// Native text and JSON types use intrinsic byte limits.
 				unset($field['max']);
 			}
 
@@ -835,7 +999,7 @@ class OBuild {
 					'OField::MEDIUMINT',
 					'OField::INT',
 					'OField::NUMBER'
-						=> 'int',
+					=> 'int',
 
 					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
@@ -848,7 +1012,7 @@ class OBuild {
 					'OField::TEXT',
 					'OField::DATE',
 					'OField::DATETIME'
-						=> 'string',
+					=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -871,6 +1035,19 @@ class OBuild {
 							$value === OField::CURRENT_TIMESTAMP
 						) {
 							$field_value = 'OField::CURRENT_TIMESTAMP';
+						} elseif (
+							$key === 'default' &&
+							($field['type'] ?? null) === 'OField::JSON'
+						) {
+							// Preserve JSON bytes independently of source file line endings.
+							$field_value = '"' . strtr($value, [
+								'\\' => '\\\\',
+								'"' => '\\"',
+								'$' => '\\$',
+								"\r" => '\\r',
+								"\n" => '\\n',
+								"\t" => '\\t'
+							]) . '"';
 						} elseif ($key !== 'type') {
 							$field_value = var_export($value, true);
 						} else {
