@@ -1892,6 +1892,26 @@ abstract class OModel {
 	}
 
 	/**
+	 * Quote a canonical textual default for generated MariaDB SQL.
+	 *
+	 * Backslashes and ASCII control characters are represented using
+	 * hexadecimal UTF-8 literals to avoid SQL mode-dependent escaping.
+	 *
+	 * Ordinary values remain readable SQL string literals.
+	 *
+	 * @param string $value Validated textual default.
+	 *
+	 * @return string SQL literal.
+	 */
+	private static function quoteCanonicalTextDefault(string $value): string {
+		if (str_contains($value, '\\') || preg_match('/[\x00-\x1f\x7f]/', $value) === 1) {
+			return "_utf8mb4 X'" . strtoupper(bin2hex($value)) . "'";
+		}
+
+		return self::quoteSqlValue($value);
+	}
+
+	/**
 	 * Validate ORM query options.
 	 *
 	 * Supported options:
@@ -2933,6 +2953,11 @@ abstract class OModel {
 					$sql_field .= self::quoteSqlValue(
 						self::normalizeDateTimeValue($field_name, $field['default'], $timestamp_precision)
 					);
+				} elseif (
+					OTextType::isCharacterType($field['type']) ||
+					OTextType::isByteLimitedType($field['type'])
+				) {
+					$sql_field .= self::quoteCanonicalTextDefault($field['default']);
 				} else {
 					$sql_field .= self::quoteSqlValue($field['default']);
 				}

@@ -197,6 +197,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				maximum_length: '4294967295',
 				default: "'O''Reilly 🚀'"
 			),
+			$this->column('escaped_text', 'mediumtext', 'mediumtext', default: "'C:\\\\tmp\\\\file'"),
 			$this->column('empty_text', 'tinytext', 'tinytext', default: "''"),
 			$this->column('null_text', 'mediumtext', 'mediumtext', default: 'NULL'),
 			$this->column('literal_null_text', 'longtext', 'longtext', default: "'NULL'"),
@@ -288,7 +289,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			'tiny_text' => OField::TINYTEXT,
 			'medium_text' => OField::MEDIUMTEXT,
 			'long_text' => OField::LONGTEXT,
-			'legacy_sql_text' => OField::LONGTEXT
+			'legacy_sql_text' => OField::LONGTEXT,
+			'escaped_text' => OField::MEDIUMTEXT
 		];
 
 		foreach ($expected_types as $field => $type) {
@@ -332,7 +334,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			"`empty_text` TINYTEXT COLLATE utf8mb4_unicode_ci DEFAULT ''",
 			"`literal_null_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'NULL'",
 			'`legacy_sql_text` LONGTEXT',
-			'PRIMARY KEY (`id`)'
+			'PRIMARY KEY (`id`)',
+			"`escaped_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci DEFAULT _utf8mb4 X'433A5C746D705C66696C65'"
 		];
 
 		foreach ($expected_sql as $sql_definition) {

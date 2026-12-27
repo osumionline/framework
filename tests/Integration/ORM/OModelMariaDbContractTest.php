@@ -2333,4 +2333,73 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 		});
 	}
+
+	/**
+	 * Verify generated textual SQL literals under both MariaDB
+	 * backslash escape modes.
+	 *
+	 * Only session-local SQL mode settings and read-only SELECT
+	 * statements are used.
+	 */
+	public function testNativeTextSqlDefaultLiterals(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$original_sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+
+			self::assertIsString($original_sql_mode);
+
+			$mode_flags = array_values(
+				array_diff(explode(',', $original_sql_mode), ['', 'NO_BACKSLASH_ESCAPES'])
+			);
+
+			$sql_modes = [
+				implode(',', $mode_flags),
+				implode(',', [...$mode_flags, 'NO_BACKSLASH_ESCAPES'])
+			];
+
+			$values = [
+				'A\\B',
+				"O\\'Brien",
+				"line\n\t",
+				'C:\\tmp\\file',
+				"🚀\0\x08\r\x1a\x7f",
+				"O'Brien 🚀",
+				'',
+				'NULL'
+			];
+
+			$quote = new ReflectionMethod(OModel::class, 'quoteCanonicalTextDefault');
+
+			$set_mode = $pdo->prepare('SET SESSION sql_mode = :sql_mode');
+
+			try {
+				foreach ($sql_modes as $sql_mode) {
+					self::assertTrue(
+						$set_mode->execute([
+							'sql_mode' => $sql_mode
+						])
+					);
+
+					foreach ($values as $value) {
+						$literal = $quote->invoke(null, $value);
+
+						self::assertIsString($literal);
+
+						$actual = $pdo->query('SELECT HEX(' . $literal . ')')->fetchColumn();
+
+						self::assertSame(
+							strtoupper(bin2hex($value)),
+							$actual,
+							"Generated default changed under SQL mode '{$sql_mode}'."
+						);
+					}
+				}
+			} finally {
+				self::assertTrue(
+					$set_mode->execute([
+						'sql_mode' => $original_sql_mode
+					])
+				);
+			}
+		});
+	}
 }
