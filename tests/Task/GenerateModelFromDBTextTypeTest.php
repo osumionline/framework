@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\Tests\Task;
 
 use ReflectionMethod;
+use ReflectionProperty;
 use RuntimeException;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\OField;
@@ -76,7 +77,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		return [
 			'COLUMN_NAME' => $name,
 			'COLUMN_COMMENT' => '',
-			'COLUMN_DEFAULT' => $default,
+			'COLUMN_DEFAULT_HEX' => $default === null ? null : strtoupper(bin2hex($default)),
+			'COLUMN_DEFAULT_CHARSET' => 'utf8mb3',
 			'IS_NULLABLE' => $nullable ? 'YES' : 'NO',
 			'DATA_TYPE' => $data_type,
 			'COLUMN_TYPE' => $column_type,
@@ -578,5 +580,141 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		self::assertSame(4, $field['max']);
 
 		self::assertSame('parent_records.id', $field['ref']);
+	}
+
+	/**
+	 * Provide potentially lossy textual defaults.
+	 *
+	 * @return array<string, array{string, string, string}>
+	 */
+	public static function textualDefaultRecoveryProvider(): array {
+		return [
+			'CHAR' => [OField::CHAR, 'é雪?x', 'é雪🚀x'],
+			'VARCHAR' => [OField::VARCHAR, 'A?B', 'A🚀B'],
+			'TINYTEXT' => [OField::TINYTEXT, 'Hello ?', 'Hello 🚀'],
+			'MEDIUMTEXT' => [OField::MEDIUMTEXT, 'Text ?', 'Text 🚀'],
+			'LONGTEXT' => [OField::LONGTEXT, '? and ?', '🚀 and 🌌'],
+			'literal question mark' => [OField::VARCHAR, 'What?', 'What?']
+		];
+	}
+
+	/**
+	 * Verify safe recovery through read-only native default queries.
+	 */
+	#[DataProvider('textualDefaultRecoveryProvider')]
+	public function testAmbiguousTextualDefaultsAreRecovered(
+		string $type,
+		string $metadata,
+		string $expected
+	): void {
+		$task = new GenerateModelFromDBTask();
+
+		$db_name = new ReflectionProperty($task, 'db_name');
+
+		$db_name->setValue($task, 'test_db');
+
+		$this->pdo->next_rows = [
+			[
+				'default_hex' => strtoupper(bin2hex($expected))
+			]
+		];
+
+		$method = new ReflectionMethod($task, 'recoverTextualColumnDefault');
+
+		self::assertSame(
+			$expected,
+			$method->invoke($task, 'text_records', 'value', $type, $metadata, 'utf8mb3')
+		);
+
+		self::assertCount(1, $this->pdo->queries);
+
+		$sql = $this->pdo->lastSql();
+
+		self::assertStringContainsString('DEFAULT(t.`value`)', $sql);
+
+		self::assertStringContainsString('`test_db`.`text_records` AS t', $sql);
+
+		if (OTextType::isCharacterType($type)) {
+			self::assertStringContainsString('LIMIT 1', $sql);
+
+			self::assertStringNotContainsString('LEFT JOIN', $sql);
+		} else {
+			self::assertStringContainsString('LEFT JOIN', $sql);
+
+			self::assertStringContainsString('ON 1 = 0', $sql);
+		}
+	}
+
+	/**
+	 * Provide missing, malformed or inconsistent recovery results.
+	 *
+	 * @return array<string, array{list<array<string, mixed>>}>
+	 */
+	public static function unrecoverableTextDefaultProvider(): array {
+		return [
+			'empty table' => [[]],
+			'unavailable default' => [[['default_hex' => null]]],
+			'missing result metadata' => [[['unexpected_column' => '41']]],
+			'invalid hexadecimal result' => [[['default_hex' => 'XYZ']]],
+			'inconsistent default' => [
+				[
+					[
+						'default_hex' => strtoupper(bin2hex('different'))
+					]
+				]
+			]
+		];
+	}
+
+	/**
+	 * Verify that potentially corrupted defaults are never accepted.
+	 *
+	 * @param list<array<string, mixed>> $rows Native result rows.
+	 */
+	#[DataProvider('unrecoverableTextDefaultProvider')]
+	public function testUnrecoverableTextualDefaultsAreRejected(array $rows): void {
+		$task = new GenerateModelFromDBTask();
+
+		$db_name = new ReflectionProperty($task, 'db_name');
+
+		$db_name->setValue($task, 'test_db');
+
+		$this->pdo->next_rows = $rows;
+
+		$method = new ReflectionMethod($task, 'recoverTextualColumnDefault');
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage("Cannot safely recover textual default for 'text_records.value'");
+
+		$method->invoke($task, 'text_records', 'value', OField::VARCHAR, 'A?B', 'utf8mb3');
+	}
+
+	/**
+	 * Verify that complete UTF-8 metadata does not require table access.
+	 */
+	public function testUtf8mb4DefaultDoesNotRequireRecovery(): void {
+		$column = $this->column('value', 'varchar', 'varchar(4)', maximum_length: 4, default: "'🚀?'");
+
+		$column['COLUMN_DEFAULT_CHARSET'] = 'utf8mb4';
+
+		$fields = $this->readColumns([$column]);
+
+		self::assertSame('🚀?', $fields[0]['default']);
+
+		self::assertCount(1, $this->pdo->queries);
+	}
+
+	/**
+	 * Verify that ordinary utf8mb3 metadata requires no additional query.
+	 */
+	public function testUnambiguousDefaultDoesNotRequireRecovery(): void {
+		$fields = $this->readColumns([
+			$this->column('value', 'varchar', 'varchar(4)', maximum_length: 4, default: "'é雪'")
+		]);
+
+		self::assertSame('é雪', $fields[0]['default']);
+
+		self::assertCount(1, $this->pdo->queries);
 	}
 }

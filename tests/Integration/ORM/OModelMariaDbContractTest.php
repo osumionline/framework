@@ -2188,4 +2188,149 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 		});
 	}
+
+	/**
+	 * Verify lossless textual default introspection without modifying data.
+	 *
+	 * Empty tables may expose lossy CHAR/VARCHAR metadata.
+	 * A physical record allows the native default to be recovered
+	 * independently of the actual value stored in that record.
+	 */
+	public function testNativeTextDefaultRecovery(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$read_default = new ReflectionMethod($task, 'readNativeTextDefault');
+
+			$get_columns = new ReflectionMethod($task, 'getColumns');
+
+			/*
+			 * Byte-limited textual defaults are accessible even
+			 * when the physical table contains no records.
+			 */
+			self::assertSame(
+				"O'Brien",
+				$read_default->invoke($task, 'orm_contract_text_records', 'tiny_value', OField::TINYTEXT)
+			);
+
+			self::assertSame(
+				'C:\\tmp\\file',
+				$read_default->invoke(
+					$task,
+					'orm_contract_text_records',
+					'medium_value',
+					OField::MEDIUMTEXT
+				)
+			);
+
+			self::assertNull(
+				$read_default->invoke($task, 'orm_contract_text_records', 'long_value', OField::LONGTEXT)
+			);
+
+			/*
+			 * An empty table must either provide the exact default
+			 * or cause an explicit recovery failure.
+			 */
+			try {
+				$columns = $get_columns->invoke($task, 'orm_contract_text_records');
+
+				$fields = array_column($columns, null, 'name');
+
+				self::assertSame('é雪🚀x', $fields['fixed_value']['default']);
+			} catch (RuntimeException $exception) {
+				$raw_default = $pdo
+					->query(
+						'SELECT HEX(CONVERT(COLUMN_DEFAULT USING utf8mb4)) ' .
+							'FROM information_schema.COLUMNS ' .
+							'WHERE TABLE_SCHEMA = DATABASE() ' .
+							"AND TABLE_NAME = 'orm_contract_text_records' " .
+							"AND COLUMN_NAME = 'fixed_value'"
+					)
+					->fetchColumn();
+
+				self::assertSame(strtoupper(bin2hex("'é雪?x'")), $raw_default);
+
+				self::assertStringContainsString(
+					'Cannot safely recover textual default for ' . "'orm_contract_text_records.fixed_value'",
+					$exception->getMessage()
+				);
+			}
+
+			self::assertSame(
+				0,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_text_records`')->fetchColumn()
+			);
+
+			/*
+			 * Create an authorized rollback-only fixture whose
+			 * stored value differs from the physical column default.
+			 */
+			$statement = $pdo->prepare(
+				'INSERT INTO `orm_contract_text_records` ' .
+					'(`code`, `fixed_value`, `varchar_value`, ' .
+					'`created_at`, `updated_at`) ' .
+					'VALUES (:code, :fixed_value, :varchar_value, ' .
+					':created_at, :updated_at)'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					'code' => 'DEMO',
+					'fixed_value' => 'data',
+					'varchar_value' => 'diff',
+					'created_at' => '2026-01-01 00:00:00.000',
+					'updated_at' => '2026-01-01 00:00:00.000'
+				])
+			);
+
+			/*
+			 * Introspection must recover actual column defaults,
+			 * not the values stored in the existing record.
+			 */
+			$columns = $get_columns->invoke($task, 'orm_contract_text_records');
+
+			$fields = array_column($columns, null, 'name');
+
+			$expected_defaults = [
+				'fixed_value' => 'é雪🚀x',
+				'varchar_value' => 'NULL',
+				'tiny_value' => "O'Brien",
+				'medium_value' => 'C:\\tmp\\file',
+				'long_value' => null
+			];
+
+			foreach ($expected_defaults as $field => $default) {
+				self::assertArrayHasKey($field, $fields);
+
+				self::assertSame($default, $fields[$field]['default'] ?? null);
+			}
+
+			/*
+			 * Verify that introspection has not modified the fixture.
+			 */
+			$row = $pdo
+				->query(
+					'SELECT `code`, `fixed_value`, `varchar_value` ' . 'FROM `orm_contract_text_records`'
+				)
+				->fetch(PDO::FETCH_ASSOC);
+
+			self::assertSame(
+				[
+					'code' => 'DEMO',
+					'fixed_value' => 'data',
+					'varchar_value' => 'diff'
+				],
+				$row
+			);
+
+			self::assertSame(
+				1,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_text_records`')->fetchColumn()
+			);
+		});
+	}
 }

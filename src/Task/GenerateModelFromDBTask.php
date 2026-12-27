@@ -606,6 +606,166 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Decode default metadata transported as hexadecimal UTF-8 bytes.
+	 *
+	 * Hexadecimal transport prevents an additional character-set
+	 * conversion from altering the value on the PDO connection.
+	 *
+	 * @param mixed $hex Hexadecimal metadata value or SQL NULL.
+	 * @param string $field_name Field name.
+	 *
+	 * @return string|null Decoded value.
+	 */
+	private function decodeColumnDefaultHex(mixed $hex, string $field_name): ?string {
+		if ($hex === null) {
+			return null;
+		}
+
+		if (
+			!is_string($hex) ||
+			strlen($hex) % 2 !== 0 ||
+			strspn($hex, '0123456789ABCDEFabcdef') !== strlen($hex)
+		) {
+			throw new \RuntimeException(
+				"Invalid hexadecimal default metadata for field '{$field_name}'."
+			);
+		}
+
+		$value = hex2bin($hex);
+
+		if ($value === false) {
+			throw new \RuntimeException("Could not decode default metadata for field '{$field_name}'.");
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Quote a database identifier obtained from metadata.
+	 *
+	 * @param string $identifier Database, table or column name.
+	 *
+	 * @return string Quoted SQL identifier.
+	 */
+	private function quoteMetadataIdentifier(string $identifier): string {
+		if ($identifier === '' || str_contains($identifier, "\0")) {
+			throw new \RuntimeException('Invalid database metadata identifier.');
+		}
+
+		return '`' . str_replace('`', '``', $identifier) . '`';
+	}
+
+	/**
+	 * Read a literal textual default directly from MariaDB.
+	 *
+	 * Character-based fields require an existing physical row.
+	 * Byte-limited textual defaults can also be evaluated using
+	 * a null-extended join when the table is empty.
+	 *
+	 * This method never inserts, updates or deletes records.
+	 *
+	 * @param string $table_name Physical table name.
+	 * @param string $field_name Field name.
+	 * @param string $field_type Canonical ORM textual type.
+	 *
+	 * @return string|null Native default value, or null if unavailable.
+	 */
+	private function readNativeTextDefault(
+		string $table_name,
+		string $field_name,
+		string $field_type
+	): ?string {
+		$table =
+			$this->quoteMetadataIdentifier($this->db_name) .
+			'.' .
+			$this->quoteMetadataIdentifier($table_name);
+
+		$column = 't.' . $this->quoteMetadataIdentifier($field_name);
+
+		$sql = "SELECT HEX(CONVERT(DEFAULT({$column}) USING utf8mb4)) " . 'AS `default_hex` ';
+
+		if (OTextType::isCharacterType($field_type)) {
+			$sql .= "FROM {$table} AS t LIMIT 1";
+		} elseif (OTextType::isByteLimitedType($field_type)) {
+			$sql .= 'FROM (SELECT 1 AS anchor) AS seed ' . "LEFT JOIN {$table} AS t ON 1 = 0";
+		} else {
+			throw new \RuntimeException("Unsupported textual default recovery type '{$field_type}'.");
+		}
+
+		$db = new ODB();
+
+		$db->query($sql);
+
+		$row = $db->next();
+
+		if ($row === null) {
+			return null;
+		}
+
+		if (!array_key_exists('default_hex', $row)) {
+			throw new \RuntimeException("Missing native default metadata for field '{$field_name}'.");
+		}
+
+		return $this->decodeColumnDefaultHex($row['default_hex'], $field_name);
+	}
+
+	/**
+	 * Recover a potentially lossy textual default.
+	 *
+	 * MariaDB metadata encoded as utf8mb3 may replace supplementary
+	 * Unicode characters with question marks.
+	 *
+	 * A recovered value is accepted only when it matches the original
+	 * literal or its potentially lossy metadata representation.
+	 *
+	 * @param string $table_name Physical table name.
+	 * @param string $field_name Field name.
+	 * @param string $field_type Canonical ORM textual type.
+	 * @param string $default Decoded metadata literal.
+	 * @param string $metadata_charset Character set of the metadata.
+	 *
+	 * @return string Verified default value.
+	 */
+	private function recoverTextualColumnDefault(
+		string $table_name,
+		string $field_name,
+		string $field_type,
+		string $default,
+		string $metadata_charset
+	): string {
+		if (strtolower($metadata_charset) === 'utf8mb4' || !str_contains($default, '?')) {
+			return $default;
+		}
+
+		$error_message =
+			"Cannot safely recover textual default for '{$table_name}.{$field_name}'. " .
+			'MariaDB metadata may have lost supplementary Unicode characters. ' .
+			'Provide the exact default in an explicit model definition if necessary.';
+
+		try {
+			$recovered = $this->readNativeTextDefault($table_name, $field_name, $field_type);
+		} catch (\Exception $exception) {
+			throw new \RuntimeException($error_message, 0, $exception);
+		}
+
+		if ($recovered === null) {
+			throw new \RuntimeException($error_message);
+		}
+
+		if ($recovered === $default) {
+			return $recovered;
+		}
+
+		$metadata_representation = preg_replace('/[\x{10000}-\x{10ffff}]/u', '?', $recovered);
+
+		if ($metadata_representation !== $default) {
+			throw new \RuntimeException($error_message);
+		}
+
+		return $recovered;
+	}
+
+	/**
 	 * Get the column definitions for a database table.
 	 *
 	 * @param string $table_name Table name.
@@ -633,8 +793,9 @@ class GenerateModelFromDBTask extends OTask {
 		$sql = "SELECT
 		c.`COLUMN_NAME`,
 		c.`ORDINAL_POSITION`,
-		c.`COLUMN_DEFAULT`,
-		c.`IS_NULLABLE`,
+HEX(CONVERT(c.`COLUMN_DEFAULT` USING utf8mb4)) AS `COLUMN_DEFAULT_HEX`,
+CHARSET(c.`COLUMN_DEFAULT`) AS `COLUMN_DEFAULT_CHARSET`,
+c.`IS_NULLABLE`,
 		c.`DATA_TYPE`,
 		c.`CHARACTER_MAXIMUM_LENGTH`,
 		c.`NUMERIC_PRECISION`,
@@ -731,16 +892,33 @@ class GenerateModelFromDBTask extends OTask {
 
 			$field = [...$field, ...$type_definition];
 
+			$column_default = $this->decodeColumnDefaultHex($res['COLUMN_DEFAULT_HEX'], $field_name);
+
 			$default = $this->parseColumnDefault(
 				$field_name,
 				$field['attribute_type'],
-				$res['COLUMN_DEFAULT'],
+				$column_default,
 				$field['type'] ?? null,
 				$field['timestamp_precision'] ?? 0,
 				$field['unsigned'] ?? false,
 				$field['precision'] ?? null,
 				$field['scale'] ?? null
 			);
+
+			$orm_type = substr($field['type'], strlen('OField::'));
+
+			if (
+				is_string($default) &&
+				(OTextType::isCharacterType($orm_type) || OTextType::isByteLimitedType($orm_type))
+			) {
+				$default = $this->recoverTextualColumnDefault(
+					$table_name,
+					$field_name,
+					$orm_type,
+					$default,
+					(string) $res['COLUMN_DEFAULT_CHARSET']
+				);
+			}
 
 			if ($default !== null) {
 				$field['default'] = $default;
