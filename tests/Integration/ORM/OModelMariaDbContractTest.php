@@ -988,9 +988,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(
 				0,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_json_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_json_records`')->fetchColumn()
 			);
 
 			self::assertSame(
@@ -1310,9 +1308,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame(
 			0,
-			(int) $pdo
-				->query('SELECT COUNT(*) FROM `orm_contract_json_records`')
-				->fetchColumn()
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_json_records`')->fetchColumn()
 		);
 
 		self::assertSame(
@@ -1351,9 +1347,7 @@ final class OModelMariaDbContractTest extends TestCase {
 	private function assertJsonFixtureSchema(PDO $pdo): void {
 		self::assertSame(
 			1,
-			(int) $pdo
-				->query('SELECT @@SESSION.check_constraint_checks')
-				->fetchColumn()
+			(int) $pdo->query('SELECT @@SESSION.check_constraint_checks')->fetchColumn()
 		);
 
 		$columns = $pdo
@@ -1384,10 +1378,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		);
 
 		foreach ($columns as $column) {
-			self::assertSame(
-				'utf8mb4',
-				$column['CHARACTER_SET_NAME']
-			);
+			self::assertSame('utf8mb4', $column['CHARACTER_SET_NAME']);
 		}
 
 		$constraints = $pdo
@@ -1403,28 +1394,21 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
-				'ck_contract_json_table' =>
-				'json_valid(`table_checked_value`)',
+				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
-				'column_checked_value' =>
-				'json_valid(`column_checked_value`)',
+				'column_checked_value' => 'json_valid(`column_checked_value`)',
 
-				'escaped_value' =>
-				'json_valid(`escaped_value`)',
+				'escaped_value' => 'json_valid(`escaped_value`)',
 
-				'json_null_value' =>
-				'json_valid(`json_null_value`)',
+				'json_null_value' => 'json_valid(`json_null_value`)',
 
-				'nonbinary_checked_value' =>
-				'json_valid(`nonbinary_checked_value`)',
+				'nonbinary_checked_value' => 'json_valid(`nonbinary_checked_value`)',
 
-				'payload' =>
-				'json_valid(`payload`)',
+				'payload' => 'json_valid(`payload`)',
 
-				'unicode_value' =>
-				'json_valid(`unicode_value`)'
+				'unicode_value' => 'json_valid(`unicode_value`)'
 			],
 			$constraints
 		);
@@ -3045,23 +3029,16 @@ final class OModelMariaDbContractTest extends TestCase {
 	 */
 	public function testNativeJsonFixtureDefaults(): void {
 		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
-			$unicode_default =
-				'{"name":"é🚀","id":18446744073709551615,"amount":12.3400}';
+			$unicode_default = '{"name":"é🚀","id":18446744073709551615,"amount":12.3400}';
 
-			$escaped_default =
-				'{"line":"\n\t","path":"C:\\\\tmp"}';
+			$escaped_default = '{"line":"\n\t","path":"C:\\\\tmp"}';
 
-			$sql_mode = $pdo
-				->query('SELECT @@SESSION.sql_mode')
-				->fetchColumn();
+			$sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
 
 			self::assertIsString($sql_mode);
 
 			self::assertNotEmpty(
-				array_intersect(
-					['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'],
-					explode(',', $sql_mode)
-				)
+				array_intersect(['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'], explode(',', $sql_mode))
 			);
 
 			$statement = $pdo->prepare(
@@ -3123,21 +3100,15 @@ final class OModelMariaDbContractTest extends TestCase {
 				[
 					'payload_hex' => null,
 					'json_null_hex' => '6E756C6C',
-					'unicode_hex' => strtoupper(
-						bin2hex($unicode_default)
-					),
-					'escaped_hex' => strtoupper(
-						bin2hex($escaped_default)
-					)
+					'unicode_hex' => strtoupper(bin2hex($unicode_default)),
+					'escaped_hex' => strtoupper(bin2hex($escaped_default))
 				],
 				$physical
 			);
 
 			self::assertSame(
 				1,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_json_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_json_records`')->fetchColumn()
 			);
 		});
 	}
@@ -3152,17 +3123,13 @@ final class OModelMariaDbContractTest extends TestCase {
 		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
 			$table_name = 'orm_contract_json_records';
 
-			$unicode_default =
-				'{"name":"é🚀","id":18446744073709551615,"amount":12.3400}';
+			$unicode_default = '{"name":"é🚀","id":18446744073709551615,"amount":12.3400}';
 
-			$escaped_default =
-				'{"line":"\n\t","path":"C:\\\\tmp"}';
+			$escaped_default = '{"line":"\n\t","path":"C:\\\\tmp"}';
 
 			self::assertSame(
 				0,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_json_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_json_records`')->fetchColumn()
 			);
 
 			$task = new GenerateModelFromDBTask();
@@ -3171,23 +3138,14 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			$db_name->setValue($task, self::DATABASE);
 
-			$get_columns = new ReflectionMethod(
-				$task,
-				'getColumns'
-			);
+			$get_columns = new ReflectionMethod($task, 'getColumns');
 
-			$columns = $get_columns->invoke(
-				$task,
-				$table_name
-			);
+			$columns = $get_columns->invoke($task, $table_name);
 
 			self::assertIsArray($columns);
 			self::assertCount(13, $columns);
 
-			$get_pk = new ReflectionMethod(
-				$task,
-				'getPK'
-			);
+			$get_pk = new ReflectionMethod($task, 'getPK');
 
 			$definition = $get_pk->invoke($task, [
 				'name' => $table_name,
@@ -3196,26 +3154,13 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertIsArray($definition);
 
-			$metadata = array_column(
-				$definition['fields'],
-				null,
-				'name'
-			);
+			$metadata = array_column($definition['fields'], null, 'name');
 
-			self::assertSame(
-				'OPK',
-				$metadata['id']['decorator']
-			);
+			self::assertSame('OPK', $metadata['id']['decorator']);
 
-			self::assertSame(
-				'OField::INT',
-				$metadata['id']['type']
-			);
+			self::assertSame('OField::INT', $metadata['id']['type']);
 
-			self::assertSame(
-				'int',
-				$metadata['id']['attribute_type']
-			);
+			self::assertSame('int', $metadata['id']['attribute_type']);
 
 			self::assertTrue($metadata['id']['incr']);
 
@@ -3235,10 +3180,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			foreach ($expected_types as $field => $expected_type) {
 				self::assertArrayHasKey($field, $metadata);
 
-				self::assertSame(
-					'OField',
-					$metadata[$field]['decorator']
-				);
+				self::assertSame('OField', $metadata[$field]['decorator']);
 
 				self::assertSame(
 					$expected_type,
@@ -3246,15 +3188,9 @@ final class OModelMariaDbContractTest extends TestCase {
 					"Unexpected introspected type for '{$field}'."
 				);
 
-				self::assertSame(
-					'string',
-					$metadata[$field]['attribute_type']
-				);
+				self::assertSame('string', $metadata[$field]['attribute_type']);
 
-				self::assertArrayNotHasKey(
-					'max',
-					$metadata[$field]
-				);
+				self::assertArrayNotHasKey('max', $metadata[$field]);
 			}
 
 			$expected_defaults = [
@@ -3272,10 +3208,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			foreach ($expected_defaults as $field => $expected_default) {
 				if ($expected_default === null) {
-					self::assertArrayNotHasKey(
-						'default',
-						$metadata[$field]
-					);
+					self::assertArrayNotHasKey('default', $metadata[$field]);
 				} else {
 					self::assertSame(
 						$expected_default,
@@ -3285,48 +3218,26 @@ final class OModelMariaDbContractTest extends TestCase {
 				}
 
 				self::assertSame(
-					!in_array(
-						$field,
-						[
-							'json_null_value',
-							'unicode_value',
-							'escaped_value'
-						],
-						true
-					),
+					!in_array($field, ['json_null_value', 'unicode_value', 'escaped_value'], true),
 					$metadata[$field]['nullable']
 				);
 			}
 
-			self::assertSame(
-				'OCreatedAt',
-				$metadata['created_at']['decorator']
-			);
+			self::assertSame('OCreatedAt', $metadata['created_at']['decorator']);
 
-			self::assertSame(
-				3,
-				$metadata['created_at']['timestamp_precision']
-			);
+			self::assertSame(3, $metadata['created_at']['timestamp_precision']);
 
-			self::assertSame(
-				'OUpdatedAt',
-				$metadata['updated_at']['decorator']
-			);
+			self::assertSame('OUpdatedAt', $metadata['updated_at']['decorator']);
 
-			self::assertSame(
-				3,
-				$metadata['updated_at']['timestamp_precision']
-			);
+			self::assertSame(3, $metadata['updated_at']['timestamp_precision']);
 
 			/*
-         * Verify that introspection and default recovery did
-         * not insert any records into the physical table.
-         */
+			 * Verify that introspection and default recovery did
+			 * not insert any records into the physical table.
+			 */
 			self::assertSame(
 				0,
-				(int) $pdo
-					->query('SELECT COUNT(*) FROM `orm_contract_json_records`')
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_json_records`')->fetchColumn()
 			);
 		});
 	}
