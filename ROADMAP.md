@@ -5,9 +5,9 @@ Proximamente en Osumi Framework:
 - Caché de rutas, metadatos de modelos y DTOs; profiler integrado y benchmarks reproducibles.
 - ORM: mapeo explícito de tablas, descubrimiento recursivo, precisión temporal y caché de resultados (aceptaciones S05, S01 y S15 completadas dentro de su alcance).
 - Tipos numéricos canónicos de MariaDB, incluidos `UNSIGNED` y decimales exactos: bloque C1.4c cerrado.
-- `CHAR` y `VARCHAR` Unicode en el ORM: C1.4d.1 completado; generación e introspección textual pendientes.
-- Pendientes: familia TEXT, JSON, restantes contratos ORM y de rendimiento, migración final de nomenclatura y preparación de release.
-- Punto de continuidad: [checkpoint C1.4d.1](docs/validation/ofw10-development-checkpoint-c14d1.md).
+- Tipos textuales canónicos `CHAR`, `VARCHAR`, `TINYTEXT`, `MEDIUMTEXT` y `LONGTEXT`: bloque C1.4d completado, incluida la generación de modelos, introspección y validación nativa de MariaDB.
+- Pendientes: tipo SQL JSON (C1.4e), restantes contratos ORM y de rendimiento, migración final de nomenclatura (incluido SQL TEXT) y preparación de release.
+- Punto de continuidad: [aceptación C1.4d](docs/validation/ofw10-c14d-orm-textual-types.md).
 
 **10.1 — Planificado:** MCP.
 
@@ -84,19 +84,19 @@ ORoute::prefix('/admin', static function(): void {
 **~~9.4.0~~**
 
 - ~~`ORoute::view` Método para asignar directamente un Template a una ruta, sin tener que pasar por un componente. Sirve para mostrar datos estáticos.~~
-    - ~~`ORoute::view("/url", "ruta_al_archivo.html");`~~
-    - ~~`ORoute::view("/url", "ruta_al_archivo.html", LayoutComponent::class);`~~
+  - ~~`ORoute::view("/url", "ruta_al_archivo.html");`~~
+  - ~~`ORoute::view("/url", "ruta_al_archivo.html", LayoutComponent::class);`~~
 - ~~Nueva task `generateModelFrom --file` Método inverso a `generateModel`, sirve para generar las clases de modelo directamente a partir de un archivo JSON con la definición de una base de datos.~~
 - ~~Permitir método `run` en componentes que no son de ruta, si lo tiene ejecutarlo antes de hacer `render`. Serviría tanto para componentes de ruta (quitaría la ejecución de `OCore->run`) como componentes reutilizables. `render` tendría que aceptar `ORequest` y `ODTO`.~~
 - ~~Pipes en templates:~~
-    - ~~`{{ variable | función }}`~~
-    - ~~También para objetos `{{ objeto.propiedad }}`~~
-    - ~~`{{ variable | date("d/m/Y") }}` fecha/string con marcara para date o null.~~
-    - ~~`{{ variable | date }}` como el anterior pero con máscara por defecto (d/m/Y h:i:s).~~
-    - ~~`{{ variable | number(2, ",", "") }}` int/float con marcara para `number_format` o null.~~
-    - ~~`{{ variable | number }}` como el anterior pero con máscara por defecto (".", "")~~
-    - ~~`{{ variable | string }}` string con urlencode o null.~~
-    - ~~`{{ variable | bool }}` bool o null.~~
+  - ~~`{{ variable | función }}`~~
+  - ~~También para objetos `{{ objeto.propiedad }}`~~
+  - ~~`{{ variable | date("d/m/Y") }}` fecha/string con marcara para date o null.~~
+  - ~~`{{ variable | date }}` como el anterior pero con máscara por defecto (d/m/Y h:i:s).~~
+  - ~~`{{ variable | number(2, ",", "") }}` int/float con marcara para `number_format` o null.~~
+  - ~~`{{ variable | number }}` como el anterior pero con máscara por defecto (".", "")~~
+  - ~~`{{ variable | string }}` string con urlencode o null.~~
+  - ~~`{{ variable | bool }}` bool o null.~~
 
 **~~9.3.0~~**
 
