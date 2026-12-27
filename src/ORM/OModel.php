@@ -1258,8 +1258,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-							? 'Y-m-d H:i:s'
-							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+								? 'Y-m-d H:i:s'
+								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1446,13 +1446,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntries()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+				? $config->getOrmResultsCacheMaxEntries()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntryBytes()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+				? $config->getOrmResultsCacheMaxEntryBytes()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1517,8 +1517,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-			? self::generateCacheKey($table, $method, $conditions, $options)
-			: null;
+				? self::generateCacheKey($table, $method, $conditions, $options)
+				: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -1764,11 +1764,9 @@ abstract class OModel {
 
 			if ($field_type === OField::JSON) {
 				// Compare complete JSON documents byte by byte.
-				$where_clauses[] =
-					"CAST(`{$field}` AS BINARY) = CAST(:{$field} AS BINARY)";
+				$where_clauses[] = "CAST(`{$field}` AS BINARY) = CAST(:{$field} AS BINARY)";
 			} else {
-				$where_clauses[] =
-					"`{$field}` = " . self::getSqlParameterExpression($field);
+				$where_clauses[] = "`{$field}` = " . self::getSqlParameterExpression($field);
 			}
 
 			$params[":{$field}"] = $value;
@@ -2194,8 +2192,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-				? is_string($id) && $id !== '0'
-				: is_int($id) && $id > 0;
+					? is_string($id) && $id !== '0'
+					: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2567,15 +2565,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-				: OTimestampPrecision::parseDateTimeValue(
-					$value,
-					self::resolveTimestampPrecision(
-						$schema,
-						$field,
-						self::getConfiguredTimestampPrecision()
-					)
-				);
+					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+					: OTimestampPrecision::parseDateTimeValue(
+						$value,
+						self::resolveTimestampPrecision(
+							$schema,
+							$field,
+							self::getConfiguredTimestampPrecision()
+						)
+					);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
