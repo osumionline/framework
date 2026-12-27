@@ -338,7 +338,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::MEDIUMINT',
 				'OField::INT',
 				'OField::NUMBER'
-				=> 'int',
+					=> 'int',
 
 				'OField::BIGINT' => $unsigned ? 'string' : 'int',
 
@@ -356,7 +356,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::DATE',
 				'OField::DATETIME',
 				'OField::DECIMAL'
-				=> 'string'
+					=> 'string'
 			};
 
 			if ($field['attribute_type'] !== $expected_attribute_type) {
