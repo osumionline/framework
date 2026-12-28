@@ -488,7 +488,9 @@ class OBuild {
 			$cont++;
 			$str_fields .= "	\"" . OTools::underscoresToCamelCase($field_name) . "\": ";
 
-			if (
+			if ($field['database_managed'] ?? false) {
+				$str_fields .= '{{ ' . $values['model_name_lower'] . '.' . $field_name . ' | scalar }}';
+			} elseif (
 				$field['type'] === OField::DECIMAL ||
 				$field['type'] === OField::JSON ||
 				($field['type'] === OField::BIGINT && ($field['unsigned'] ?? false)) ||
