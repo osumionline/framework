@@ -13,21 +13,21 @@ use Osumi\OsumiFramework\ORM\OUpdatedAt;
  * ORM contract fixture representing a subset of a physical table.
  */
 final class ProjectedRecord extends OModel {
-    #[OPK]
-    public ?int $id = null;
+	#[OPK]
+	public ?int $id = null;
 
-    #[OCreatedAt]
-    public ?string $created_at = null;
+	#[OCreatedAt]
+	public ?string $created_at = null;
 
-    #[OUpdatedAt]
-    public ?string $updated_at = null;
+	#[OUpdatedAt]
+	public ?string $updated_at = null;
 
-    /**
-     * Resolve the physical table shared with the complete record model.
-     *
-     * @return string Physical table name.
-     */
-    protected static function getTableName(): string {
-        return 'orm_contract_records';
-    }
+	/**
+	 * Resolve the physical table shared with the complete record model.
+	 *
+	 * @return string Physical table name.
+	 */
+	protected static function getTableName(): string {
+		return 'orm_contract_records';
+	}
 }

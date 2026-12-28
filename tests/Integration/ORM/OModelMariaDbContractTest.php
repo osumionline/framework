@@ -126,12 +126,8 @@ final class OModelMariaDbContractTest extends TestCase {
 			];
 
 			$results = [
-				[
-					ProjectedRecord::findOne(['id' => $id])
-				],
-				[
-					ProjectedRecord::findOneFresh(['id' => $id])
-				],
+				[ProjectedRecord::findOne(['id' => $id])],
+				[ProjectedRecord::findOneFresh(['id' => $id])],
 				ProjectedRecord::where(['id' => $id]),
 				ProjectedRecord::where([]),
 				ProjectedRecord::all()
@@ -140,28 +136,16 @@ final class OModelMariaDbContractTest extends TestCase {
 			foreach ($results as $models) {
 				self::assertCount(1, $models);
 
-				self::assertInstanceOf(
-					ProjectedRecord::class,
-					$models[0]
-				);
+				self::assertInstanceOf(ProjectedRecord::class, $models[0]);
 
-				self::assertSame(
-					$expected,
-					$models[0]->toArray()
-				);
+				self::assertSame($expected, $models[0]->toArray());
 
-				self::assertArrayNotHasKey(
-					'label',
-					$models[0]->getModel()['fields']
-				);
+				self::assertArrayNotHasKey('label', $models[0]->getModel()['fields']);
 			}
 
 			self::assertSame(1, ProjectedRecord::count());
 
-			self::assertSame(
-				1,
-				ProjectedRecord::count(['id' => $id])
-			);
+			self::assertSame(1, ProjectedRecord::count(['id' => $id]));
 
 			$complete = PluralRecord::findOneFresh([
 				'id' => $id
@@ -1477,7 +1461,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -3474,7 +3458,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',

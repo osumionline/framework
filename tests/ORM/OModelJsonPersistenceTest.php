@@ -271,10 +271,7 @@ final class OModelJsonPersistenceTest extends TestCase {
 			$this->pdo->lastSql()
 		);
 
-		self::assertSame(
-			'{"internal":true}',
-			$all[0]->hidden_payload
-		);
+		self::assertSame('{"internal":true}', $all[0]->hidden_payload);
 
 		self::assertCount(5, $this->pdo->queries);
 	}
