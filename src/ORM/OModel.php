@@ -2397,6 +2397,158 @@ abstract class OModel {
 	}
 
 	/**
+	 * Refresh database-managed fields using the supplied connection.
+	 *
+	 * All returned values are normalized before any model property or
+	 * original value is modified.
+	 *
+	 * The caller must ensure that the model has a complete persisted identity.
+	 *
+	 * @param PDO $db Active database connection.
+	 *
+	 * @return void
+	 *
+	 * @throws \RuntimeException If the database query fails.
+	 * @throws \UnexpectedValueException If the returned row or values are invalid.
+	 */
+	private function refreshDatabaseManagedFieldsUsingConnection(PDO $db): void {
+		$schema = self::$schema_cache[static::class];
+		$managed_fields = $schema['database_managed_fields'];
+
+		if ($managed_fields === []) {
+			return;
+		}
+
+		$table_name = $schema['table_name'];
+		$columns = [];
+		$where_clause = [];
+		$params = [];
+
+		foreach ($managed_fields as $field_name) {
+			$columns[] = "`{$field_name}`";
+		}
+
+		foreach ($schema['primary_key'] as $primary_key_field) {
+			$where_clause[] =
+				"`{$primary_key_field}` = " . self::getSqlParameterExpression($primary_key_field);
+
+			$params[":{$primary_key_field}"] = $this->$primary_key_field;
+		}
+
+		$sql =
+			'SELECT ' .
+			implode(',', $columns) .
+			" FROM `{$table_name}` WHERE " .
+			implode(' AND ', $where_clause) .
+			' LIMIT 2';
+
+		$stmt = $db->prepare($sql);
+
+		if ($stmt === false || !self::executeStatement($stmt, $params)) {
+			throw new \RuntimeException('Database-managed field refresh query could not be executed.');
+		}
+
+		$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+		if (count($rows) !== 1) {
+			throw new \UnexpectedValueException(
+				'Database-managed field refresh must return exactly one row.'
+			);
+		}
+
+		$row = $rows[0] ?? null;
+
+		if (!is_array($row) || count($row) !== count($managed_fields)) {
+			throw new \UnexpectedValueException(
+				'Database-managed field refresh returned an invalid column set.'
+			);
+		}
+
+		$values = [];
+		$default_precision = self::getConfiguredTimestampPrecision();
+
+		foreach ($managed_fields as $field_name) {
+			if (!array_key_exists($field_name, $row)) {
+				throw new \UnexpectedValueException(
+					"Database-managed field '{$field_name}' is missing from the refresh result."
+				);
+			}
+
+			$values[$field_name] = self::normalizeSchemaFieldValue(
+				$schema,
+				$field_name,
+				$row[$field_name],
+				$default_precision
+			);
+		}
+
+		foreach ($values as $field_name => $value) {
+			$this->$field_name = $value;
+			$this->original_values[$field_name] = $value;
+		}
+	}
+
+	/**
+	 * Refresh database-managed field values from the database.
+	 *
+	 * Ordinary model fields and their original values remain unchanged.
+	 * The current primary key must match the persisted identity.
+	 *
+	 * Models without database-managed fields require no refresh.
+	 *
+	 * @return void
+	 *
+	 * @throws \LogicException If the model does not have a usable persisted identity.
+	 * @throws ODatabaseManagedRefreshException If the refresh fails.
+	 */
+	public function refreshDatabaseManagedFields(): void {
+		$schema = self::$schema_cache[static::class];
+
+		if ($schema['database_managed_fields'] === []) {
+			return;
+		}
+
+		$this->assertInsertIdentityAvailable();
+
+		if ($this->is_new_record) {
+			throw new \LogicException(
+				'Database-managed field refresh requires an existing persisted model.'
+			);
+		}
+
+		foreach ($schema['primary_key'] as $primary_key_field) {
+			if (!isset($this->$primary_key_field)) {
+				throw new \LogicException(
+					"Persisted model primary key field '{$primary_key_field}' cannot be null."
+				);
+			}
+
+			if (
+				!array_key_exists($primary_key_field, $this->original_values) ||
+				$this->$primary_key_field !== $this->original_values[$primary_key_field]
+			) {
+				throw new \LogicException(
+					"Primary key field '{$primary_key_field}' cannot be modified before refreshing database-managed fields."
+				);
+			}
+		}
+
+		self::clearResultsCache();
+
+		try {
+			$db = ODB::getInstance();
+
+			$this->refreshDatabaseManagedFieldsUsingConnection($db);
+		} catch (\Throwable $exception) {
+			throw new ODatabaseManagedRefreshException(
+				'Database-managed field refresh failed.',
+				false,
+				$exception
+			);
+		}
+	}
+
+	/**
 	 * Save the model to the database.
 	 *
 	 * New records are inserted and persisted records are updated only when
