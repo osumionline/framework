@@ -671,16 +671,17 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
-	 * Validate an introspected textual or JSON field against the ORM
-	 * generation contract.
+	 * Validate an introspected field against the ORM generation contract.
 	 *
 	 * @param array<string, mixed> $field Introspected field definition.
 	 *
 	 * @return void
+	 *
 	 * @throws \RuntimeException If the field cannot be represented by the ORM.
 	 */
-	private function validateTextFieldDefinition(array $field): void {
+	private function validateFieldDefinition(array $field): void {
 		try {
+			OBuild::validateDatabaseManagedFieldDefinition($field);
 			OBuild::validateTextFieldDefinition($field);
 			OBuild::validateJsonFieldDefinition($field);
 		} catch (\InvalidArgumentException $exception) {
@@ -865,6 +866,77 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Resolve the ORM generation mode from MariaDB column metadata.
+	 *
+	 * The generation expression is used only to verify that the
+	 * metadata describes a generated column. SQL expressions are
+	 * never interpreted or included in model definitions.
+	 *
+	 * @param string $field_name Column name.
+	 * @param array<string, mixed> $column Column metadata.
+	 *
+	 * @return string|null ORM generation mode, or null for an ordinary column.
+	 *
+	 * @throws \RuntimeException If the generation metadata is inconsistent
+	 *                           or cannot be represented by the ORM.
+	 */
+	private function resolveGeneratedColumnMode(string $field_name, array $column): ?string {
+		$is_generated = $column['IS_GENERATED'] ?? null;
+		$extra = $column['EXTRA'] ?? null;
+
+		if (
+			!is_string($is_generated) ||
+			!is_string($extra) ||
+			!array_key_exists('GENERATION_EXPRESSION', $column)
+		) {
+			throw new \RuntimeException(
+				"Missing or invalid generation metadata for field '{$field_name}'."
+			);
+		}
+
+		$expression = $column['GENERATION_EXPRESSION'];
+
+		if ($expression !== null && !is_string($expression)) {
+			throw new \RuntimeException(
+				"Invalid generation expression metadata for field '{$field_name}'."
+			);
+		}
+
+		$is_generated = strtoupper(trim($is_generated));
+		$extra = strtoupper(trim($extra));
+		$expression = trim($expression ?? '');
+
+		if ($is_generated === 'NEVER') {
+			if (
+				$expression !== '' ||
+				preg_match('/\b(?:VIRTUAL|STORED|PERSISTENT|GENERATED)\b/', $extra) === 1
+			) {
+				throw new \RuntimeException("Inconsistent generation metadata for field '{$field_name}'.");
+			}
+
+			return null;
+		}
+
+		if ($is_generated !== 'ALWAYS' || $expression === '') {
+			throw new \RuntimeException("Inconsistent generation metadata for field '{$field_name}'.");
+		}
+
+		if (in_array(strtoupper($expression), ['ROW START', 'ROW END'], true)) {
+			throw new \RuntimeException(
+				"System-versioned field '{$field_name}' cannot be represented by the ORM."
+			);
+		}
+
+		return match ($extra) {
+			'VIRTUAL GENERATED' => 'OField::VIRTUAL',
+			'STORED GENERATED' => 'OField::STORED',
+			default => throw new \RuntimeException(
+				"Unsupported generated column mode for field '{$field_name}'."
+			)
+		};
+	}
+
+	/**
 	 * Get the column definitions for a database table.
 	 *
 	 * @param string $table_name Table name.
@@ -876,6 +948,8 @@ class GenerateModelFromDBTask extends OTask {
 	 *     attribute_type?: string,
 	 *     type?: string,
 	 *     unsigned?: bool,
+	 *     database_managed?: bool,
+	 *     generated?: string|null,
 	 *     nullable?: bool,
 	 *     default?: string|int|float|bool,
 	 *     max?: int,
@@ -892,9 +966,9 @@ class GenerateModelFromDBTask extends OTask {
 		$sql = "SELECT
 		c.`COLUMN_NAME`,
 		c.`ORDINAL_POSITION`,
-HEX(CONVERT(c.`COLUMN_DEFAULT` USING utf8mb4)) AS `COLUMN_DEFAULT_HEX`,
-CHARSET(c.`COLUMN_DEFAULT`) AS `COLUMN_DEFAULT_CHARSET`,
-c.`IS_NULLABLE`,
+		HEX(CONVERT(c.`COLUMN_DEFAULT` USING utf8mb4)) AS `COLUMN_DEFAULT_HEX`,
+		CHARSET(c.`COLUMN_DEFAULT`) AS `COLUMN_DEFAULT_CHARSET`,
+		c.`IS_NULLABLE`,
 		c.`DATA_TYPE`,
 		c.`CHARACTER_MAXIMUM_LENGTH`,
 		c.`NUMERIC_PRECISION`,
@@ -903,6 +977,7 @@ c.`IS_NULLABLE`,
 		c.`COLUMN_TYPE`,
 		c.`COLUMN_KEY`,
 		c.`EXTRA`,
+		c.`IS_GENERATED`,
 		c.`GENERATION_EXPRESSION`,
 		c.`CHARACTER_SET_NAME`,
 		c.`COLLATION_NAME`,
@@ -947,13 +1022,7 @@ c.`IS_NULLABLE`,
 		while ($res = $db->next()) {
 			$field_name = (string) $res['COLUMN_NAME'];
 
-			$generation_expression = trim((string) ($res['GENERATION_EXPRESSION'] ?? ''));
-
-			if ($generation_expression !== '') {
-				throw new \RuntimeException(
-					"Generated database column '{$field_name}' cannot be represented by the ORM."
-				);
-			}
+			$generated = $this->resolveGeneratedColumnMode($field_name, $res);
 
 			$field = [
 				'name' => $field_name,
@@ -997,6 +1066,12 @@ c.`IS_NULLABLE`,
 			};
 
 			if ($timestamp_decorator !== null) {
+				if ($generated !== null) {
+					throw new \RuntimeException(
+						"Automatic timestamp field '{$field_name}' cannot be a generated column."
+					);
+				}
+
 				if ($type_definition['type'] !== 'OField::DATETIME') {
 					throw new \RuntimeException(
 						"Automatic timestamp field '{$field_name}' " . 'must use the DATETIME database type.'
@@ -1015,6 +1090,17 @@ c.`IS_NULLABLE`,
 			$field['nullable'] = $res['IS_NULLABLE'] === 'YES';
 
 			$field = [...$field, ...$type_definition];
+
+			if ($generated !== null) {
+				$field['database_managed'] = true;
+				$field['generated'] = $generated;
+
+				$this->validateFieldDefinition($field);
+
+				$ret[] = $field;
+
+				continue;
+			}
 
 			$column_default = $this->decodeColumnDefaultHex($res['COLUMN_DEFAULT_HEX'], $field_name);
 
@@ -1052,7 +1138,7 @@ c.`IS_NULLABLE`,
 				$field['default'] = $default;
 			}
 
-			$this->validateTextFieldDefinition($field);
+			$this->validateFieldDefinition($field);
 
 			$ret[] = $field;
 		}
@@ -1072,6 +1158,8 @@ c.`IS_NULLABLE`,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
@@ -1123,6 +1211,12 @@ c.`IS_NULLABLE`,
 			foreach ($model['fields'] as &$field) {
 				if ($field['name'] !== $res['COLUMN_NAME']) {
 					continue;
+				}
+
+				if (($field['database_managed'] ?? false) || ($field['generated'] ?? null) !== null) {
+					throw new \RuntimeException(
+						"Database-managed field '{$field['name']}' cannot be used as a primary key."
+					);
 				}
 
 				if (($field['type'] ?? null) === 'OField::DECIMAL') {
@@ -1185,7 +1279,7 @@ c.`IS_NULLABLE`,
 
 				unset($field['visible']);
 
-				$this->validateTextFieldDefinition($field);
+				$this->validateFieldDefinition($field);
 
 				break;
 			}
@@ -1208,6 +1302,8 @@ c.`IS_NULLABLE`,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
@@ -1229,6 +1325,8 @@ c.`IS_NULLABLE`,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
@@ -1277,12 +1375,24 @@ c.`IS_NULLABLE`,
 							$models[$i]['fields'][$j]['ref'] =
 								$ref['REFERENCED_TABLE_NAME'] . '.' . $ref['REFERENCED_COLUMN_NAME'];
 
-							$this->validateTextFieldDefinition($models[$i]['fields'][$j]);
+							$this->validateFieldDefinition($models[$i]['fields'][$j]);
 						}
 					}
 				}
 
 				if ($models[$i]['name'] === $ref['REFERENCED_TABLE_NAME']) {
+					foreach ($models[$i]['fields'] as $field) {
+						if (
+							$field['name'] === $ref['REFERENCED_COLUMN_NAME'] &&
+							($field['generated'] ?? null) !== null
+						) {
+							throw new \RuntimeException(
+								"Generated database column '{$field['name']}' " .
+									'cannot be referenced by a foreign key.'
+							);
+						}
+					}
+
 					if (!isset($models[$i]['refs'])) {
 						$models[$i]['refs'] = [];
 					}
@@ -1311,6 +1421,8 @@ c.`IS_NULLABLE`,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,

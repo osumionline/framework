@@ -85,6 +85,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 			'NUMERIC_PRECISION' => $numeric_precision,
 			'NUMERIC_SCALE' => $numeric_scale,
 			'DATETIME_PRECISION' => $datetime_precision,
+			'IS_GENERATED' => 'NEVER',
+			'EXTRA' => '',
 			'GENERATION_EXPRESSION' => ''
 		];
 	}

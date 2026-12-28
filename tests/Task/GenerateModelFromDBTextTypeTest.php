@@ -86,6 +86,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			'NUMERIC_PRECISION' => null,
 			'NUMERIC_SCALE' => null,
 			'DATETIME_PRECISION' => $datetime_precision,
+			'IS_GENERATED' => 'NEVER',
+			'EXTRA' => '',
 			'GENERATION_EXPRESSION' => ''
 		];
 	}

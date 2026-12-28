@@ -97,6 +97,8 @@ final class GenerateModelFromDBTimestampPrecisionTest extends TestCase {
 			'NUMERIC_PRECISION' => null,
 			'NUMERIC_SCALE' => null,
 			'DATETIME_PRECISION' => $precision,
+			'IS_GENERATED' => 'NEVER',
+			'EXTRA' => '',
 			'GENERATION_EXPRESSION' => ''
 		];
 	}

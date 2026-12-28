@@ -99,6 +99,8 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 			'NUMERIC_PRECISION' => null,
 			'NUMERIC_SCALE' => null,
 			'DATETIME_PRECISION' => null,
+			'IS_GENERATED' => 'NEVER',
+			'EXTRA' => '',
 			'GENERATION_EXPRESSION' => '',
 			'HAS_JSON_VALID_CHECK' => $has_json_valid_check
 		];
