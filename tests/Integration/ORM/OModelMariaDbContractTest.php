@@ -3241,4 +3241,792 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 		});
 	}
+
+	/**
+	 * Generate and load a model from the native JSON fixture metadata.
+	 *
+	 * The generated PHP class can be reused by subsequent tests
+	 * within the same PHPUnit process.
+	 *
+	 * @return class-string<OModel>
+	 */
+	private static function loadNativeJsonModel(): string {
+		$table_name = 'orm_contract_json_records';
+
+		$task = new GenerateModelFromDBTask();
+
+		$db_name = new ReflectionProperty($task, 'db_name');
+
+		$db_name->setValue($task, self::DATABASE);
+
+		$get_columns = new ReflectionMethod($task, 'getColumns');
+
+		$columns = $get_columns->invoke($task, $table_name);
+
+		self::assertIsArray($columns);
+		self::assertCount(13, $columns);
+
+		$get_pk = new ReflectionMethod($task, 'getPK');
+
+		$definition = $get_pk->invoke($task, [
+			'name' => $table_name,
+			'fields' => $columns
+		]);
+
+		self::assertIsArray($definition);
+
+		$config = $GLOBALS['core']->config;
+
+		self::assertInstanceOf(OConfig::class, $config);
+
+		$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
+
+		$short_class_name = 'OrmContractJsonRecords';
+
+		$path = $config->getDir('base') . $short_class_name . '.php';
+
+		self::assertSame(
+			'ok',
+			OBuild::addModelClass([
+				'table_name' => $short_class_name,
+				'class_file' => $path,
+				'fields' => $definition['fields'],
+				'refs' => []
+			])
+		);
+
+		self::assertFileExists($path);
+
+		$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
+
+		if (!class_exists($class_name, false)) {
+			require_once $path;
+		}
+
+		self::assertTrue(is_subclass_of($class_name, OModel::class));
+
+		return $class_name;
+	}
+
+	/**
+	 * Verify the native JSON model round-trip.
+	 *
+	 * Covers generated metadata, exact document storage,
+	 * hydration, binary equality, serialization, updates,
+	 * validation and deletion.
+	 *
+	 * All writes are rolled back by the authorized test harness.
+	 */
+	public function testNativeJsonModelRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			$class_name = self::loadNativeJsonModel();
+
+			$prototype = new $class_name();
+
+			self::assertInstanceOf(OModel::class, $prototype);
+
+			$schema = $prototype->getModel();
+
+			self::assertSame('orm_contract_json_records', $schema['table_name']);
+
+			self::assertSame(['id'], $schema['primary_key']);
+
+			self::assertTrue($schema['fields']['id']['auto_increment']);
+
+			$unicode_default = '{"name":"é🚀","id":18446744073709551615,"amount":12.3400}';
+
+			$escaped_default = '{"line":"\n\t","path":"C:\\\\tmp"}';
+
+			$expected_types = [
+				'payload' => OField::JSON,
+				'json_null_value' => OField::JSON,
+				'unicode_value' => OField::JSON,
+				'escaped_value' => OField::JSON,
+				'plain_value' => OField::LONGTEXT,
+				'binary_value' => OField::LONGTEXT,
+				'column_checked_value' => OField::JSON,
+				'table_checked_value' => OField::JSON,
+				'compound_value' => OField::LONGTEXT,
+				'nonbinary_checked_value' => OField::LONGTEXT
+			];
+
+			foreach ($expected_types as $field => $type) {
+				self::assertSame($type, $schema['fields'][$field]['type']);
+
+				self::assertSame(
+					OTextType::getMaximumByteLength(OField::LONGTEXT),
+					$schema['fields'][$field]['max']
+				);
+			}
+
+			$expected_defaults = [
+				'payload' => null,
+				'json_null_value' => 'null',
+				'unicode_value' => $unicode_default,
+				'escaped_value' => $escaped_default
+			];
+
+			foreach ($expected_defaults as $field => $default) {
+				self::assertSame($default, $schema['fields'][$field]['default']);
+			}
+
+			self::assertTrue($schema['fields']['payload']['nullable']);
+
+			self::assertFalse($schema['fields']['json_null_value']['nullable']);
+
+			self::assertSame(3, $schema['fields']['created_at']['timestamp_precision']);
+
+			self::assertSame(3, $schema['fields']['updated_at']['timestamp_precision']);
+
+			/*
+			 * Verify regenerated canonical JSON DDL without
+			 * executing schema modifications.
+			 */
+			$sql = $prototype->toSQL();
+
+			$escaped_hex = strtoupper(bin2hex($escaped_default));
+
+			$expected_sql = [
+				'`payload` JSON',
+				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
+				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
+				'`escaped_value` JSON NOT NULL DEFAULT ' .
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				'`column_checked_value` JSON',
+				'`table_checked_value` JSON',
+				'`plain_value` LONGTEXT',
+				'`binary_value` LONGTEXT',
+				'`compound_value` LONGTEXT',
+				'`nonbinary_checked_value` LONGTEXT',
+				'PRIMARY KEY (`id`)'
+			];
+
+			foreach ($expected_sql as $sql_definition) {
+				self::assertStringContainsString($sql_definition, $sql);
+			}
+
+			/*
+			 * Documents must retain their exact encoded representation.
+			 * Semantically equivalent documents remain distinct.
+			 */
+			$complex_document =
+				" \r\n\t" .
+				'{"name":"O\'Brien 🚀",' .
+				'"id":18446744073709551615,' .
+				'"amount":12.3400,' .
+				'"path":"C:\\\\tmp",' .
+				'"line":"\n\t",' .
+				'"token":"$payload"}' .
+				"\r\n";
+
+			$large_document = '"' . str_repeat('é', 33000) . '"';
+
+			self::assertGreaterThan(65535, strlen($large_document));
+
+			$documents = [
+				'sql_null' => null,
+				'json_null' => 'null',
+				'literal_null' => '"null"',
+				'compact_object' => '{"a":1}',
+				'trailing_space' => '{"a":1} ',
+				'different_case' => '{"A":1}',
+				'internal_space' => '{"a": 1}',
+				'ordered_keys' => '{"a":1,"b":2}',
+				'reversed_keys' => '{"b":2,"a":1}',
+				'duplicate_keys' => '{"a":1,"a":2}',
+				'large_integer' => '18446744073709551615',
+				'decimal' => '12.3400',
+				'boolean' => 'true',
+				'empty_object' => '{}',
+				'empty_array' => '[]',
+				'complex_document' => $complex_document,
+				'large_document' => $large_document
+			];
+
+			$ids = [];
+
+			$physical_statement = $pdo->prepare(
+				'SELECT `payload`, ' .
+					'HEX(`payload`) AS payload_hex ' .
+					'FROM `orm_contract_json_records` ' .
+					'WHERE `id` = :id'
+			);
+
+			foreach ($documents as $name => $document) {
+				$record = $class_name::create([
+					'payload' => $document
+				]);
+
+				self::assertTrue($record->save(), "Could not save JSON document '{$name}'.");
+
+				self::assertIsInt($record->id);
+				self::assertGreaterThan(0, $record->id);
+
+				$ids[$name] = $record->id;
+
+				self::assertSame($document, $record->payload);
+
+				self::assertSame($document, $record->get('payload'));
+
+				self::assertTrue(
+					$physical_statement->execute([
+						'id' => $record->id
+					])
+				);
+
+				$physical = $physical_statement->fetch(PDO::FETCH_ASSOC);
+
+				$physical_statement->closeCursor();
+
+				self::assertIsArray($physical);
+
+				self::assertSame($document, $physical['payload']);
+
+				self::assertSame(
+					$document === null ? null : strtoupper(bin2hex($document)),
+					$physical['payload_hex']
+				);
+
+				$found = $class_name::findOneFresh([
+					'id' => $record->id
+				]);
+
+				self::assertInstanceOf(OModel::class, $found);
+
+				self::assertSame($document, $found->payload);
+
+				self::assertSame($document, $found->toArray()['payload']);
+
+				$serialized = json_decode($found->toJSON(), true, 512, JSON_THROW_ON_ERROR);
+
+				self::assertSame($document, $serialized['payload']);
+
+				self::assertSame('null', $found->json_null_value);
+
+				self::assertSame($unicode_default, $found->unicode_value);
+
+				self::assertSame($escaped_default, $found->escaped_value);
+			}
+
+			/*
+			 * Verify exact binary equality through all condition-based
+			 * read paths, including SQL NULL.
+			 */
+			foreach ($documents as $name => $document) {
+				$conditions = [
+					'payload' => $document
+				];
+
+				$matches = $class_name::where($conditions);
+
+				self::assertCount(1, $matches, "Unexpected matches for document '{$name}'.");
+
+				self::assertSame($ids[$name], $matches[0]->id);
+
+				self::assertSame($document, $matches[0]->payload);
+
+				self::assertSame($ids[$name], $class_name::findOne($conditions)?->id);
+
+				self::assertSame($ids[$name], $class_name::findOneFresh($conditions)?->id);
+
+				self::assertSame(1, $class_name::count($conditions));
+			}
+
+			self::assertCount(count($documents), $class_name::all());
+
+			self::assertSame(count($documents), $class_name::count());
+
+			/*
+			 * Verify the equivalent physical JSON representations
+			 * and the remaining ordinary LONGTEXT fields.
+			 */
+			$record = $class_name::findOneFresh([
+				'id' => $ids['complex_document']
+			]);
+
+			self::assertInstanceOf(OModel::class, $record);
+
+			$record->column_checked_value = '{"value":1}';
+			$record->table_checked_value = '{"value":1} ';
+			$record->plain_value = 'Not a JSON document';
+			$record->binary_value = 'Not a JSON document';
+			$record->compound_value = '{"valid":true}';
+			$record->nonbinary_checked_value = 'true';
+
+			self::assertTrue($record->save());
+
+			$found = $class_name::findOneFresh([
+				'id' => $record->id
+			]);
+
+			self::assertInstanceOf(OModel::class, $found);
+
+			self::assertSame('{"value":1}', $found->column_checked_value);
+
+			self::assertSame('{"value":1} ', $found->table_checked_value);
+
+			self::assertSame('Not a JSON document', $found->plain_value);
+
+			self::assertSame('Not a JSON document', $found->binary_value);
+
+			self::assertSame('{"valid":true}', $found->compound_value);
+
+			self::assertSame('true', $found->nonbinary_checked_value);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'column_checked_value' => '{"value":1}'
+				])
+			);
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'column_checked_value' => '{"value":1} '
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'table_checked_value' => '{"value":1} '
+				])
+			);
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'table_checked_value' => '{"value":1}'
+				])
+			);
+
+			/*
+			 * Invalid documents must be rejected during construction,
+			 * hydration, query normalization and persistence.
+			 */
+			$invalid_id = $ids['compact_object'];
+
+			$invalid_values = ['', '{invalid}', '" ' . "\xC3\x28" . '"'];
+
+			foreach ($invalid_values as $invalid_value) {
+				$invalid_record = $class_name::findOneFresh([
+					'id' => $invalid_id
+				]);
+
+				self::assertInstanceOf(OModel::class, $invalid_record);
+
+				$invalid_record->payload = $invalid_value;
+
+				$operations = [
+					static fn(): OModel => $class_name::create([
+						'payload' => $invalid_value
+					]),
+
+					static fn(): OModel => $class_name::from([
+						'id' => $invalid_id,
+						'payload' => $invalid_value
+					]),
+
+					static fn(): array => $class_name::where([
+						'payload' => $invalid_value
+					]),
+
+					static fn(): int => $class_name::count([
+						'payload' => $invalid_value
+					]),
+
+					static fn(): bool => $invalid_record->save()
+				];
+
+				foreach ($operations as $operation) {
+					try {
+						$operation();
+
+						self::fail('An invalid JSON document was accepted.');
+					} catch (UnexpectedValueException $exception) {
+						self::assertStringContainsString('payload', $exception->getMessage());
+					}
+				}
+
+				self::assertSame(
+					'{"a":1}',
+					$class_name::findOneFresh([
+						'id' => $invalid_id
+					])?->payload
+				);
+			}
+
+			/*
+			 * Verify MariaDB's JSON_VALID constraint independently
+			 * of ORM-side validation.
+			 */
+			$invalid_statement = $pdo->prepare(
+				'UPDATE `orm_contract_json_records` ' . 'SET `payload` = :payload ' . 'WHERE `id` = :id'
+			);
+
+			try {
+				$invalid_statement->execute([
+					'payload' => '{invalid}',
+					'id' => $invalid_id
+				]);
+
+				self::fail('MariaDB accepted an invalid JSON document.');
+			} catch (\PDOException $exception) {
+				self::assertSame(4025, (int) ($exception->errorInfo[1] ?? 0), $exception->getMessage());
+			}
+
+			self::assertSame(
+				'{"a":1}',
+				$class_name::findOneFresh([
+					'id' => $invalid_id
+				])?->payload
+			);
+
+			/*
+			 * A change affecting only trailing whitespace must
+			 * be persisted as a real document change.
+			 */
+			$updated = $class_name::findOneFresh([
+				'id' => $invalid_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $updated);
+
+			$created_at = $updated->created_at;
+
+			$updated->payload = '{"a":1}  ';
+
+			self::assertTrue($updated->save());
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'payload' => '{"a":1}'
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'payload' => '{"a":1} '
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'payload' => '{"a":1}  '
+				])
+			);
+
+			$stored = $class_name::findOneFresh([
+				'id' => $invalid_id
+			]);
+
+			self::assertInstanceOf(OModel::class, $stored);
+
+			self::assertSame('{"a":1}  ', $stored->payload);
+
+			self::assertSame($created_at, $stored->created_at);
+
+			/*
+			 * Transactional reads must observe direct PDO updates
+			 * even when result caching is requested.
+			 */
+			self::assertTrue($pdo->inTransaction());
+
+			self::assertSame(
+				'{"a":1}  ',
+				$class_name::findOne([
+					'id' => $invalid_id
+				])?->payload
+			);
+
+			$native_statement = $pdo->prepare(
+				'UPDATE `orm_contract_json_records` ' . 'SET `payload` = :payload ' . 'WHERE `id` = :id'
+			);
+
+			self::assertTrue(
+				$native_statement->execute([
+					'payload' => '{"native":true}',
+					'id' => $invalid_id
+				])
+			);
+
+			$matches = $class_name::where(['id' => $invalid_id], ['cache' => true]);
+
+			self::assertCount(1, $matches);
+
+			self::assertSame('{"native":true}', $matches[0]->payload);
+
+			/*
+			 * SQL NULL must remain distinct from JSON null
+			 * after an update.
+			 */
+			$updated = $matches[0];
+
+			$updated->payload = null;
+
+			self::assertTrue($updated->save());
+
+			self::assertSame(
+				2,
+				$class_name::count([
+					'payload' => null
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'payload' => 'null'
+				])
+			);
+
+			self::assertTrue($updated->delete());
+
+			self::assertNull(
+				$class_name::findOneFresh([
+					'id' => $invalid_id
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'payload' => null
+				])
+			);
+
+			self::assertSame(count($documents) - 1, $class_name::count());
+
+			/*
+			 * The remaining records are rolled back and the
+			 * dedicated schema is verified by the test harness.
+			 */
+		});
+	}
+
+	/**
+	 * Verify native result cache separation for exact JSON documents.
+	 *
+	 * This test requires explicit authorization for committed fixtures.
+	 * All fixture records are removed by their known primary keys.
+	 */
+	public function testNativeJsonResultCacheSeparation(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertFalse($pdo->inTransaction());
+
+			self::assertSame(1, (int) $pdo->query('SELECT @@autocommit')->fetchColumn());
+
+			$class_name = self::loadNativeJsonModel();
+
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			self::assertTrue($config->getOrmResultsCacheEnabled());
+
+			/*
+			 * Use explicit primary keys so fixture cleanup never
+			 * depends on recovering generated identities.
+			 *
+			 * The authorized harness has already verified that
+			 * the dedicated table is empty.
+			 */
+			$documents = [
+				1 => '{"a":1}',
+				2 => '{"a":1} ',
+				3 => '{"A":1}',
+				4 => 'null',
+				5 => null
+			];
+
+			try {
+				$insert = $pdo->prepare(
+					'INSERT INTO `orm_contract_json_records` ' .
+						'(`id`, `payload`, `plain_value`, ' .
+						'`created_at`, `updated_at`) ' .
+						'VALUES (:id, :payload, :plain_value, ' .
+						':created_at, :updated_at)'
+				);
+
+				foreach ($documents as $id => $document) {
+					self::assertTrue(
+						$insert->execute([
+							'id' => $id,
+							'payload' => $document,
+							'plain_value' => 'Before native update',
+							'created_at' => '2026-01-01 00:00:00.000',
+							'updated_at' => '2026-01-01 00:00:00.000'
+						])
+					);
+
+					self::assertSame(1, $insert->rowCount());
+				}
+
+				OModel::invalidateResultsCache();
+
+				/*
+				 * Populate independent cache entries for
+				 * each exact JSON representation.
+				 */
+				foreach ($documents as $id => $document) {
+					$record = $class_name::findOne([
+						'payload' => $document
+					]);
+
+					self::assertInstanceOf(OModel::class, $record);
+
+					self::assertSame($id, $record->id);
+
+					self::assertSame($document, $record->payload);
+
+					self::assertSame('Before native update', $record->plain_value);
+
+					/*
+					 * Mutating a hydrated model must not
+					 * modify the cached raw database row.
+					 */
+					$record->plain_value = 'In-memory mutation';
+				}
+
+				/*
+				 * Change the physical rows without notifying
+				 * the ORM result cache.
+				 */
+				$update = $pdo->prepare(
+					'UPDATE `orm_contract_json_records` ' .
+						'SET `plain_value` = :plain_value ' .
+						'WHERE `id` = :id'
+				);
+
+				foreach ($documents as $id => $document) {
+					self::assertTrue(
+						$update->execute([
+							'id' => $id,
+							'plain_value' => 'After native update'
+						])
+					);
+
+					self::assertSame(1, $update->rowCount());
+				}
+
+				/*
+				 * Every document must retain its independent
+				 * cached result, including SQL NULL.
+				 */
+				foreach ($documents as $id => $document) {
+					$cached = $class_name::findOne([
+						'payload' => $document
+					]);
+
+					self::assertInstanceOf(OModel::class, $cached);
+
+					self::assertSame($id, $cached->id);
+
+					self::assertSame($document, $cached->payload);
+
+					self::assertSame('Before native update', $cached->plain_value);
+				}
+
+				/*
+				 * Fresh reads must observe physical changes.
+				 */
+				foreach ($documents as $id => $document) {
+					$fresh = $class_name::findOneFresh([
+						'payload' => $document
+					]);
+
+					self::assertInstanceOf(OModel::class, $fresh);
+
+					self::assertSame($id, $fresh->id);
+
+					self::assertSame($document, $fresh->payload);
+
+					self::assertSame('After native update', $fresh->plain_value);
+				}
+
+				/*
+				 * Warm the cache again and verify normal
+				 * ORM write invalidation.
+				 */
+				$record = $class_name::findOne([
+					'payload' => '{"a":1}'
+				]);
+
+				self::assertInstanceOf(OModel::class, $record);
+
+				self::assertSame(1, $record->id);
+
+				$record->payload = '{"a":2}';
+
+				self::assertTrue($record->save());
+
+				self::assertNull(
+					$class_name::findOne([
+						'payload' => '{"a":1}'
+					])
+				);
+
+				$updated = $class_name::findOne([
+					'payload' => '{"a":2}'
+				]);
+
+				self::assertInstanceOf(OModel::class, $updated);
+
+				self::assertSame(1, $updated->id);
+
+				self::assertSame('{"a":2}', $updated->payload);
+
+				self::assertSame(
+					2,
+					$class_name::findOne([
+						'payload' => '{"a":1} '
+					])?->id
+				);
+
+				self::assertTrue($updated->delete());
+
+				self::assertNull(
+					$class_name::findOne([
+						'payload' => '{"a":2}'
+					])
+				);
+			} finally {
+				try {
+					if ($pdo->inTransaction()) {
+						self::assertTrue($pdo->rollBack());
+					}
+
+					$delete = $pdo->prepare('DELETE FROM `orm_contract_json_records` ' . 'WHERE `id` = :id');
+
+					$verification = $pdo->prepare(
+						'SELECT COUNT(*) ' . 'FROM `orm_contract_json_records` ' . 'WHERE `id` = :id'
+					);
+
+					foreach (array_keys($documents) as $id) {
+						self::assertTrue(
+							$delete->execute([
+								'id' => $id
+							])
+						);
+
+						self::assertTrue(
+							$verification->execute([
+								'id' => $id
+							])
+						);
+
+						self::assertSame(0, (int) $verification->fetchColumn());
+
+						$verification->closeCursor();
+					}
+				} finally {
+					OModel::invalidateResultsCache();
+				}
+			}
+		}, rollback_only: false);
+	}
 }
