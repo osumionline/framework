@@ -317,49 +317,6 @@ final class OModelDatabaseManagedMetadataTest extends TestCase {
 
 		$model->toSQL();
 	}
-
-	/**
-	 * Provide write operations unavailable during the metadata stage.
-	 *
-	 * @return array<string, array{string}>
-	 */
-	public static function pendingWriteOperations(): array {
-		return [
-			'insert' => ['insert'],
-			'update' => ['update'],
-			'delete' => ['delete']
-		];
-	}
-
-	/**
-	 * Verify the temporary database-managed persistence guard.
-	 *
-	 * This contract is specific to the intermediate metadata
-	 * implementation and will be replaced by native write support.
-	 *
-	 * @param string $operation Write operation.
-	 */
-	#[DataProvider('pendingWriteOperations')]
-	public function testPendingPersistenceIsRejected(string $operation): void {
-		$model =
-			$operation === 'insert'
-				? DatabaseManagedMetadataExternalModel::create()
-				: DatabaseManagedMetadataExternalModel::from([
-					'id' => 7,
-					'processed_at' => null
-				]);
-
-		$this->expectException(LogicException::class);
-
-		$this->expectExceptionMessage(
-			'Persistence of models with database-managed fields is not yet supported.'
-		);
-
-		match ($operation) {
-			'insert', 'update' => $model->save(),
-			'delete' => $model->delete()
-		};
-	}
 }
 
 /**
@@ -417,13 +374,13 @@ final class DatabaseManagedMetadataExternalModel extends DatabaseManagedMetadata
 }
 
 final class DatabaseManagedMetadataInvalidGeneratedDefaultModel extends
-	DatabaseManagedMetadataBaseModel {
+DatabaseManagedMetadataBaseModel {
 	#[OField(type: OField::INT, generated: OField::VIRTUAL)]
 	public ?int $value = 0;
 }
 
 final class DatabaseManagedMetadataInvalidManagedDefaultModel extends
-	DatabaseManagedMetadataBaseModel {
+DatabaseManagedMetadataBaseModel {
 	#[OField(type: OField::VARCHAR, database_managed: true)]
 	public ?string $value = '';
 }

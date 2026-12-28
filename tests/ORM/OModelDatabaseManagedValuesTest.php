@@ -40,8 +40,8 @@ final class OModelDatabaseManagedValuesTest extends TestCase {
 
 		$model =
 			$mode === 'constructor'
-				? new DatabaseManagedValuesModel($data)
-				: DatabaseManagedValuesModel::create($data);
+			? new DatabaseManagedValuesModel($data)
+			: DatabaseManagedValuesModel::create($data);
 
 		self::assertTrue($model->isNewForTest());
 		self::assertSame('example', $model->label);
@@ -141,8 +141,8 @@ final class OModelDatabaseManagedValuesTest extends TestCase {
 
 		$model =
 			$mode === 'constructor'
-				? new DatabaseManagedValuesModel($data)
-				: DatabaseManagedValuesModel::from($data);
+			? new DatabaseManagedValuesModel($data)
+			: DatabaseManagedValuesModel::from($data);
 
 		self::assertFalse($model->isNewForTest());
 
@@ -304,22 +304,6 @@ final class OModelDatabaseManagedValuesTest extends TestCase {
 
 		$this->expectException(LogicException::class);
 		$this->expectExceptionMessage("Database-managed field 'computed_number' cannot be modified.");
-
-		$model->save();
-	}
-
-	public function testIdenticalManagedValueIsNotConsideredModified(): void {
-		$model = DatabaseManagedValuesModel::from([
-			'id' => 7,
-			'computed_amount' => '12.5'
-		]);
-
-		$model->computed_amount = '12.50';
-
-		$this->expectException(LogicException::class);
-		$this->expectExceptionMessage(
-			'Persistence of models with database-managed fields is not yet supported.'
-		);
 
 		$model->save();
 	}

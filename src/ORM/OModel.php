@@ -1332,8 +1332,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1520,13 +1520,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1591,8 +1591,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -2300,8 +2300,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2381,16 +2381,18 @@ abstract class OModel {
 	}
 
 	/**
-	 * Prevent writes while database-managed field persistence
-	 * is not yet implemented.
+	 * Reset database-managed fields whose values are no longer available.
 	 *
-	 * @throws \LogicException If the model contains database-managed fields.
+	 * Previously hydrated values may become invalid after a database write.
+	 * A physically deleted record no longer has database-managed values.
+	 *
+	 * @return void
 	 */
-	private function assertDatabaseManagedWritesSupported(): void {
-		if (self::$schema_cache[static::class]['database_managed_fields'] !== []) {
-			throw new \LogicException(
-				'Persistence of models with database-managed fields is not yet supported.'
-			);
+	private function resetDatabaseManagedValues(): void {
+		$schema = self::$schema_cache[static::class];
+
+		foreach ($schema['database_managed_fields'] as $field_name) {
+			$this->$field_name = null;
 		}
 	}
 
@@ -2410,7 +2412,6 @@ abstract class OModel {
 	public function save(): bool {
 		$this->assertInsertIdentityAvailable();
 		$this->assertDatabaseManagedValuesUnchanged();
-		$this->assertDatabaseManagedWritesSupported();
 
 		if ($this->is_new_record) {
 			$this->applyDefaults();
@@ -2432,6 +2433,10 @@ abstract class OModel {
 			$placeholders = [];
 			$params = [];
 			foreach ($fields as $field_name => $field) {
+				if ($field['database_managed']) {
+					continue;
+				}
+
 				if (
 					in_array($field_name, $schema['primary_key'], true) &&
 					!empty($field['auto_increment'])
@@ -2526,6 +2531,7 @@ abstract class OModel {
 				$this->{$schema['updated_at']} = $updated_at_value;
 			}
 
+			$this->resetDatabaseManagedValues();
 			$this->syncOriginalValues();
 
 			return true;
@@ -2537,6 +2543,9 @@ abstract class OModel {
 		$params = [];
 		$updated_at_field = $schema['updated_at'];
 		foreach ($fields as $field_name => $field) {
+			if ($field['database_managed']) {
+				continue;
+			}
 			if (in_array($field_name, $schema['primary_key'], true)) {
 				continue;
 			}
@@ -2594,6 +2603,7 @@ abstract class OModel {
 		}
 
 		self::clearResultsCache();
+		$this->resetDatabaseManagedValues();
 		$this->syncOriginalValues();
 
 		return true;
@@ -2612,7 +2622,6 @@ abstract class OModel {
 	public function delete(): bool {
 		$this->assertPersisted();
 		$this->assertDatabaseManagedValuesUnchanged();
-		$this->assertDatabaseManagedWritesSupported();
 
 		$schema = self::$schema_cache[static::class];
 		$table_name = $schema['table_name'];
@@ -2658,6 +2667,7 @@ abstract class OModel {
 			$this->$deleted_at_field = $deleted_at_value;
 
 			self::clearResultsCache();
+			$this->resetDatabaseManagedValues();
 			$this->syncOriginalValues();
 
 			return true;
@@ -2677,6 +2687,7 @@ abstract class OModel {
 		 * new record so a subsequent save performs an INSERT rather than attempting
 		 * to UPDATE a row that no longer exists.
 		 */
+		$this->resetDatabaseManagedValues();
 		$this->is_new_record = true;
 		$this->original_values = [];
 
@@ -2732,15 +2743,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
