@@ -40,6 +40,10 @@ class OField {
 
 	public const CURRENT_TIMESTAMP = '__OFW_CURRENT_TIMESTAMP__';
 
+	// Generated column storage modes
+	public const VIRTUAL = 'VIRTUAL';
+	public const STORED = 'STORED';
+
 	public const DECIMAL_DEFAULT_PRECISION = 10;
 	public const DECIMAL_DEFAULT_SCALE = 2;
 	public const DECIMAL_MAX_PRECISION = 65;
@@ -56,6 +60,8 @@ class OField {
 	public ?int $scale;
 	public ?int $timestamp_precision;
 	public bool $unsigned;
+	public bool $database_managed = false;
+	public ?string $generated = null;
 
 	/**
 	 * Determine whether a field type supports UNSIGNED.
@@ -94,10 +100,16 @@ class OField {
 	 *                        DECIMAL fields use the framework default scale.
 	 * @param int|null $timestamp_precision Fractional-second precision for DATETIME
 	 *                                     fields. Null uses second precision.
-	 * @param bool $unsigned Whether the numeric field is unsigned.                  fields. Null uses second precision.
+	 * @param bool $unsigned Whether the numeric field is unsigned.
+	 * @param bool $database_managed Whether the field is managed by the database
+	 *                               and excluded from ORM writes.
+	 * @param string|null $generated Generated column storage mode. Supported values
+	 *                               are OField::VIRTUAL and OField::STORED.
+	 *                               A non-null value implies database management.
 	 *
-	 * @throws \InvalidArgumentException If the timestamp precision is invalid or
-	 *                                   used with an unsupported field type.
+	 * @throws \InvalidArgumentException If the timestamp precision, generated
+	 *                                   column mode or database-managed field
+	 *                                   definition is invalid.
 	 */
 	public function __construct(
 		?string $type = null,
@@ -110,7 +122,9 @@ class OField {
 		?int $precision = null,
 		?int $scale = null,
 		?int $timestamp_precision = null,
-		bool $unsigned = false
+		bool $unsigned = false,
+		bool $database_managed = false,
+		?string $generated = null
 	) {
 		if ($timestamp_precision !== null) {
 			if ($type !== self::DATETIME) {
@@ -121,6 +135,30 @@ class OField {
 
 			OTimestampPrecision::assertValid($timestamp_precision);
 		}
+
+		if (
+			$generated !== null &&
+			!in_array($generated, [self::VIRTUAL, self::STORED], true)
+		) {
+			throw new \InvalidArgumentException(
+				'Generated column mode must be OField::VIRTUAL or OField::STORED.'
+			);
+		}
+
+		$database_managed = $database_managed || $generated !== null;
+
+		if ($database_managed && $default !== null) {
+			throw new \InvalidArgumentException(
+				'A database-managed field cannot define an ORM default.'
+			);
+		}
+
+		if ($generated !== null && $ref !== '') {
+			throw new \InvalidArgumentException(
+				'A generated field cannot define a foreign key reference.'
+			);
+		}
+
 		$this->type = $type;
 		$this->nullable = $nullable;
 		$this->default = $default;
@@ -132,5 +170,7 @@ class OField {
 		$this->scale = $scale;
 		$this->timestamp_precision = $timestamp_precision;
 		$this->unsigned = $unsigned;
+		$this->database_managed = $database_managed;
+		$this->generated = $generated;
 	}
 }

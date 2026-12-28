@@ -46,10 +46,13 @@ abstract class OModel {
 	 *         timestamp_precision: int|null,
 	 *         visible: bool,
 	 *         ref: string|null,
+	 *         database_managed: bool,
+	 *         generated: string|null,
 	 *         primary?: bool,
 	 *         auto_increment?: bool
 	 *     }>,
 	 *     primary_key: list<string>,
+	 *     database_managed_fields: list<string>,
 	 *     created_at: string|null,
 	 *     updated_at: string|null,
 	 *     deleted_at: string|null
@@ -566,6 +569,23 @@ abstract class OModel {
 		$field_name = $property->getName();
 		$property_type = $property->getType();
 
+		if ($field instanceof OField && $field->database_managed) {
+			if ($property->isReadOnly()) {
+				throw new Exception(
+					"Database-managed field '{$field_name}' cannot use a PHP readonly property."
+				);
+			}
+
+			if (
+				$property->hasDefaultValue() &&
+				$property->getDefaultValue() !== null
+			) {
+				throw new Exception(
+					"Database-managed field '{$field_name}' cannot define a PHP property default."
+				);
+			}
+		}
+
 		if (!($property_type instanceof ReflectionNamedType) || !$property_type->isBuiltin()) {
 			throw new Exception("The property '{$field_name}' must have a supported built-in type.");
 		}
@@ -866,6 +886,7 @@ abstract class OModel {
 				'table_name' => self::validateSqlIdentifier($this->getTableName(), 'table'),
 				'fields' => [],
 				'primary_key' => [],
+				'database_managed_fields' => [],
 				'created_at' => null,
 				'updated_at' => null,
 				'deleted_at' => null
@@ -885,7 +906,9 @@ abstract class OModel {
 					'scale' => null,
 					'timestamp_precision' => null,
 					'visible' => true,
-					'ref' => null
+					'ref' => null,
+					'database_managed' => false,
+					'generated' => null
 				];
 
 				// Get property attributes
@@ -915,6 +938,8 @@ abstract class OModel {
 						$field_schema['ref'] = $attr_instance->ref;
 						$field_schema['comment'] = $attr_instance->comment;
 						$field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
+						$field_schema['database_managed'] = $attr_instance->database_managed;
+						$field_schema['generated'] = $attr_instance->generated;
 						if ($attr_instance->type === OField::DECIMAL) {
 							$field_schema['precision'] =
 								$attr_instance->precision ?? OField::DECIMAL_DEFAULT_PRECISION;
@@ -1011,6 +1036,10 @@ abstract class OModel {
 				}
 
 				$schema['fields'][$field_name] = $field_schema;
+
+				if ($field_schema['database_managed']) {
+					$schema['database_managed_fields'][] = $field_name;
+				}
 			}
 
 			// If there is more than one field of type OPK, set autoIncrement to false
@@ -1266,8 +1295,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1454,13 +1483,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1525,8 +1554,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -2232,8 +2261,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2272,6 +2301,22 @@ abstract class OModel {
 	}
 
 	/**
+	 * Prevent writes while database-managed field persistence
+	 * is not yet implemented.
+	 *
+	 * @throws \LogicException If the model contains database-managed fields.
+	 */
+	private function assertDatabaseManagedWritesSupported(): void {
+		if (
+			self::$schema_cache[static::class]['database_managed_fields'] !== []
+		) {
+			throw new \LogicException(
+				'Persistence of models with database-managed fields is not yet supported.'
+			);
+		}
+	}
+
+	/**
 	 * Save the model to the database.
 	 *
 	 * New records are inserted and persisted records are updated only when
@@ -2286,6 +2331,7 @@ abstract class OModel {
 	 */
 	public function save(): bool {
 		$this->assertInsertIdentityAvailable();
+		$this->assertDatabaseManagedWritesSupported();
 
 		if ($this->is_new_record) {
 			$this->applyDefaults();
@@ -2486,6 +2532,7 @@ abstract class OModel {
 	 */
 	public function delete(): bool {
 		$this->assertPersisted();
+		$this->assertDatabaseManagedWritesSupported();
 
 		$schema = self::$schema_cache[static::class];
 		$table_name = $schema['table_name'];
@@ -2605,15 +2652,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
@@ -2780,10 +2827,13 @@ abstract class OModel {
 	 *         timestamp_precision: int|null,
 	 *         visible: bool,
 	 *         ref: string|null,
+	 *         database_managed: bool,
+	 *         generated: string|null,
 	 *         primary?: bool,
 	 *         auto_increment?: bool
 	 *     }>,
 	 *     primary_key: list<string>,
+	 *     database_managed_fields: list<string>,
 	 *     created_at: string|null,
 	 *     updated_at: string|null,
 	 *     deleted_at: string|null
@@ -2888,6 +2938,9 @@ abstract class OModel {
 	 * Return a SQL representation of the model class
 	 *
 	 * @return string SQL representation of the model class
+	 *
+	 * @throws \LogicException If a database-managed field prevents faithful
+	 *                         SQL schema generation.
 	 */
 	public function toSQL(): string {
 		$class_name = static::class;
@@ -2896,6 +2949,14 @@ abstract class OModel {
 		$schema = self::$schema_cache[$class_name];
 		$table_name = $schema['table_name'];
 		$fields = $schema['fields'];
+		if ($schema['database_managed_fields'] !== []) {
+			$field_name = $schema['database_managed_fields'][0];
+
+			throw new \LogicException(
+				"Cannot generate SQL for database-managed field '{$field_name}' " .
+					"in table '{$table_name}'. Define its schema in the application SQL."
+			);
+		}
 		$default_precision = self::getConfiguredTimestampPrecision();
 
 		$sql_fields = [];
