@@ -865,6 +865,120 @@ class OBuild {
 	}
 
 	/**
+	 * Validate database-managed metadata before model generation.
+	 *
+	 * Generated column expressions belong to the application SQL schema
+	 * and must not be included in model definitions.
+	 *
+	 * @param array<string, mixed> $field Field definition.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the metadata is invalid.
+	 */
+	public static function validateDatabaseManagedFieldDefinition(array $field): void {
+		if (
+			!array_key_exists('database_managed', $field) &&
+			!array_key_exists('generated', $field) &&
+			!array_key_exists('generation_expression', $field)
+		) {
+			return;
+		}
+
+		$field_name = $field['name'] ?? null;
+
+		if (!is_string($field_name) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field_name) !== 1) {
+			throw new \InvalidArgumentException(
+				'Every database-managed field must contain a valid "name".'
+			);
+		}
+
+		if (array_key_exists('generation_expression', $field)) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' cannot define a generation expression. " .
+					'Define it in the application SQL schema.'
+			);
+		}
+
+		if (($field['decorator'] ?? null) !== 'OField') {
+			throw new \InvalidArgumentException(
+				"Database-managed metadata on field '{$field_name}' requires the OField decorator."
+			);
+		}
+
+		$allowed_keys = [
+			'name',
+			'decorator',
+			'attribute_type',
+			'type',
+			'nullable',
+			'default',
+			'max',
+			'comment',
+			'visible',
+			'ref',
+			'precision',
+			'scale',
+			'timestamp_precision',
+			'unsigned',
+			'database_managed',
+			'generated'
+		];
+
+		foreach (array_keys($field) as $key) {
+			if (!in_array($key, $allowed_keys, true)) {
+				throw new \InvalidArgumentException(
+					"Field '{$field_name}' contains unsupported property '{$key}'."
+				);
+			}
+		}
+
+		if (
+			!isset($field['attribute_type']) ||
+			!in_array($field['attribute_type'], ['string', 'int', 'float', 'bool'], true)
+		) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' must define a valid attribute type."
+			);
+		}
+
+		if (array_key_exists('database_managed', $field) && !is_bool($field['database_managed'])) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'database_managed' must be boolean."
+			);
+		}
+
+		$generated = match ($field['generated'] ?? null) {
+			null => null,
+			'OField::VIRTUAL' => OField::VIRTUAL,
+			'OField::STORED' => OField::STORED,
+			default => throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'generated' " .
+					'must be OField::VIRTUAL, OField::STORED or null.'
+			)
+		};
+
+		if (array_key_exists('ref', $field) && !is_string($field['ref'])) {
+			throw new \InvalidArgumentException("Field '{$field_name}' property 'ref' must be a string.");
+		}
+
+		try {
+			new OField(
+				default: $field['default'] ?? null,
+				ref: $field['ref'] ?? '',
+				database_managed: $field['database_managed'] ?? false,
+				generated: $generated
+			);
+		} catch (\InvalidArgumentException $exception) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}': " . $exception->getMessage(),
+				0,
+				$exception
+			);
+		}
+	}
+
+	/**
 	 * Create a model class.
 	 *
 	 * @param array{
@@ -876,6 +990,8 @@ class OBuild {
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
@@ -885,7 +1001,7 @@ class OBuild {
 	 *         timestamp_precision?: int|null,
 	 *         visible?: bool,
 	 *         ref?: string,
-	 *         incr?: bool
+	 *         incr?: bool,
 	 *     }>,
 	 *     refs: list<array{
 	 *         to: string,
@@ -914,6 +1030,7 @@ class OBuild {
 
 		// Add fields and check validations
 		foreach ($values['fields'] as $field) {
+			self::validateDatabaseManagedFieldDefinition($field);
 			self::validateTextFieldDefinition($field);
 			self::validateJsonFieldDefinition($field);
 
@@ -1008,7 +1125,7 @@ class OBuild {
 									"\t" => '\\t'
 								]) .
 								'"';
-						} elseif ($key !== 'type') {
+						} elseif (!in_array($key, ['type', 'generated'], true)) {
 							$field_value = var_export($value, true);
 						} else {
 							$field_value = $value;

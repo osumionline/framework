@@ -194,6 +194,7 @@ class GenerateModelFromTask extends OTask {
 			);
 		}
 
+		OBuild::validateDatabaseManagedFieldDefinition($field);
 		$allowed_keys = match ($field['decorator']) {
 			'OPK' => [
 				'name',
@@ -222,7 +223,9 @@ class GenerateModelFromTask extends OTask {
 				'precision',
 				'scale',
 				'timestamp_precision',
-				'unsigned'
+				'unsigned',
+				'database_managed',
+				'generated'
 			],
 			'OCreatedAt', 'OUpdatedAt', 'ODeletedAt' => [
 				'name',
@@ -677,6 +680,8 @@ class GenerateModelFromTask extends OTask {
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
+	 *         database_managed?: bool,
+	 *         generated?: string|null,
 	 *         nullable?: bool,
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
