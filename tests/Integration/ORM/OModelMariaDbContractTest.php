@@ -16,6 +16,7 @@ use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\ODBContainer;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\ProjectedRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
@@ -95,6 +96,88 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame(0, PluralRecord::count());
 			self::assertNull(PluralRecord::findOne(['id' => $id]));
 		});
+	}
+
+	/**
+	 * Verify that native reads support models representing only
+	 * a subset of an existing physical table.
+	 *
+	 * The fixture uses the existing dedicated schema without DDL.
+	 */
+	public function testNativeModelProjectionOmitsUndeclaredPhysicalFields(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$label = 'Native projection contract';
+
+			$record = PluralRecord::create([
+				'label' => $label
+			]);
+
+			self::assertTrue($record->save());
+			self::assertNotNull($record->id);
+
+			$id = $record->id;
+
+			$expected = [
+				'id' => $id,
+				'created_at' => $record->created_at,
+				'updated_at' => $record->updated_at
+			];
+
+			$results = [
+				[
+					ProjectedRecord::findOne(['id' => $id])
+				],
+				[
+					ProjectedRecord::findOneFresh(['id' => $id])
+				],
+				ProjectedRecord::where(['id' => $id]),
+				ProjectedRecord::where([]),
+				ProjectedRecord::all()
+			];
+
+			foreach ($results as $models) {
+				self::assertCount(1, $models);
+
+				self::assertInstanceOf(
+					ProjectedRecord::class,
+					$models[0]
+				);
+
+				self::assertSame(
+					$expected,
+					$models[0]->toArray()
+				);
+
+				self::assertArrayNotHasKey(
+					'label',
+					$models[0]->getModel()['fields']
+				);
+			}
+
+			self::assertSame(1, ProjectedRecord::count());
+
+			self::assertSame(
+				1,
+				ProjectedRecord::count(['id' => $id])
+			);
+
+			$complete = PluralRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(PluralRecord::class, $complete);
+
+			self::assertSame($label, $complete->label);
+
+			self::assertTrue($record->delete());
+
+			self::assertSame(0, ProjectedRecord::count());
+			self::assertSame([], ProjectedRecord::all());
+
+			self::assertTrue($pdo->inTransaction());
+		}, 3);
 	}
 
 	/**
@@ -1394,7 +1477,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -3391,7 +3474,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',

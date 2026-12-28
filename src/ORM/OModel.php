@@ -58,6 +58,13 @@ abstract class OModel {
 	protected static array $schema_cache = [];
 
 	/**
+	 * Cached SQL column projections indexed by model class.
+	 *
+	 * @var array<class-string, string>
+	 */
+	private static array $select_projection_cache = [];
+
+	/**
 	 * Cache the most recently resolved effective schema for each model class.
 	 *
 	 * @var array<class-string, array{
@@ -1014,6 +1021,7 @@ abstract class OModel {
 			}
 
 			self::$schema_cache[$class_name] = $schema;
+			unset(self::$select_projection_cache[$class_name]);
 		}
 
 		$this->initialized = true;
@@ -1258,8 +1266,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1446,13 +1454,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1517,8 +1525,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -1650,6 +1658,34 @@ abstract class OModel {
 		if (!array_key_exists(static::class, self::$schema_cache)) {
 			new static();
 		}
+	}
+
+	/**
+	 * Return the SQL projection for the current model class.
+	 *
+	 * The projection includes every declared model field, regardless of
+	 * its serialization visibility. Physical columns not represented by
+	 * the model are excluded.
+	 *
+	 * The projection is built lazily from initialized schema metadata
+	 * and reused by subsequent read operations.
+	 *
+	 * @return string Comma-separated quoted SQL column identifiers.
+	 */
+	private static function getSelectProjection(): string {
+		$class_name = static::class;
+
+		if (!isset(self::$select_projection_cache[$class_name])) {
+			$columns = [];
+
+			foreach (array_keys(self::$schema_cache[$class_name]['fields']) as $field_name) {
+				$columns[] = '`' . str_replace('`', '``', $field_name) . '`';
+			}
+
+			self::$select_projection_cache[$class_name] = implode(', ', $columns);
+		}
+
+		return self::$select_projection_cache[$class_name];
 	}
 
 	/**
@@ -2085,7 +2121,9 @@ abstract class OModel {
 
 		$where = self::buildWhereClause($conditions);
 
-		$sql = "SELECT * FROM `{$table_name}` WHERE " . $where['clause'];
+		$projection = self::getSelectProjection();
+
+		$sql = "SELECT {$projection} FROM `{$table_name}` WHERE " . $where['clause'];
 
 		$sql = self::applyQueryOptions($sql, $options);
 
@@ -2114,7 +2152,9 @@ abstract class OModel {
 
 		$table_name = self::$schema_cache[static::class]['table_name'];
 
-		$sql = "SELECT * FROM `{$table_name}`";
+		$projection = self::getSelectProjection();
+
+		$sql = "SELECT {$projection} FROM `{$table_name}`";
 
 		$sql = self::applyQueryOptions($sql, $options);
 
@@ -2192,8 +2232,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2565,15 +2605,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");

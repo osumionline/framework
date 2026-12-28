@@ -320,8 +320,15 @@ final class OModelTableMappingContractTest extends TestCase {
         LegacyRecord::all();
 
         self::assertCount(2, $this->pdo->queries);
-        self::assertSame('SELECT * FROM `record`', $this->pdo->queries[0]);
-        self::assertSame('SELECT * FROM `record`', $this->pdo->queries[1]);
+        self::assertSame(
+            'SELECT `id`, `created_at`, `updated_at` FROM `record`',
+            $this->pdo->queries[0]
+        );
+
+        self::assertSame(
+            'SELECT `id`, `created_at`, `updated_at` FROM `record`',
+            $this->pdo->queries[1]
+        );
     }
 
     /**
