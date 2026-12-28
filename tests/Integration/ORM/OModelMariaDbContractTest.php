@@ -1490,7 +1490,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -1529,22 +1529,14 @@ final class OModelMariaDbContractTest extends TestCase {
 	 * @return void
 	 */
 	private function assertGeneratedFixtureSchema(PDO $pdo): void {
-		self::assertSame(
-			1,
-			(int) $pdo->query('SELECT @@SESSION.foreign_key_checks')->fetchColumn()
-		);
+		self::assertSame(1, (int) $pdo->query('SELECT @@SESSION.foreign_key_checks')->fetchColumn());
 
-		$sql_mode = $pdo->query(
-			'SELECT @@SESSION.sql_mode'
-		)->fetchColumn();
+		$sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
 
 		self::assertIsString($sql_mode);
 
 		self::assertNotEmpty(
-			array_intersect(
-				['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'],
-				explode(',', $sql_mode)
-			)
+			array_intersect(['STRICT_TRANS_TABLES', 'STRICT_ALL_TABLES'], explode(',', $sql_mode))
 		);
 
 		$rows = $pdo
@@ -1562,22 +1554,10 @@ final class OModelMariaDbContractTest extends TestCase {
 		$columns = array_column($rows, null, 'COLUMN_NAME');
 
 		$generated_fields = [
-			'virtual_quantity' => [
-				'VIRTUAL GENERATED',
-				'nullif(`quantity`,0)'
-			],
-			'stored_amount' => [
-				'STORED GENERATED',
-				'`quantity`*`unit_price`'
-			],
-			'virtual_label' => [
-				'VIRTUAL GENERATED',
-				'concat(`label`,`label`)'
-			],
-			'stored_deleted' => [
-				'STORED GENERATED',
-				'`deleted_at`isnotnull'
-			]
+			'virtual_quantity' => ['VIRTUAL GENERATED', 'nullif(`quantity`,0)'],
+			'stored_amount' => ['STORED GENERATED', '`quantity`*`unit_price`'],
+			'virtual_label' => ['VIRTUAL GENERATED', 'concat(`label`,`label`)'],
+			'stored_deleted' => ['STORED GENERATED', '`deleted_at`isnotnull']
 		];
 
 		foreach ($columns as $name => $column) {
@@ -1587,15 +1567,9 @@ final class OModelMariaDbContractTest extends TestCase {
 			);
 
 			if (!isset($generated_fields[$name])) {
-				self::assertSame(
-					'NEVER',
-					$column['IS_GENERATED']
-				);
+				self::assertSame('NEVER', $column['IS_GENERATED']);
 
-				self::assertContains(
-					$column['GENERATION_EXPRESSION'],
-					[null, '']
-				);
+				self::assertContains($column['GENERATION_EXPRESSION'], [null, '']);
 
 				$expected_extra = match ($name) {
 					'id' => 'auto_increment',
@@ -1603,85 +1577,44 @@ final class OModelMariaDbContractTest extends TestCase {
 					default => ''
 				};
 
-				self::assertSame(
-					$expected_extra,
-					strtolower($column['EXTRA'])
-				);
+				self::assertSame($expected_extra, strtolower($column['EXTRA']));
 
 				continue;
 			}
 
 			[$expected_mode, $expected_expression] = $generated_fields[$name];
 
-			self::assertSame(
-				'ALWAYS',
-				$column['IS_GENERATED']
-			);
+			self::assertSame('ALWAYS', $column['IS_GENERATED']);
 
-			self::assertSame(
-				$expected_mode,
-				$column['EXTRA']
-			);
+			self::assertSame($expected_mode, $column['EXTRA']);
 
-			self::assertIsString(
-				$column['GENERATION_EXPRESSION']
-			);
+			self::assertIsString($column['GENERATION_EXPRESSION']);
 
-			$expression = preg_replace(
-				'/\s+/',
-				'',
-				strtolower($column['GENERATION_EXPRESSION'])
-			);
+			$expression = preg_replace('/\s+/', '', strtolower($column['GENERATION_EXPRESSION']));
 
 			self::assertContains(
 				$expression,
-				[
-					$expected_expression,
-					'(' . $expected_expression . ')'
-				],
+				[$expected_expression, '(' . $expected_expression . ')'],
 				"Unexpected generation expression for '{$name}'."
 			);
 		}
 
-		self::assertSame(
-			'decimal(12,4)',
-			$columns['unit_price']['COLUMN_TYPE']
-		);
+		self::assertSame('decimal(12,4)', $columns['unit_price']['COLUMN_TYPE']);
 
-		self::assertSame(
-			'decimal(22,4)',
-			$columns['stored_amount']['COLUMN_TYPE']
-		);
+		self::assertSame('decimal(22,4)', $columns['stored_amount']['COLUMN_TYPE']);
 
-		self::assertSame(
-			'tinyint(1)',
-			$columns['stored_deleted']['COLUMN_TYPE']
-		);
+		self::assertSame('tinyint(1)', $columns['stored_deleted']['COLUMN_TYPE']);
 
-		self::assertSame(
-			'1',
-			(string) $columns['managed_revision']['COLUMN_DEFAULT']
-		);
+		self::assertSame('1', (string) $columns['managed_revision']['COLUMN_DEFAULT']);
 
-		self::assertIsString(
-			$columns['managed_at']['COLUMN_DEFAULT']
-		);
+		self::assertIsString($columns['managed_at']['COLUMN_DEFAULT']);
 
-		self::assertSame(
-			'current_timestamp(6)',
-			strtolower($columns['managed_at']['COLUMN_DEFAULT'])
-		);
+		self::assertSame('current_timestamp(6)', strtolower($columns['managed_at']['COLUMN_DEFAULT']));
 
 		foreach (['label', 'virtual_label'] as $name) {
-			self::assertSame(
-				'utf8mb4',
-				$columns[$name]['CHARACTER_SET_NAME']
-			);
+			self::assertSame('utf8mb4', $columns[$name]['CHARACTER_SET_NAME']);
 
-			self::assertSame(
-				'utf8mb4_bin',
-				$columns[$name]['COLLATION_NAME']
-			);
+			self::assertSame('utf8mb4_bin', $columns[$name]['COLLATION_NAME']);
 		}
 
 		$constraints = $pdo
@@ -1693,10 +1626,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			)
 			->fetchAll(PDO::FETCH_KEY_PAIR);
 
-		self::assertSame(
-			['PRIMARY' => 'PRIMARY KEY'],
-			$constraints
-		);
+		self::assertSame(['PRIMARY' => 'PRIMARY KEY'], $constraints);
 
 		$indexes = $pdo
 			->query(
@@ -1709,10 +1639,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			)
 			->fetchAll(PDO::FETCH_COLUMN);
 
-		self::assertSame(
-			['PRIMARY:0:1:id'],
-			$indexes
-		);
+		self::assertSame(['PRIMARY:0:1:id'], $indexes);
 	}
 
 	/**
@@ -1732,70 +1659,35 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			$db_name = new ReflectionProperty($task, 'db_name');
 
-			$db_name->setValue(
-				$task,
-				self::DATABASE
-			);
+			$db_name->setValue($task, self::DATABASE);
 
-			$get_columns = new ReflectionMethod(
-				$task,
-				'getColumns'
-			);
+			$get_columns = new ReflectionMethod($task, 'getColumns');
 
-			$columns = $get_columns->invoke(
-				$task,
-				$table_name
-			);
+			$columns = $get_columns->invoke($task, $table_name);
 
 			self::assertIsArray($columns);
 			self::assertCount(13, $columns);
 
-			$get_pk = new ReflectionMethod(
-				$task,
-				'getPK'
-			);
+			$get_pk = new ReflectionMethod($task, 'getPK');
 
-			$definition = $get_pk->invoke(
-				$task,
-				[
-					'name' => $table_name,
-					'fields' => $columns
-				]
-			);
+			$definition = $get_pk->invoke($task, [
+				'name' => $table_name,
+				'fields' => $columns
+			]);
 
 			self::assertIsArray($definition);
 
-			$fields = array_column(
-				$definition['fields'],
-				null,
-				'name'
-			);
+			$fields = array_column($definition['fields'], null, 'name');
 
 			self::assertSame('OPK', $fields['id']['decorator']);
 
 			self::assertTrue($fields['id']['incr']);
 
 			$expected = [
-				'virtual_quantity' => [
-					'OField::INT',
-					'int',
-					'OField::VIRTUAL'
-				],
-				'stored_amount' => [
-					'OField::DECIMAL',
-					'string',
-					'OField::STORED'
-				],
-				'virtual_label' => [
-					'OField::VARCHAR',
-					'string',
-					'OField::VIRTUAL'
-				],
-				'stored_deleted' => [
-					'OField::BOOL',
-					'bool',
-					'OField::STORED'
-				]
+				'virtual_quantity' => ['OField::INT', 'int', 'OField::VIRTUAL'],
+				'stored_amount' => ['OField::DECIMAL', 'string', 'OField::STORED'],
+				'virtual_label' => ['OField::VARCHAR', 'string', 'OField::VIRTUAL'],
+				'stored_deleted' => ['OField::BOOL', 'bool', 'OField::STORED']
 			];
 
 			foreach ($expected as $name => [$type, $attribute_type, $mode]) {
@@ -1805,10 +1697,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 				self::assertSame($type, $field['type']);
 
-				self::assertSame(
-					$attribute_type,
-					$field['attribute_type']
-				);
+				self::assertSame($attribute_type, $field['attribute_type']);
 
 				self::assertSame($mode, $field['generated']);
 
@@ -1816,81 +1705,38 @@ final class OModelMariaDbContractTest extends TestCase {
 
 				self::assertTrue($field['nullable']);
 
-				self::assertArrayNotHasKey(
-					'default',
-					$field
-				);
+				self::assertArrayNotHasKey('default', $field);
 
-				self::assertArrayNotHasKey(
-					'generation_expression',
-					$field
-				);
+				self::assertArrayNotHasKey('generation_expression', $field);
 			}
 
-			self::assertSame(
-				22,
-				$fields['stored_amount']['precision']
-			);
+			self::assertSame(22, $fields['stored_amount']['precision']);
 
-			self::assertSame(
-				4,
-				$fields['stored_amount']['scale']
-			);
+			self::assertSame(4, $fields['stored_amount']['scale']);
 
-			self::assertSame(
-				128,
-				$fields['virtual_label']['max']
-			);
+			self::assertSame(128, $fields['virtual_label']['max']);
 
 			foreach (['managed_revision', 'managed_at'] as $name) {
-				self::assertArrayNotHasKey(
-					'database_managed',
-					$fields[$name]
-				);
+				self::assertArrayNotHasKey('database_managed', $fields[$name]);
 
-				self::assertArrayNotHasKey(
-					'generated',
-					$fields[$name]
-				);
+				self::assertArrayNotHasKey('generated', $fields[$name]);
 			}
 
-			self::assertSame(
-				1,
-				$fields['managed_revision']['default']
-			);
+			self::assertSame(1, $fields['managed_revision']['default']);
 
-			self::assertSame(
-				6,
-				$fields['managed_at']['timestamp_precision']
-			);
+			self::assertSame(6, $fields['managed_at']['timestamp_precision']);
 
-			self::assertSame(
-				OField::CURRENT_TIMESTAMP,
-				$fields['managed_at']['default']
-			);
+			self::assertSame(OField::CURRENT_TIMESTAMP, $fields['managed_at']['default']);
 
-			self::assertSame(
-				'OCreatedAt',
-				$fields['created_at']['decorator']
-			);
+			self::assertSame('OCreatedAt', $fields['created_at']['decorator']);
 
-			self::assertSame(
-				'OUpdatedAt',
-				$fields['updated_at']['decorator']
-			);
+			self::assertSame('OUpdatedAt', $fields['updated_at']['decorator']);
 
-			self::assertSame(
-				'ODeletedAt',
-				$fields['deleted_at']['decorator']
-			);
+			self::assertSame('ODeletedAt', $fields['deleted_at']['decorator']);
 
 			self::assertSame(
 				0,
-				(int) $pdo
-					->query(
-						'SELECT COUNT(*) FROM `orm_contract_generated_records`'
-					)
-					->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_generated_records`')->fetchColumn()
 			);
 		});
 	}
@@ -3861,7 +3707,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
