@@ -136,10 +136,7 @@ class OField {
 			OTimestampPrecision::assertValid($timestamp_precision);
 		}
 
-		if (
-			$generated !== null &&
-			!in_array($generated, [self::VIRTUAL, self::STORED], true)
-		) {
+		if ($generated !== null && !in_array($generated, [self::VIRTUAL, self::STORED], true)) {
 			throw new \InvalidArgumentException(
 				'Generated column mode must be OField::VIRTUAL or OField::STORED.'
 			);
@@ -148,9 +145,7 @@ class OField {
 		$database_managed = $database_managed || $generated !== null;
 
 		if ($database_managed && $default !== null) {
-			throw new \InvalidArgumentException(
-				'A database-managed field cannot define an ORM default.'
-			);
+			throw new \InvalidArgumentException('A database-managed field cannot define an ORM default.');
 		}
 
 		if ($generated !== null && $ref !== '') {
