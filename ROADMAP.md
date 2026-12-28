@@ -6,8 +6,9 @@ Proximamente en Osumi Framework:
 - ORM: mapeo explícito de tablas, descubrimiento recursivo, precisión temporal y caché de resultados (aceptaciones S05, S01 y S15 completadas dentro de su alcance).
 - Tipos numéricos canónicos de MariaDB, incluidos `UNSIGNED` y decimales exactos: bloque C1.4c cerrado.
 - Tipos textuales canónicos `CHAR`, `VARCHAR`, `TINYTEXT`, `MEDIUMTEXT` y `LONGTEXT`: bloque C1.4d completado, incluida la generación de modelos, introspección y validación nativa de MariaDB.
-- Pendientes: tipo SQL JSON (C1.4e), restantes contratos ORM y de rendimiento, migración final de nomenclatura (incluido SQL TEXT) y preparación de release.
-- Punto de continuidad: [aceptación C1.4d](docs/validation/ofw10-c14d-orm-textual-types.md).
+- Tipo SQL `JSON`: bloque C1.4e completado, incluida la validación sin pérdida de información, persistencia, igualdad binaria, generación de modelos, introspección, recuperación exacta de defaults y caché de resultados con MariaDB real.
+- Pendientes: restantes contratos ORM (revisión de S03 y S04 como siguientes prioridades), contratos HTTP y de rendimiento, migración final de nomenclatura (incluido SQL TEXT) y preparación de release.
+- Punto de continuidad: [aceptación C1.4e](docs/validation/ofw10-c14e-orm-json-type.md).
 
 **10.1 — Planificado:** MCP.
 
