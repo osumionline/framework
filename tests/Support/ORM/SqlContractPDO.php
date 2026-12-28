@@ -11,164 +11,205 @@ use PDOStatement;
  * PDO spy that records SQL and binds without opening a network connection.
  */
 final class SqlContractPDO extends PDO {
-    /** @var list<string> */
-    public array $queries = [];
+	/** @var list<string> */
+	public array $queries = [];
 
-    /** @var list<SqlContractStatement> */
-    public array $statements = [];
+	/** @var list<SqlContractStatement> */
+	public array $statements = [];
 
-    public bool $next_execute_result = true;
+	public bool $next_execute_result = true;
 
-    /** @var list<array<string, mixed>> */
-    public array $next_rows = [];
+	/** @var list<array<string, mixed>> */
+	public array $next_rows = [];
 
-    private bool $transaction_active = false;
+	private bool $transaction_active = false;
 
-    public bool $next_prepare_result = true;
+	public bool $next_prepare_result = true;
 
-    public string|false $last_insert_id_result = '7';
+	public string|false $last_insert_id_result = '7';
 
-    public ?\PDOException $last_insert_id_exception = null;
+	public ?\PDOException $last_insert_id_exception = null;
 
-    public int $last_insert_id_calls = 0;
+	public int $last_insert_id_calls = 0;
 
-    /**
-     * Do not connect to a real database.
-     *
-     * @return void
-     */
-    public function __construct() {
-    }
+	/**
+	 * @var array<int, array{
+	 *     rows: list<array<string, mixed>>,
+	 *     prepare_result: bool,
+	 *     execute_result: bool
+	 * }>
+	 */
+	private array $query_responses = [];
 
-    /**
-     * Record SQL and return a detached statement.
-     *
-     * @param string $query SQL query.
-     * @param array<mixed> $options Driver-specific statement options.
-     *
-     * @return PDOStatement|false Detached spy statement or failure.
-     */
-    public function prepare(
-        string $query,
-        array $options = []
-    ): PDOStatement|false {
-        $this->queries[] = $query;
+	/**
+	 * Do not connect to a real database.
+	 *
+	 * @return void
+	 */
+	public function __construct() {}
 
-        if (!$this->next_prepare_result) {
-            $this->next_prepare_result = true;
-            $this->next_execute_result = true;
-            $this->next_rows = [];
+	/**
+	 * Configure a response for a specific future query.
+	 *
+	 * Query indexes are zero-based and correspond to the queries array.
+	 * Scheduled responses take precedence over the next-query configuration.
+	 *
+	 * @param int $query_index Future query index.
+	 * @param list<array<string, mixed>> $rows Simulated result rows.
+	 * @param bool $prepare_result Whether preparing the statement succeeds.
+	 * @param bool $execute_result Whether executing the statement succeeds.
+	 *
+	 * @return void
+	 *
+	 * @throws \LogicException If the query already has a response or was executed.
+	 */
+	public function setResponseForQuery(
+		int $query_index,
+		array $rows = [],
+		bool $prepare_result = true,
+		bool $execute_result = true
+	): void {
+		if (
+			$query_index < count($this->queries) ||
+			array_key_exists($query_index, $this->query_responses)
+		) {
+			throw new \LogicException("Cannot configure a response for query index {$query_index}.");
+		}
 
-            return false;
-        }
+		$this->query_responses[$query_index] = [
+			'rows' => $rows,
+			'prepare_result' => $prepare_result,
+			'execute_result' => $execute_result
+		];
+	}
 
-        $statement = new SqlContractStatement(
-            $this->next_execute_result,
-            $this->next_rows
-        );
+	/**
+	 * Record SQL and return a detached statement.
+	 *
+	 * @param string $query SQL query.
+	 * @param array<mixed> $options Driver-specific statement options.
+	 *
+	 * @return PDOStatement|false Detached spy statement or failure.
+	 */
+	public function prepare(string $query, array $options = []): PDOStatement|false {
+		$query_index = count($this->queries);
 
-        $this->next_execute_result = true;
-        $this->next_rows = [];
+		$this->queries[] = $query;
 
-        $this->statements[] = $statement;
+		if (array_key_exists($query_index, $this->query_responses)) {
+			$response = $this->query_responses[$query_index];
 
-        return $statement;
-    }
+			unset($this->query_responses[$query_index]);
 
-        /**
-     * Simulate recovery of a generated auto-increment primary key.
-     *
-     * @param string|null $name Sequence name, if any.
-     *
-     * @return string|false Configured identity recovery result.
-     *
-     * @throws \PDOException If identity recovery is configured to fail
-     *                       with a database exception.
-     */
-    public function lastInsertId(
-        ?string $name = null
-    ): string|false {
-        $this->last_insert_id_calls++;
+			$this->next_rows = $response['rows'];
+			$this->next_prepare_result = $response['prepare_result'];
+			$this->next_execute_result = $response['execute_result'];
+		}
 
-        if ($this->last_insert_id_exception !== null) {
-            throw $this->last_insert_id_exception;
-        }
+		if (!$this->next_prepare_result) {
+			$this->next_prepare_result = true;
+			$this->next_execute_result = true;
+			$this->next_rows = [];
 
-        return $this->last_insert_id_result;
-    }
+			return false;
+		}
 
-    /**
-     * Return the last SQL statement that was prepared.
-     *
-     * @return string SQL text, or empty string when no statement was prepared.
-     */
-    public function lastSql(): string {
-        return $this->queries[array_key_last($this->queries)] ?? '';
-    }
+		$statement = new SqlContractStatement($this->next_execute_result, $this->next_rows);
 
-    /**
-     * Simulate the beginning of a database transaction.
-     *
-     * @return bool Whether the transaction was started.
-     *
-     * @throws \PDOException If a transaction is already active.
-     */
-    public function beginTransaction(): bool {
-        if ($this->transaction_active) {
-            throw new \PDOException(
-                'A transaction is already active.'
-            );
-        }
+		$this->next_execute_result = true;
+		$this->next_rows = [];
 
-        $this->transaction_active = true;
+		$this->statements[] = $statement;
 
-        return true;
-    }
+		return $statement;
+	}
 
-    /**
-     * Simulate committing an active transaction.
-     *
-     * @return bool Whether the transaction was committed.
-     *
-     * @throws \PDOException If no transaction is active.
-     */
-    public function commit(): bool {
-        if (!$this->transaction_active) {
-            throw new \PDOException(
-                'No active transaction.'
-            );
-        }
+	/**
+	 * Simulate recovery of a generated auto-increment primary key.
+	 *
+	 * @param string|null $name Sequence name, if any.
+	 *
+	 * @return string|false Configured identity recovery result.
+	 *
+	 * @throws \PDOException If identity recovery is configured to fail
+	 *                       with a database exception.
+	 */
+	public function lastInsertId(?string $name = null): string|false {
+		$this->last_insert_id_calls++;
 
-        $this->transaction_active = false;
+		if ($this->last_insert_id_exception !== null) {
+			throw $this->last_insert_id_exception;
+		}
 
-        return true;
-    }
+		return $this->last_insert_id_result;
+	}
 
-    /**
-     * Simulate rolling back an active transaction.
-     *
-     * @return bool Whether the transaction was rolled back.
-     *
-     * @throws \PDOException If no transaction is active.
-     */
-    public function rollBack(): bool {
-        if (!$this->transaction_active) {
-            throw new \PDOException(
-                'No active transaction.'
-            );
-        }
+	/**
+	 * Return the last SQL statement that was prepared.
+	 *
+	 * @return string SQL text, or empty string when no statement was prepared.
+	 */
+	public function lastSql(): string {
+		return $this->queries[array_key_last($this->queries)] ?? '';
+	}
 
-        $this->transaction_active = false;
+	/**
+	 * Simulate the beginning of a database transaction.
+	 *
+	 * @return bool Whether the transaction was started.
+	 *
+	 * @throws \PDOException If a transaction is already active.
+	 */
+	public function beginTransaction(): bool {
+		if ($this->transaction_active) {
+			throw new \PDOException('A transaction is already active.');
+		}
 
-        return true;
-    }
+		$this->transaction_active = true;
 
-    /**
-     * Report the simulated transaction state.
-     *
-     * @return bool Whether a transaction is active.
-     */
-    public function inTransaction(): bool {
-        return $this->transaction_active;
-    }
+		return true;
+	}
+
+	/**
+	 * Simulate committing an active transaction.
+	 *
+	 * @return bool Whether the transaction was committed.
+	 *
+	 * @throws \PDOException If no transaction is active.
+	 */
+	public function commit(): bool {
+		if (!$this->transaction_active) {
+			throw new \PDOException('No active transaction.');
+		}
+
+		$this->transaction_active = false;
+
+		return true;
+	}
+
+	/**
+	 * Simulate rolling back an active transaction.
+	 *
+	 * @return bool Whether the transaction was rolled back.
+	 *
+	 * @throws \PDOException If no transaction is active.
+	 */
+	public function rollBack(): bool {
+		if (!$this->transaction_active) {
+			throw new \PDOException('No active transaction.');
+		}
+
+		$this->transaction_active = false;
+
+		return true;
+	}
+
+	/**
+	 * Report the simulated transaction state.
+	 *
+	 * @return bool Whether a transaction is active.
+	 */
+	public function inTransaction(): bool {
+		return $this->transaction_active;
+	}
 }

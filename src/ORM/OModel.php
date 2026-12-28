@@ -2397,6 +2397,44 @@ abstract class OModel {
 	}
 
 	/**
+	 * Synchronize a successfully written record and refresh its managed fields.
+	 *
+	 * The persisted state must be synchronized before attempting the refresh
+	 * so that a refresh failure does not cause the write to be repeated.
+	 *
+	 * The caller must invalidate cached results before invoking this method.
+	 *
+	 * @param PDO $db Connection used for the successful write.
+	 *
+	 * @return void
+	 *
+	 * @throws ODatabaseManagedRefreshException If the write succeeded but
+	 *                                          managed values could not be refreshed.
+	 */
+	private function synchronizeAfterSuccessfulWrite(PDO $db): void {
+		$schema = self::$schema_cache[static::class];
+
+		if ($schema['database_managed_fields'] === []) {
+			$this->syncOriginalValues();
+
+			return;
+		}
+
+		$this->resetDatabaseManagedValues();
+		$this->syncOriginalValues();
+
+		try {
+			$this->refreshDatabaseManagedFieldsUsingConnection($db);
+		} catch (\Throwable $exception) {
+			throw new ODatabaseManagedRefreshException(
+				'Database write executed successfully, but database-managed field refresh failed.',
+				true,
+				$exception
+			);
+		}
+	}
+
+	/**
 	 * Refresh database-managed fields using the supplied connection.
 	 *
 	 * All returned values are normalized before any model property or
@@ -2560,6 +2598,8 @@ abstract class OModel {
 	 * @throws \Exception If model validation fails.
 	 * @throws OInsertIdentityException If an INSERT succeeds but its
 	 *                                  generated identity cannot be recovered.
+	 * @throws ODatabaseManagedRefreshException If a write succeeds but
+	 *                                          managed values cannot be refreshed.
 	 */
 	public function save(): bool {
 		$this->assertInsertIdentityAvailable();
@@ -2683,8 +2723,7 @@ abstract class OModel {
 				$this->{$schema['updated_at']} = $updated_at_value;
 			}
 
-			$this->resetDatabaseManagedValues();
-			$this->syncOriginalValues();
+			$this->synchronizeAfterSuccessfulWrite($db);
 
 			return true;
 		}
@@ -2755,8 +2794,7 @@ abstract class OModel {
 		}
 
 		self::clearResultsCache();
-		$this->resetDatabaseManagedValues();
-		$this->syncOriginalValues();
+		$this->synchronizeAfterSuccessfulWrite($db);
 
 		return true;
 	}
@@ -2770,6 +2808,8 @@ abstract class OModel {
 	 * @return bool Whether the database operation succeeded.
 	 *
 	 * @throws \LogicException If the model does not represent a persisted record.
+	 * @throws ODatabaseManagedRefreshException If a soft delete succeeds but
+	 *                                          managed values cannot be refreshed.
 	 */
 	public function delete(): bool {
 		$this->assertPersisted();
@@ -2819,8 +2859,7 @@ abstract class OModel {
 			$this->$deleted_at_field = $deleted_at_value;
 
 			self::clearResultsCache();
-			$this->resetDatabaseManagedValues();
-			$this->syncOriginalValues();
+			$this->synchronizeAfterSuccessfulWrite($db);
 
 			return true;
 		}

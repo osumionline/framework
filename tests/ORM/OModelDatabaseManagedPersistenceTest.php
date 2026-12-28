@@ -8,11 +8,13 @@ use LogicException;
 use PDO;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\OCreatedAt;
+use Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException;
 use Osumi\OsumiFramework\ORM\ODeletedAt;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OPK;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\ExampleModel;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
@@ -22,6 +24,7 @@ use PHPUnit\Framework\TestCase;
 final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	private TemporaryProject $project;
 	private SqlContractPDO $pdo;
+	private SqlContractConnectionContainer $container;
 	private bool $had_core;
 	private mixed $previous_core;
 	private string $previous_timezone;
@@ -41,10 +44,11 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		$config->setOrmResultsCacheEnabled(true);
 
 		$this->pdo = new SqlContractPDO();
+		$this->container = new SqlContractConnectionContainer($this->pdo);
 
 		$GLOBALS['core'] = (object) [
 			'config' => $config,
-			'db_container' => new SqlContractConnectionContainer($this->pdo)
+			'db_container' => $this->container
 		];
 
 		date_default_timezone_set('UTC');
@@ -86,7 +90,40 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	}
 
 	/**
-	 * Read a synthetic record using the normal results cache.
+	 * Create a synthetic managed-field refresh result.
+	 *
+	 * @return array<string, string>
+	 */
+	private function managedRow(): array {
+		return [
+			'computed_amount' => '0025.5',
+			'computed_number' => '18446744073709551614',
+			'managed_payload' => ' { "value": 2.5000 } '
+		];
+	}
+
+	/**
+	 * Configure the SELECT immediately following the next write.
+	 *
+	 * @param list<array<string, mixed>>|null $rows Refresh result rows.
+	 * @param bool $prepare_result Whether preparing the SELECT succeeds.
+	 * @param bool $execute_result Whether executing the SELECT succeeds.
+	 */
+	private function scheduleRefresh(
+		?array $rows = null,
+		bool $prepare_result = true,
+		bool $execute_result = true
+	): void {
+		$this->pdo->setResponseForQuery(
+			count($this->pdo->queries) + 1,
+			$rows ?? [$this->managedRow()],
+			$prepare_result,
+			$execute_result
+		);
+	}
+
+	/**
+	 * Read a synthetic record through the normal results cache.
 	 */
 	private function readModel(): DatabaseManagedWriteModel {
 		$model = DatabaseManagedWriteModel::findOne([
@@ -99,12 +136,13 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	}
 
 	/**
-	 * Verify that the latest write excludes all managed fields.
+	 * Verify that a write excludes all managed fields.
+	 *
+	 * @param int $index Query and statement index.
 	 */
-	private function assertManagedFieldsExcluded(): void {
-		$sql = $this->pdo->lastSql();
-
-		$statement = $this->pdo->statements[array_key_last($this->pdo->statements)];
+	private function assertManagedFieldsExcluded(int $index): void {
+		$sql = $this->pdo->queries[$index];
+		$statement = $this->pdo->statements[$index];
 
 		foreach (['computed_amount', 'computed_number', 'managed_payload'] as $field_name) {
 			self::assertStringNotContainsString("`{$field_name}`", $sql);
@@ -114,17 +152,30 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	}
 
 	/**
-	 * Verify that database-managed values are unavailable after a write.
+	 * Verify an automatic refresh using a simple primary key.
+	 *
+	 * @param int $index Query and statement index.
+	 * @param string $table_name Expected physical table.
+	 * @param int $id Expected persisted identity.
 	 */
+	private function assertRefreshQuery(int $index, string $table_name, int $id): void {
+		self::assertSame(
+			'SELECT `computed_amount`,`computed_number`,`managed_payload` ' .
+				"FROM `{$table_name}` WHERE `id` = :id LIMIT 2",
+			$this->pdo->queries[$index]
+		);
+
+		self::assertSame([':id' => $id], $this->pdo->statements[$index]->bound);
+
+		self::assertSame(PDO::PARAM_INT, $this->pdo->statements[$index]->bound_types[':id']);
+	}
+
 	private function assertManagedValuesReset(DatabaseManagedWriteModel $model): void {
 		self::assertNull($model->computed_amount);
 		self::assertNull($model->computed_number);
 		self::assertNull($model->managed_payload);
 	}
 
-	/**
-	 * Verify that previously hydrated values have been preserved.
-	 */
 	private function assertManagedValuesPreserved(DatabaseManagedWriteModel $model): void {
 		self::assertSame('12.50', $model->computed_amount);
 
@@ -133,32 +184,44 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		self::assertSame('{ "value": 1 }', $model->managed_payload);
 	}
 
-	public function testInsertExcludesManagedFields(): void {
+	private function assertManagedValuesRefreshed(DatabaseManagedWriteModel $model): void {
+		self::assertSame('25.50', $model->computed_amount);
+
+		self::assertSame('18446744073709551614', $model->computed_number);
+
+		self::assertSame(' { "value": 2.5000 } ', $model->managed_payload);
+	}
+
+	public function testInsertExcludesAndRefreshesManagedFields(): void {
 		$model = DatabaseManagedWriteModel::create([
 			'label' => 'new record'
 		]);
 
+		$this->scheduleRefresh();
+
 		self::assertTrue($model->save());
 
-		self::assertCount(1, $this->pdo->queries);
+		self::assertCount(2, $this->pdo->queries);
 
 		self::assertSame(
 			'INSERT INTO `database_managed_write_records` ' .
 				'(`label`,`created_at`,`updated_at`) ' .
 				'VALUES (:label,:created_at,:updated_at)',
-			$this->pdo->lastSql()
+			$this->pdo->queries[0]
 		);
 
-		$this->assertManagedFieldsExcluded();
+		$this->assertManagedFieldsExcluded(0);
+		$this->assertRefreshQuery(1, 'database_managed_write_records', 7);
 
 		$statement = $this->pdo->statements[0];
 
 		self::assertSame('new record', $statement->bound[':label']);
-
 		self::assertArrayNotHasKey(':id', $statement->bound);
 
 		self::assertSame(7, $model->id);
 		self::assertSame(1, $this->pdo->last_insert_id_calls);
+		self::assertSame(1, $this->container->connection_requests);
+
 		self::assertFalse($model->isNewForTest());
 
 		self::assertNotNull($model->created_at);
@@ -168,10 +231,10 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertSame($model->updated_at, $statement->bound[':updated_at']);
 
-		$this->assertManagedValuesReset($model);
+		$this->assertManagedValuesRefreshed($model);
 
 		self::assertTrue($model->save());
-		self::assertCount(1, $this->pdo->queries);
+		self::assertCount(2, $this->pdo->queries);
 	}
 
 	public function testFailedInsertPreservesNewRecordState(): void {
@@ -183,7 +246,7 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertFalse($model->save());
 
-		$this->assertManagedFieldsExcluded();
+		$this->assertManagedFieldsExcluded(0);
 
 		self::assertTrue($model->isNewForTest());
 		self::assertNull($model->id);
@@ -191,16 +254,21 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		self::assertNull($model->updated_at);
 
 		self::assertSame(0, $this->pdo->last_insert_id_calls);
+		self::assertCount(1, $this->pdo->queries);
 
 		$this->assertManagedValuesReset($model);
+
+		$this->scheduleRefresh();
 
 		self::assertTrue($model->save());
 
 		self::assertSame(7, $model->id);
-		self::assertCount(2, $this->pdo->queries);
+		self::assertCount(3, $this->pdo->queries);
+
+		$this->assertManagedValuesRefreshed($model);
 	}
 
-	public function testUpdateExcludesManagedFieldsAndInvalidatesCache(): void {
+	public function testUpdateExcludesAndRefreshesManagedFields(): void {
 		$this->pdo->next_rows = [$this->row()];
 
 		$model = $this->readModel();
@@ -208,10 +276,13 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		$this->assertManagedValuesPreserved($model);
 
 		self::assertSame('original', $this->readModel()->label);
-
 		self::assertCount(1, $this->pdo->queries);
 
 		$model->label = 'updated';
+
+		$previous_requests = $this->container->connection_requests;
+
+		$this->scheduleRefresh();
 
 		self::assertTrue($model->save());
 
@@ -219,42 +290,44 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 			'UPDATE `database_managed_write_records` SET ' .
 				'`label` = :label,`updated_at` = :updated_at ' .
 				'WHERE `id` = :id',
-			$this->pdo->lastSql()
+			$this->pdo->queries[1]
 		);
 
-		$this->assertManagedFieldsExcluded();
+		$this->assertManagedFieldsExcluded(1);
+		$this->assertRefreshQuery(2, 'database_managed_write_records', 7);
 
 		$statement = $this->pdo->statements[1];
 
 		self::assertSame('updated', $statement->bound[':label']);
 		self::assertSame(7, $statement->bound[':id']);
-
 		self::assertSame(PDO::PARAM_INT, $statement->bound_types[':id']);
 
 		self::assertSame($model->updated_at, $statement->bound[':updated_at']);
 
 		self::assertSame('2026-01-01 10:00:00', $model->created_at);
 
-		$this->assertManagedValuesReset($model);
+		self::assertSame($previous_requests + 1, $this->container->connection_requests);
 
-		self::assertCount(2, $this->pdo->queries);
+		$this->assertManagedValuesRefreshed($model);
+
+		self::assertCount(3, $this->pdo->queries);
 
 		$this->pdo->next_rows = [
 			array_replace($this->row(), [
 				'label' => 'updated',
-				'computed_amount' => '25.00'
+				'computed_amount' => '30.00'
 			])
 		];
 
 		$reloaded = $this->readModel();
 
 		self::assertSame('updated', $reloaded->label);
-		self::assertSame('25.00', $reloaded->computed_amount);
+		self::assertSame('30.00', $reloaded->computed_amount);
 
-		self::assertCount(3, $this->pdo->queries);
+		self::assertCount(4, $this->pdo->queries);
 
 		self::assertTrue($model->save());
-		self::assertCount(3, $this->pdo->queries);
+		self::assertCount(4, $this->pdo->queries);
 	}
 
 	public function testNoOpSavePreservesManagedValuesAndCache(): void {
@@ -270,9 +343,7 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertSame('2026-01-01 10:00:00', $model->updated_at);
 
-		$cached = $this->readModel();
-
-		$this->assertManagedValuesPreserved($cached);
+		$this->assertManagedValuesPreserved($this->readModel());
 
 		self::assertCount(1, $this->pdo->queries);
 	}
@@ -288,7 +359,7 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertFalse($model->save());
 
-		$this->assertManagedFieldsExcluded();
+		$this->assertManagedFieldsExcluded(1);
 		$this->assertManagedValuesPreserved($model);
 
 		self::assertSame('pending', $model->label);
@@ -305,16 +376,16 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertCount(2, $this->pdo->queries);
 
+		$this->scheduleRefresh();
+
 		self::assertTrue($model->save());
 
-		$this->assertManagedValuesReset($model);
+		$this->assertManagedValuesRefreshed($model);
 
-		self::assertCount(3, $this->pdo->queries);
+		self::assertCount(4, $this->pdo->queries);
 	}
 
 	/**
-	 * Provide successful and failed deletion scenarios.
-	 *
 	 * @return array<string, array{bool, bool}>
 	 */
 	public static function deletionScenarios(): array {
@@ -334,17 +405,23 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		$this->pdo->next_execute_result = $success;
 
+		if ($soft_delete && $success) {
+			$this->scheduleRefresh();
+		}
+
 		self::assertSame($success, $model->delete());
 
-		self::assertCount(1, $this->pdo->queries);
+		self::assertCount($soft_delete && $success ? 2 : 1, $this->pdo->queries);
 
-		$this->assertManagedFieldsExcluded();
+		self::assertSame(1, $this->container->connection_requests);
+
+		$this->assertManagedFieldsExcluded(0);
 
 		if ($soft_delete) {
 			self::assertSame(
 				'UPDATE `database_managed_soft_delete_records` SET ' .
 					'`deleted_at` = :deleted_at WHERE `id` = :id',
-				$this->pdo->lastSql()
+				$this->pdo->queries[0]
 			);
 
 			self::assertInstanceOf(DatabaseManagedSoftDeleteWriteModel::class, $model);
@@ -353,13 +430,15 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 				self::assertNotNull($model->deleted_at);
 
 				self::assertSame($model->deleted_at, $this->pdo->statements[0]->bound[':deleted_at']);
+
+				$this->assertRefreshQuery(1, 'database_managed_soft_delete_records', 7);
 			} else {
 				self::assertNull($model->deleted_at);
 			}
 		} else {
 			self::assertSame(
 				'DELETE FROM `database_managed_write_records` ' . 'WHERE `id` = :id',
-				$this->pdo->lastSql()
+				$this->pdo->queries[0]
 			);
 		}
 
@@ -367,10 +446,12 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertSame($success && !$soft_delete, $model->isNewForTest());
 
-		if ($success) {
-			$this->assertManagedValuesReset($model);
-		} else {
+		if (!$success) {
 			$this->assertManagedValuesPreserved($model);
+		} elseif ($soft_delete) {
+			$this->assertManagedValuesRefreshed($model);
+		} else {
+			$this->assertManagedValuesReset($model);
 		}
 	}
 
@@ -378,27 +459,30 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		$model = DatabaseManagedWriteModel::from($this->row());
 
 		self::assertTrue($model->delete());
-
 		self::assertTrue($model->isNewForTest());
 
 		$this->assertManagedValuesReset($model);
 
 		$this->pdo->last_insert_id_result = '8';
 
+		$this->scheduleRefresh();
+
 		self::assertTrue($model->save());
 
-		$this->assertManagedFieldsExcluded();
+		$this->assertManagedFieldsExcluded(1);
+
+		$this->assertRefreshQuery(2, 'database_managed_write_records', 8);
 
 		self::assertSame(8, $model->id);
 		self::assertFalse($model->isNewForTest());
 
-		self::assertCount(2, $this->pdo->queries);
+		$this->assertManagedValuesRefreshed($model);
+
+		self::assertCount(3, $this->pdo->queries);
 		self::assertSame(1, $this->pdo->last_insert_id_calls);
 	}
 
 	/**
-	 * Provide write operations subject to managed field protection.
-	 *
 	 * @return array<string, array{string}>
 	 */
 	public static function protectedOperations(): array {
@@ -445,11 +529,13 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 			'label' => 'new record'
 		]);
 
+		$this->scheduleRefresh([['computed_amount' => '30.00']]);
+
 		self::assertTrue($model->save());
 
-		self::assertStringContainsString('CAST(:tenant_id AS UNSIGNED)', $this->pdo->lastSql());
+		self::assertStringContainsString('CAST(:tenant_id AS UNSIGNED)', $this->pdo->queries[0]);
 
-		self::assertStringNotContainsString('`computed_amount`', $this->pdo->lastSql());
+		self::assertStringNotContainsString('`computed_amount`', $this->pdo->queries[0]);
 
 		self::assertArrayNotHasKey(':computed_amount', $this->pdo->statements[0]->bound);
 
@@ -459,9 +545,29 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 		self::assertSame('alpha', $this->pdo->statements[0]->bound[':record_code']);
 
+		$refresh_sql =
+			'SELECT `computed_amount` ' .
+			'FROM `database_managed_composite_records` ' .
+			'WHERE `tenant_id` = CAST(:tenant_id AS UNSIGNED) ' .
+			'AND `record_code` = :record_code LIMIT 2';
+
+		$identity = [
+			':tenant_id' => '18446744073709551615',
+			':record_code' => 'alpha'
+		];
+
+		self::assertSame($refresh_sql, $this->pdo->queries[1]);
+
+		self::assertSame($identity, $this->pdo->statements[1]->bound);
+
+		self::assertSame(PDO::PARAM_STR, $this->pdo->statements[1]->bound_types[':tenant_id']);
+
+		self::assertSame('30.00', $model->computed_amount);
 		self::assertSame(0, $this->pdo->last_insert_id_calls);
 
 		$model->label = 'updated';
+
+		$this->scheduleRefresh([['computed_amount' => '45.00']]);
 
 		self::assertTrue($model->save());
 
@@ -470,19 +576,178 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 				'`label` = :label,`updated_at` = :updated_at ' .
 				'WHERE `tenant_id` = CAST(:tenant_id AS UNSIGNED) ' .
 				'AND `record_code` = :record_code',
-			$this->pdo->lastSql()
+			$this->pdo->queries[2]
 		);
 
-		self::assertArrayNotHasKey(':computed_amount', $this->pdo->statements[1]->bound);
+		self::assertArrayNotHasKey(':computed_amount', $this->pdo->statements[2]->bound);
 
-		self::assertSame('18446744073709551615', $this->pdo->statements[1]->bound[':tenant_id']);
+		self::assertSame('18446744073709551615', $this->pdo->statements[2]->bound[':tenant_id']);
 
-		self::assertSame('alpha', $this->pdo->statements[1]->bound[':record_code']);
+		self::assertSame('alpha', $this->pdo->statements[2]->bound[':record_code']);
 
-		self::assertNull($model->computed_amount);
+		self::assertSame($refresh_sql, $this->pdo->queries[3]);
 
-		self::assertCount(2, $this->pdo->queries);
+		self::assertSame($identity, $this->pdo->statements[3]->bound);
+
+		self::assertSame('45.00', $model->computed_amount);
+
+		self::assertCount(4, $this->pdo->queries);
 		self::assertSame(0, $this->pdo->last_insert_id_calls);
+	}
+
+	/**
+	 * Provide failures after each supported write operation.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function refreshFailureScenarios(): array {
+		$scenarios = [];
+
+		foreach (['insert', 'update', 'soft delete'] as $operation) {
+			foreach (['prepare', 'execute', 'missing row', 'invalid value'] as $failure) {
+				$scenarios["{$operation}: {$failure}"] = [$operation, $failure];
+			}
+		}
+
+		return $scenarios;
+	}
+
+	#[DataProvider('refreshFailureScenarios')]
+	public function testSuccessfulWriteWithFailedRefresh(string $operation, string $failure): void {
+		$this->pdo->next_rows = [$this->row()];
+
+		$cached = $this->readModel();
+
+		self::assertSame('original', $cached->label);
+		self::assertCount(1, $this->pdo->queries);
+
+		$model = match ($operation) {
+			'insert' => DatabaseManagedWriteModel::create([
+				'label' => 'new record'
+			]),
+			'soft delete' => DatabaseManagedSoftDeleteWriteModel::from(
+				$this->row() + ['deleted_at' => null]
+			),
+			default => DatabaseManagedWriteModel::from($this->row())
+		};
+
+		if ($operation === 'insert') {
+			$this->pdo->last_insert_id_result = '8';
+		} elseif ($operation === 'update') {
+			$model->label = 'updated';
+		}
+
+		$row = $this->managedRow();
+
+		switch ($failure) {
+			case 'prepare':
+				$this->scheduleRefresh([], false);
+				break;
+
+			case 'execute':
+				$this->scheduleRefresh([], true, false);
+				break;
+
+			case 'missing row':
+				$this->scheduleRefresh([]);
+				break;
+
+			case 'invalid value':
+				$row['managed_payload'] = '{"value":}';
+
+				$this->scheduleRefresh([$row]);
+				break;
+		}
+
+		try {
+			if ($operation === 'soft delete') {
+				$model->delete();
+			} else {
+				$model->save();
+			}
+
+			self::fail('A failed automatic refresh was accepted.');
+		} catch (ODatabaseManagedRefreshException $exception) {
+			self::assertSame(
+				'Database write executed successfully, but database-managed field refresh failed.',
+				$exception->getMessage()
+			);
+
+			self::assertTrue($exception->wasWriteExecuted());
+
+			self::assertNotNull($exception->getPrevious());
+		}
+
+		self::assertCount(3, $this->pdo->queries);
+
+		$this->assertManagedFieldsExcluded(1);
+
+		self::assertStringStartsWith(
+			'SELECT `computed_amount`,`computed_number`,`managed_payload`',
+			$this->pdo->queries[2]
+		);
+
+		self::assertFalse($model->isNewForTest());
+
+		self::assertSame($operation === 'insert' ? 8 : 7, $model->id);
+
+		self::assertSame($operation === 'insert' ? 1 : 0, $this->pdo->last_insert_id_calls);
+
+		self::assertSame(
+			match ($operation) {
+				'insert' => 'new record',
+				'update' => 'updated',
+				default => 'original'
+			},
+			$model->label
+		);
+
+		self::assertNotNull($model->created_at);
+		self::assertNotNull($model->updated_at);
+
+		if ($operation === 'soft delete') {
+			self::assertInstanceOf(DatabaseManagedSoftDeleteWriteModel::class, $model);
+
+			self::assertNotNull($model->deleted_at);
+		}
+
+		$this->assertManagedValuesReset($model);
+
+		/*
+		 * The completed write must not be repeated.
+		 */
+		self::assertTrue($model->save());
+
+		self::assertCount(3, $this->pdo->queries);
+
+		/*
+		 * The previous results cache must have been invalidated.
+		 */
+		$this->pdo->next_rows = [
+			array_replace($this->row(), [
+				'label' => 'after write'
+			])
+		];
+
+		self::assertSame('after write', $this->readModel()->label);
+
+		self::assertCount(4, $this->pdo->queries);
+
+		/*
+		 * Explicit refresh must recover the unavailable values
+		 * without repeating the original write.
+		 */
+		$this->pdo->next_rows = [$this->managedRow()];
+
+		$model->refreshDatabaseManagedFields();
+
+		$this->assertManagedValuesRefreshed($model);
+
+		self::assertCount(5, $this->pdo->queries);
+
+		self::assertTrue($model->save());
+
+		self::assertCount(5, $this->pdo->queries);
 	}
 
 	public function testSaveDoesNotCommitAnActiveTransaction(): void {
@@ -493,13 +758,16 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 
 			$model->label = 'transactional';
 
+			$this->scheduleRefresh();
+
 			self::assertTrue($model->save());
 
-			$this->assertManagedFieldsExcluded();
+			$this->assertManagedFieldsExcluded(0);
+			$this->assertManagedValuesRefreshed($model);
 
 			self::assertTrue($this->pdo->inTransaction());
 
-			self::assertCount(1, $this->pdo->queries);
+			self::assertCount(2, $this->pdo->queries);
 		} finally {
 			if ($this->pdo->inTransaction()) {
 				$this->pdo->rollBack();
@@ -507,6 +775,65 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		}
 
 		self::assertFalse($this->pdo->inTransaction());
+	}
+
+	public function testFailedRefreshDoesNotEndActiveTransaction(): void {
+		self::assertTrue($this->pdo->beginTransaction());
+
+		try {
+			$model = DatabaseManagedWriteModel::create([
+				'label' => 'transactional'
+			]);
+
+			$this->scheduleRefresh([], true, false);
+
+			try {
+				$model->save();
+
+				self::fail('A failed automatic refresh was accepted.');
+			} catch (ODatabaseManagedRefreshException $exception) {
+				self::assertTrue($exception->wasWriteExecuted());
+			}
+
+			self::assertTrue($this->pdo->inTransaction());
+
+			self::assertFalse($model->isNewForTest());
+			self::assertSame(7, $model->id);
+
+			$this->assertManagedValuesReset($model);
+
+			self::assertCount(2, $this->pdo->queries);
+		} finally {
+			if ($this->pdo->inTransaction()) {
+				$this->pdo->rollBack();
+			}
+		}
+
+		self::assertFalse($this->pdo->inTransaction());
+	}
+
+	public function testOrdinaryModelWritesRequireNoRefresh(): void {
+		$model = ExampleModel::create([
+			'name' => 'ordinary',
+			'active' => true
+		]);
+
+		self::assertTrue($model->save());
+		self::assertCount(1, $this->pdo->queries);
+
+		$model->name = 'updated';
+
+		self::assertTrue($model->save());
+		self::assertCount(2, $this->pdo->queries);
+
+		self::assertTrue($model->delete());
+		self::assertCount(3, $this->pdo->queries);
+
+		self::assertStringStartsWith('INSERT INTO', $this->pdo->queries[0]);
+
+		self::assertStringStartsWith('UPDATE', $this->pdo->queries[1]);
+
+		self::assertStringStartsWith('UPDATE', $this->pdo->queries[2]);
 	}
 }
 
