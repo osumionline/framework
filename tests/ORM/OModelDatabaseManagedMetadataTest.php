@@ -374,13 +374,13 @@ final class DatabaseManagedMetadataExternalModel extends DatabaseManagedMetadata
 }
 
 final class DatabaseManagedMetadataInvalidGeneratedDefaultModel extends
-DatabaseManagedMetadataBaseModel {
+	DatabaseManagedMetadataBaseModel {
 	#[OField(type: OField::INT, generated: OField::VIRTUAL)]
 	public ?int $value = 0;
 }
 
 final class DatabaseManagedMetadataInvalidManagedDefaultModel extends
-DatabaseManagedMetadataBaseModel {
+	DatabaseManagedMetadataBaseModel {
 	#[OField(type: OField::VARCHAR, database_managed: true)]
 	public ?string $value = '';
 }

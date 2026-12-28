@@ -40,8 +40,8 @@ final class OModelDatabaseManagedValuesTest extends TestCase {
 
 		$model =
 			$mode === 'constructor'
-			? new DatabaseManagedValuesModel($data)
-			: DatabaseManagedValuesModel::create($data);
+				? new DatabaseManagedValuesModel($data)
+				: DatabaseManagedValuesModel::create($data);
 
 		self::assertTrue($model->isNewForTest());
 		self::assertSame('example', $model->label);
@@ -141,8 +141,8 @@ final class OModelDatabaseManagedValuesTest extends TestCase {
 
 		$model =
 			$mode === 'constructor'
-			? new DatabaseManagedValuesModel($data)
-			: DatabaseManagedValuesModel::from($data);
+				? new DatabaseManagedValuesModel($data)
+				: DatabaseManagedValuesModel::from($data);
 
 		self::assertFalse($model->isNewForTest());
 
