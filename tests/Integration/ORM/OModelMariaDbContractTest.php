@@ -1641,7 +1641,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -4997,7 +4997,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',

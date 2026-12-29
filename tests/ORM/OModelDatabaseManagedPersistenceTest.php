@@ -497,10 +497,10 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	public function testModifiedManagedValuesDoNotReachPdo(string $operation): void {
 		$model =
 			$operation === 'insert'
-			? DatabaseManagedWriteModel::create([
-				'label' => 'new record'
-			])
-			: DatabaseManagedWriteModel::from($this->row());
+				? DatabaseManagedWriteModel::create([
+					'label' => 'new record'
+				])
+				: DatabaseManagedWriteModel::from($this->row());
 
 		$model->computed_amount = '100.00';
 

@@ -14,5 +14,4 @@ namespace Osumi\OsumiFramework\Exceptions;
  *
  * The affected model instance must not be used for further writes.
  */
-final class OInsertIdentityException extends \RuntimeException {
-}
+final class OInsertIdentityException extends \RuntimeException {}
