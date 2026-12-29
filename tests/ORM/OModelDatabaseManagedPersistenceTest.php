@@ -11,6 +11,7 @@ use Osumi\OsumiFramework\ORM\OCreatedAt;
 use Osumi\OsumiFramework\ORM\ODeletedAt;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
+use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\OPK;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\ExampleModel;
@@ -18,6 +19,7 @@ use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException;
+use Osumi\OsumiFramework\Exceptions\OTransactionException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -497,10 +499,10 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	public function testModifiedManagedValuesDoNotReachPdo(string $operation): void {
 		$model =
 			$operation === 'insert'
-				? DatabaseManagedWriteModel::create([
-					'label' => 'new record'
-				])
-				: DatabaseManagedWriteModel::from($this->row());
+			? DatabaseManagedWriteModel::create([
+				'label' => 'new record'
+			])
+			: DatabaseManagedWriteModel::from($this->row());
 
 		$model->computed_amount = '100.00';
 
@@ -810,6 +812,187 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 		}
 
 		self::assertFalse($this->pdo->inTransaction());
+	}
+
+	/**
+	 * Provide managed automatic refresh failure scenarios.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function managedRefreshFailureModes(): array {
+		return [
+			'propagated failure' => ['propagated'],
+			'caught nested failure' => ['nested-caught'],
+			'caught owner failure' => ['owner-caught']
+		];
+	}
+
+	/**
+	 * Verify the interaction between automatic managed-field
+	 * refresh failures and managed transaction ownership.
+	 *
+	 * @param string $mode Failure handling scenario.
+	 *
+	 * @return void
+	 */
+	#[DataProvider('managedRefreshFailureModes')]
+	public function testManagedTransactionRefreshFailure(
+		string $mode
+	): void {
+		$model = DatabaseManagedWriteModel::from(
+			$this->row()
+		);
+
+		$model->label = 'transactional';
+
+		/*
+     * The UPDATE succeeds, but its subsequent automatic
+     * managed-field SELECT fails during execution.
+     */
+		$this->scheduleRefresh([], true, false);
+
+		$original = null;
+		$failure = null;
+		$result = null;
+
+		$write = static function (PDO $pdo) use (
+			$model,
+			&$original
+		): void {
+			try {
+				$model->save();
+
+				self::fail(
+					'A failed automatic refresh was accepted.'
+				);
+			} catch (ODatabaseManagedRefreshException $exception) {
+				$original = $exception;
+
+				self::assertTrue(
+					$exception->wasWriteExecuted()
+				);
+
+				self::assertNotNull(
+					$exception->getPrevious()
+				);
+
+				self::assertTrue(
+					$pdo->inTransaction()
+				);
+
+				throw $exception;
+			}
+		};
+
+		try {
+			$result = ODB::transaction(
+				static function (PDO $pdo) use (
+					$mode,
+					$write
+				): int {
+					if ($mode === 'propagated') {
+						$write($pdo);
+					} else {
+						try {
+							if ($mode === 'nested-caught') {
+								ODB::transaction($write);
+							} else {
+								$write($pdo);
+							}
+						} catch (ODatabaseManagedRefreshException $exception) {
+							self::assertTrue(
+								$exception->wasWriteExecuted()
+							);
+
+							self::assertTrue(
+								$pdo->inTransaction()
+							);
+						}
+					}
+
+					return 42;
+				}
+			);
+		} catch (
+			ODatabaseManagedRefreshException |
+			OTransactionException $exception
+		) {
+			$failure = $exception;
+		}
+
+		self::assertInstanceOf(
+			ODatabaseManagedRefreshException::class,
+			$original
+		);
+
+		self::assertTrue(
+			$original->wasWriteExecuted()
+		);
+
+		if ($mode === 'propagated') {
+			self::assertSame($original, $failure);
+			self::assertNull($result);
+		} elseif ($mode === 'nested-caught') {
+			self::assertInstanceOf(
+				OTransactionException::class,
+				$failure
+			);
+
+			self::assertStringContainsString(
+				'marked rollback-only',
+				$failure->getMessage()
+			);
+
+			self::assertSame(
+				$original,
+				$failure->getPrevious()
+			);
+
+			self::assertNull(
+				$failure->getRollbackFailure()
+			);
+
+			self::assertNull($result);
+		} else {
+			self::assertNull($failure);
+
+			self::assertSame(42, $result);
+		}
+
+		self::assertCount(2, $this->pdo->queries);
+
+		$this->assertManagedFieldsExcluded(0);
+
+		$this->assertRefreshQuery(
+			1,
+			'database_managed_write_records',
+			7
+		);
+
+		$this->assertManagedValuesReset($model);
+
+		self::assertFalse($model->isNewForTest());
+
+		self::assertSame(7, $model->id);
+
+		self::assertSame('transactional', $model->label);
+
+		self::assertFalse($this->pdo->inTransaction());
+
+		self::assertSame(
+			1,
+			$this->pdo->begin_transaction_calls
+		);
+
+		self::assertSame(
+			$mode === 'owner-caught' ? 1 : 0,
+			$this->pdo->commit_calls
+		);
+
+		self::assertSame(
+			$mode === 'owner-caught' ? 0 : 1,
+			$this->pdo->rollback_calls
+		);
 	}
 
 	public function testOrdinaryModelWritesRequireNoRefresh(): void {

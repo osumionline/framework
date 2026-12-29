@@ -29,6 +29,7 @@ use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\Task\GenerateModelFromDBTask;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException;
+use Osumi\OsumiFramework\Exceptions\OTransactionException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -1720,6 +1721,147 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Execute a native atomicity test involving a regular
+	 * model and a generated-column model.
+	 *
+	 * Both fixtures use a known primary key and are removed
+	 * independently after the test completes.
+	 *
+	 * @param callable(PDO, PDO, int): void $test Test callback.
+	 *
+	 * @return void
+	 */
+	private function withCommittedAtomicityRecords(callable $test): void {
+		$this->withCommittedLockingRecord(
+			static function (
+				PDO $primary,
+				PDO $secondary,
+				int $id
+			) use ($test): void {
+				self::assertFalse($primary->inTransaction());
+				self::assertFalse($secondary->inTransaction());
+
+				/*
+             * Use committed reads on the observer connection
+             * independently of the server's default isolation level.
+             */
+				self::assertNotFalse(
+					$secondary->exec(
+						'SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'
+					)
+				);
+
+				try {
+					$statement = $primary->prepare(
+						'INSERT INTO `orm_contract_generated_records` ' .
+							'(`id`, `quantity`, `unit_price`, `label`, ' .
+							'`created_at`, `updated_at`) ' .
+							'VALUES (:id, :quantity, :unit_price, :label, ' .
+							':created_at, :updated_at)'
+					);
+
+					self::assertTrue(
+						$statement->execute([
+							':id' => $id,
+							':quantity' => 2,
+							':unit_price' => '5.2500',
+							':label' => 'S04 atomicity fixture',
+							':created_at' => '2026-01-01 10:00:00.123',
+							':updated_at' => '2026-01-01 10:00:00.123'
+						])
+					);
+
+					self::assertSame(1, $statement->rowCount());
+
+					$row = self::readGeneratedRow($secondary, $id);
+
+					self::assertSame('10.5000', $row['stored_amount']);
+
+					OModel::invalidateResultsCache();
+
+					$test($primary, $secondary, $id);
+				} finally {
+					try {
+						try {
+							if ($secondary->inTransaction()) {
+								self::assertTrue($secondary->rollBack());
+							}
+						} finally {
+							if ($primary->inTransaction()) {
+								self::assertTrue($primary->rollBack());
+							}
+						}
+
+						self::assertFalse($primary->inTransaction());
+						self::assertFalse($secondary->inTransaction());
+
+						$delete = $primary->prepare(
+							'DELETE FROM `orm_contract_generated_records` ' .
+								'WHERE `id` = :id'
+						);
+
+						self::assertTrue(
+							$delete->execute([':id' => $id])
+						);
+
+						foreach ([$primary, $secondary] as $connection) {
+							$verification = $connection->prepare(
+								'SELECT COUNT(*) ' .
+									'FROM `orm_contract_generated_records` ' .
+									'WHERE `id` = :id'
+							);
+
+							self::assertTrue(
+								$verification->execute([':id' => $id])
+							);
+
+							self::assertSame(
+								0,
+								(int) $verification->fetchColumn()
+							);
+
+							$verification->closeCursor();
+						}
+					} finally {
+						OModel::invalidateResultsCache();
+					}
+				}
+			}
+		);
+	}
+
+	/**
+	 * Read an ordinary fixture directly through PDO without
+	 * requesting an exclusive database lock.
+	 *
+	 * @param PDO $pdo Database connection.
+	 * @param int $id Fixture identifier.
+	 *
+	 * @return string Persisted record label.
+	 */
+	private static function readNativePluralLabel(
+		PDO $pdo,
+		int $id
+	): string {
+		$statement = $pdo->prepare(
+			'SELECT `label` FROM `orm_contract_records` ' .
+				'WHERE `id` = :id'
+		);
+
+		self::assertTrue(
+			$statement->execute([':id' => $id])
+		);
+
+		$label = $statement->fetchColumn();
+
+		$statement->closeCursor();
+
+		self::assertIsString($label);
+
+		return $label;
+	}
+
+	/**
 	 * Verify that a database operation fails because an
 	 * incompatible InnoDB lock could not be acquired.
 	 *
@@ -2107,6 +2249,527 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Provide managed transaction completion scenarios.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function nativeManagedAtomicityModes(): array {
+		return [
+			'successful commit' => ['commit'],
+			'outer callback failure' => ['rollback'],
+			'caught nested callback failure' => ['rollback-only']
+		];
+	}
+
+	/**
+	 * Verify atomic persistence of multiple models, generated
+	 * field refreshes and native SQL inside one managed transaction.
+	 *
+	 * @param string $mode Expected transaction completion mode.
+	 *
+	 * @return void
+	 */
+	#[DataProvider('nativeManagedAtomicityModes')]
+	public function testNativeManagedTransactionAtomicity(
+		string $mode
+	): void {
+		$this->withCommittedAtomicityRecords(
+			static function (
+				PDO $primary,
+				PDO $secondary,
+				int $id
+			) use ($mode): void {
+				$conditions = ['id' => $id];
+
+				$original_generated = self::readGeneratedRow(
+					$primary,
+					$id
+				);
+
+				self::assertSame(
+					$original_generated,
+					self::readGeneratedRow($secondary, $id)
+				);
+
+				self::assertSame(
+					self::LOCK_RECORD_ORIGINAL,
+					self::readNativePluralLabel($secondary, $id)
+				);
+
+				/*
+             * Warm positive and negative result cache entries
+             * before starting the managed transaction.
+             */
+				self::assertSame(
+					self::LOCK_RECORD_ORIGINAL,
+					PluralRecord::findOne($conditions)?->label
+				);
+
+				self::assertSame(
+					$original_generated,
+					GeneratedRecord::findOne($conditions)?->toArray()
+				);
+
+				self::assertSame(
+					$id,
+					GeneratedRecord::findOne([
+						'stored_amount' => '10.5000'
+					])?->id
+				);
+
+				self::assertNull(
+					GeneratedRecord::findOne([
+						'stored_amount' => '21.0000'
+					])
+				);
+
+				$cache = new ReflectionProperty(
+					OModel::class,
+					'results_cache'
+				);
+
+				self::assertNotEmpty($cache->getValue());
+
+				$updated_generated = null;
+
+				$original_failure = new RuntimeException(
+					'Deliberate atomicity test failure.'
+				);
+
+				try {
+					$result = ODB::transaction(
+						static function (PDO $pdo) use (
+							$primary,
+							$secondary,
+							$conditions,
+							$id,
+							$mode,
+							$cache,
+							$original_generated,
+							$original_failure,
+							&$updated_generated
+						): int {
+							self::assertSame($primary, $pdo);
+							self::assertTrue($pdo->inTransaction());
+
+							self::assertSame([], $cache->getValue());
+
+							/*
+                         * Update the ordinary model in the
+                         * outer managed transaction.
+                         */
+							$ordinary = PluralRecord::findOneForUpdate(
+								$conditions
+							);
+
+							self::assertInstanceOf(
+								PluralRecord::class,
+								$ordinary
+							);
+
+							$ordinary->label = self::LOCK_RECORD_UPDATED;
+
+							self::assertTrue($ordinary->save());
+
+							/*
+                         * Update another model through a nested
+                         * transaction using the same physical PDO.
+                         */
+							$updated_generated = ODB::transaction(
+								static function (PDO $inner) use (
+									$pdo,
+									$conditions,
+									$id
+								): GeneratedRecord {
+									self::assertSame($pdo, $inner);
+									self::assertTrue($inner->inTransaction());
+
+									$record = GeneratedRecord::findOneForUpdate(
+										$conditions
+									);
+
+									self::assertInstanceOf(
+										GeneratedRecord::class,
+										$record
+									);
+
+									self::assertSame(
+										'10.5000',
+										$record->stored_amount
+									);
+
+									$record->quantity = 4;
+
+									self::assertTrue($record->save());
+
+									/*
+                                 * The automatic refresh must
+                                 * observe the uncommitted write.
+                                 */
+									self::assertSame(
+										'21.0000',
+										$record->stored_amount
+									);
+
+									self::assertSame(
+										self::readGeneratedRow($inner, $id),
+										$record->toArray()
+									);
+
+									/*
+                                 * Execute a direct SQL update
+                                 * using the callback connection.
+                                 */
+									self::updateGeneratedCacheFixture(
+										$inner,
+										$id,
+										4,
+										42
+									);
+
+									$record->refreshDatabaseManagedFields();
+
+									self::assertSame(42, $record->managed_revision);
+
+									self::assertSame(4, $record->quantity);
+
+									self::assertSame(
+										'21.0000',
+										$record->stored_amount
+									);
+
+									self::assertSame(
+										self::readGeneratedRow($inner, $id),
+										$record->toArray()
+									);
+
+									return $record;
+								}
+							);
+
+							/*
+                         * Completing the nested callback must
+                         * not commit either model's changes.
+                         */
+							self::assertTrue($pdo->inTransaction());
+
+							self::assertSame(
+								self::LOCK_RECORD_ORIGINAL,
+								self::readNativePluralLabel($secondary, $id)
+							);
+
+							self::assertSame(
+								$original_generated,
+								self::readGeneratedRow($secondary, $id)
+							);
+
+							/*
+                         * The primary transaction must observe
+                         * its own changes without using the cache.
+                         */
+							self::assertSame(
+								self::LOCK_RECORD_UPDATED,
+								PluralRecord::findOne($conditions)?->label
+							);
+
+							self::assertSame(
+								$updated_generated->toArray(),
+								GeneratedRecord::findOne($conditions)?->toArray()
+							);
+
+							self::assertNull(
+								GeneratedRecord::findOne([
+									'stored_amount' => '10.5000'
+								])
+							);
+
+							self::assertSame(
+								$id,
+								GeneratedRecord::findOne([
+									'stored_amount' => '21.0000'
+								])?->id
+							);
+
+							self::assertSame([], $cache->getValue());
+
+							if ($mode === 'rollback') {
+								throw $original_failure;
+							}
+
+							if ($mode === 'rollback-only') {
+								try {
+									ODB::transaction(
+										static function (PDO $inner) use (
+											$original_failure
+										): never {
+											throw $original_failure;
+										}
+									);
+								} catch (RuntimeException $failure) {
+									if ($failure !== $original_failure) {
+										throw $failure;
+									}
+								}
+
+								self::assertTrue(
+									$pdo->inTransaction()
+								);
+							}
+
+							return $id;
+						}
+					);
+
+					self::assertSame('commit', $mode);
+					self::assertSame($id, $result);
+				} catch (RuntimeException $failure) {
+					if ($mode === 'rollback') {
+						self::assertSame(
+							$original_failure,
+							$failure
+						);
+					} elseif ($mode === 'rollback-only') {
+						self::assertInstanceOf(
+							OTransactionException::class,
+							$failure
+						);
+
+						self::assertStringContainsString(
+							'marked rollback-only',
+							$failure->getMessage()
+						);
+
+						self::assertSame(
+							$original_failure,
+							$failure->getPrevious()
+						);
+
+						self::assertNull(
+							$failure->getRollbackFailure()
+						);
+					} else {
+						throw $failure;
+					}
+				}
+
+				self::assertFalse($primary->inTransaction());
+				self::assertFalse($secondary->inTransaction());
+
+				self::assertSame([], $cache->getValue());
+
+				self::assertInstanceOf(
+					GeneratedRecord::class,
+					$updated_generated
+				);
+
+				$committed = $mode === 'commit';
+
+				$expected_label = $committed
+					? self::LOCK_RECORD_UPDATED
+					: self::LOCK_RECORD_ORIGINAL;
+
+				$expected_generated = $committed
+					? $updated_generated->toArray()
+					: $original_generated;
+
+				/*
+             * Verify the final database state independently
+             * on both physical connections.
+             */
+				foreach ([$primary, $secondary] as $connection) {
+					self::assertSame(
+						$expected_label,
+						self::readNativePluralLabel($connection, $id)
+					);
+
+					self::assertSame(
+						$expected_generated,
+						self::readGeneratedRow($connection, $id)
+					);
+				}
+
+				/*
+             * Use ordinary ORM reads without performing an
+             * explicit cache invalidation or a fresh read.
+             */
+				self::assertSame(
+					$expected_label,
+					PluralRecord::findOne($conditions)?->label
+				);
+
+				self::assertSame(
+					$expected_generated,
+					GeneratedRecord::findOne($conditions)?->toArray()
+				);
+
+				self::assertSame(
+					$committed ? null : $id,
+					GeneratedRecord::findOne([
+						'stored_amount' => '10.5000'
+					])?->id
+				);
+
+				self::assertSame(
+					$committed ? $id : null,
+					GeneratedRecord::findOne([
+						'stored_amount' => '21.0000'
+					])?->id
+				);
+
+				/*
+             * Transaction rollback does not automatically
+             * restore previously hydrated PHP model instances.
+             */
+				self::assertSame(4, $updated_generated->quantity);
+
+				self::assertSame(
+					'21.0000',
+					$updated_generated->stored_amount
+				);
+
+				self::assertSame(
+					42,
+					$updated_generated->managed_revision
+				);
+			}
+		);
+	}
+
+	/**
+	 * Provide completion modes for managed SQL-only transactions.
+	 *
+	 * @return array<string, array{bool}>
+	 */
+	public static function nativeManagedSqlOnlyModes(): array {
+		return [
+			'commit' => [true],
+			'rollback' => [false]
+		];
+	}
+
+	/**
+	 * Verify that managed transaction boundaries invalidate
+	 * cached results even when the callback uses only native SQL.
+	 *
+	 * @param bool $commit Whether the transaction commits.
+	 *
+	 * @return void
+	 */
+	#[DataProvider('nativeManagedSqlOnlyModes')]
+	public function testNativeManagedSqlOnlyTransactionCacheBoundaries(
+		bool $commit
+	): void {
+		$this->withCommittedMembership(
+			function (PDO $pdo, array $conditions) use ($commit): void {
+				$updated_label = 'S04 direct SQL update';
+
+				self::assertSame(
+					'S15 original',
+					MembershipRecord::findOne($conditions)?->label
+				);
+
+				self::assertNull(
+					MembershipRecord::findOne([
+						...$conditions,
+						'label' => $updated_label
+					])
+				);
+
+				$cache = new ReflectionProperty(
+					OModel::class,
+					'results_cache'
+				);
+
+				self::assertCount(2, $cache->getValue());
+
+				$original_failure = new RuntimeException(
+					'Deliberate SQL-only transaction rollback.'
+				);
+
+				try {
+					$result = ODB::transaction(
+						function (PDO $transaction) use (
+							$pdo,
+							$conditions,
+							$updated_label,
+							$commit,
+							$cache,
+							$original_failure
+						): int {
+							self::assertSame($pdo, $transaction);
+
+							self::assertTrue(
+								$transaction->inTransaction()
+							);
+
+							self::assertSame(
+								[],
+								$cache->getValue()
+							);
+
+							/*
+                         * No ORM read or write occurs inside
+                         * this managed transaction callback.
+                         */
+							$this->updateMembershipLabel(
+								$transaction,
+								$conditions,
+								$updated_label
+							);
+
+							if (!$commit) {
+								throw $original_failure;
+							}
+
+							return 42;
+						}
+					);
+
+					self::assertTrue($commit);
+
+					self::assertSame(42, $result);
+				} catch (RuntimeException $failure) {
+					if ($commit || $failure !== $original_failure) {
+						throw $failure;
+					}
+				}
+
+				self::assertFalse($pdo->inTransaction());
+
+				self::assertSame([], $cache->getValue());
+
+				$expected_label = $commit
+					? $updated_label
+					: 'S15 original';
+
+				self::assertSame(
+					$expected_label,
+					MembershipRecord::findOne($conditions)?->label
+				);
+
+				$matching = MembershipRecord::findOne([
+					...$conditions,
+					'label' => $updated_label
+				]);
+
+				if ($commit) {
+					self::assertInstanceOf(
+						MembershipRecord::class,
+						$matching
+					);
+
+					self::assertSame(
+						$updated_label,
+						$matching->label
+					);
+				} else {
+					self::assertNull($matching);
+				}
+			}
+		);
+	}
+
+	/**
 	 * Verify the exact dedicated tables, engines, columns and empty state.
 	 * This routine never creates, drops or alters schema objects.
 	 *
@@ -2476,7 +3139,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -5832,7 +6495,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
