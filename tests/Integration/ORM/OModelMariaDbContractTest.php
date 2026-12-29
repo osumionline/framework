@@ -80,6 +80,183 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Verify that two authorized native connections maintain
+	 * independent physical transaction states.
+	 *
+	 * No fixture rows are inserted by this test.
+	 *
+	 * @return void
+	 */
+	public function testNativeIndependentConnectionsTransactionState(): void {
+		$this->withAuthorizedIndependentDatabase(
+			static function (PDO $primary, PDO $secondary): void {
+				self::assertNotSame($primary, $secondary);
+
+				self::assertSame(
+					$primary,
+					ODB::getInstance()
+				);
+
+				self::assertTrue(
+					$primary->inTransaction()
+				);
+
+				self::assertFalse(
+					$secondary->inTransaction()
+				);
+
+				/*
+             * Starting and rolling back a transaction on the
+             * secondary connection must not affect the primary.
+             */
+				self::assertTrue(
+					$secondary->beginTransaction()
+				);
+
+				self::assertTrue(
+					$secondary->inTransaction()
+				);
+
+				self::assertTrue(
+					$primary->inTransaction()
+				);
+
+				self::assertTrue(
+					$secondary->rollBack()
+				);
+
+				self::assertFalse(
+					$secondary->inTransaction()
+				);
+
+				self::assertTrue(
+					$primary->inTransaction()
+				);
+
+				/*
+             * Committing an independent transaction must
+             * not commit the primary transaction either.
+             */
+				self::assertTrue(
+					$secondary->beginTransaction()
+				);
+
+				self::assertTrue(
+					$secondary->commit()
+				);
+
+				self::assertFalse(
+					$secondary->inTransaction()
+				);
+
+				self::assertTrue(
+					$primary->inTransaction()
+				);
+
+				self::assertTrue(
+					ODB::inTransaction()
+				);
+
+				self::assertSame(
+					$primary,
+					ODB::getInstance()
+				);
+			}
+		);
+	}
+
+	/**
+	 * Verify that a failing concurrent test rolls back both
+	 * transactions and releases the exclusive advisory lock.
+	 *
+	 * No fixture rows are inserted by this test.
+	 *
+	 * @return void
+	 */
+	public function testNativeIndependentConnectionsFailureCleanup(): void {
+		$original = new RuntimeException(
+			'Synthetic concurrent transaction failure.'
+		);
+
+		$primary_connection = null;
+		$secondary_connection = null;
+
+		try {
+			$this->withAuthorizedIndependentDatabase(
+				static function (
+					PDO $primary,
+					PDO $secondary
+				) use (
+					$original,
+					&$primary_connection,
+					&$secondary_connection
+				): never {
+					$primary_connection = $primary;
+					$secondary_connection = $secondary;
+
+					self::assertTrue(
+						$primary->inTransaction()
+					);
+
+					self::assertTrue(
+						$secondary->beginTransaction()
+					);
+
+					self::assertTrue(
+						$secondary->inTransaction()
+					);
+
+					throw $original;
+				}
+			);
+
+			self::fail(
+				'The concurrent test was expected to fail.'
+			);
+		} catch (RuntimeException $failure) {
+			if ($failure !== $original) {
+				throw $failure;
+			}
+		}
+
+		try {
+			self::assertInstanceOf(
+				PDO::class,
+				$primary_connection
+			);
+
+			self::assertInstanceOf(
+				PDO::class,
+				$secondary_connection
+			);
+
+			self::assertFalse(
+				$primary_connection->inTransaction()
+			);
+
+			self::assertFalse(
+				$secondary_connection->inTransaction()
+			);
+
+			$primary_id = (int) $primary_connection->query(
+				'SELECT CONNECTION_ID()'
+			)->fetchColumn();
+
+			$lock_owner = $primary_connection->query(
+				"SELECT IS_USED_LOCK('" . self::LOCK_NAME . "')"
+			)->fetchColumn();
+
+			self::assertNotSame(
+				$primary_id,
+				(int) $lock_owner
+			);
+		} finally {
+			$primary_connection = null;
+			$secondary_connection = null;
+		}
+	}
+
+	/**
 	 * Prove native CRUD and all five read paths for an explicit plural table.
 	 *
 	 * @return void
@@ -1272,6 +1449,328 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Verify the identity and safety settings of a native
+	 * MariaDB session used for concurrent transaction tests.
+	 *
+	 * @param PDO $pdo Native database connection.
+	 *
+	 * @return int Verified MariaDB connection identifier.
+	 */
+	private static function assertConcurrentSession(PDO $pdo): int {
+		self::assertSame(
+			'mysql',
+			$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)
+		);
+
+		self::assertSame(
+			PDO::ERRMODE_EXCEPTION,
+			$pdo->getAttribute(PDO::ATTR_ERRMODE)
+		);
+
+		self::assertFalse(
+			(bool) $pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES)
+		);
+
+		self::assertSame(
+			self::DATABASE,
+			$pdo->query('SELECT DATABASE()')->fetchColumn()
+		);
+
+		self::assertSame(
+			'ofw10_orm_test@localhost',
+			$pdo->query('SELECT CURRENT_USER()')->fetchColumn()
+		);
+
+		self::assertStringContainsString(
+			'MariaDB',
+			(string) $pdo->query('SELECT VERSION()')->fetchColumn()
+		);
+
+		self::assertSame(
+			1,
+			(int) $pdo->query(
+				'SELECT @@SESSION.autocommit'
+			)->fetchColumn()
+		);
+
+		self::assertSame(
+			1,
+			(int) $pdo->query(
+				'SELECT @@SESSION.foreign_key_checks'
+			)->fetchColumn()
+		);
+
+		self::assertSame(
+			1,
+			(int) $pdo->query(
+				'SELECT @@SESSION.check_constraint_checks'
+			)->fetchColumn()
+		);
+
+		$connection_id = (int) $pdo->query(
+			'SELECT CONNECTION_ID()'
+		)->fetchColumn();
+
+		self::assertGreaterThan(0, $connection_id);
+
+		return $connection_id;
+	}
+
+	/**
+	 * Configure bounded lock waits for an authorized
+	 * native MariaDB test session.
+	 *
+	 * These settings apply exclusively to the current
+	 * database session and do not modify server defaults.
+	 *
+	 * @param PDO $pdo Authorized native database connection.
+	 *
+	 * @return void
+	 */
+	private static function configureConcurrentSession(PDO $pdo): void {
+		$transaction_active = $pdo->inTransaction();
+
+		self::assertNotFalse(
+			$pdo->exec("SET SESSION time_zone = '+00:00'")
+		);
+
+		self::assertNotFalse(
+			$pdo->exec('SET SESSION innodb_lock_wait_timeout = 1')
+		);
+
+		self::assertNotFalse(
+			$pdo->exec('SET SESSION lock_wait_timeout = 3')
+		);
+
+		self::assertSame(
+			'+00:00',
+			$pdo->query(
+				'SELECT @@SESSION.time_zone'
+			)->fetchColumn()
+		);
+
+		self::assertSame(
+			1,
+			(int) $pdo->query(
+				'SELECT @@SESSION.innodb_lock_wait_timeout'
+			)->fetchColumn()
+		);
+
+		self::assertSame(
+			3,
+			(int) $pdo->query(
+				'SELECT @@SESSION.lock_wait_timeout'
+			)->fetchColumn()
+		);
+
+		self::assertSame(
+			$transaction_active,
+			$pdo->inTransaction()
+		);
+	}
+
+	/**
+	 * Execute a native test with two independently authorized
+	 * MariaDB connections under the existing exclusive test lock.
+	 *
+	 * The primary connection remains registered as the framework
+	 * default connection. The secondary connection is available
+	 * exclusively through the supplied callback.
+	 *
+	 * No test fixtures may exist before the secondary connection
+	 * has completed all identity and schema checks.
+	 *
+	 * @param callable(PDO, PDO): void $test Test callback.
+	 * @param int $timestamp_precision Global timestamp precision.
+	 * @param bool $rollback_only Whether the primary connection
+	 *                            starts with an active transaction.
+	 *
+	 * @return void
+	 */
+	private function withAuthorizedIndependentDatabase(
+		callable $test,
+		int $timestamp_precision = 0,
+		bool $rollback_only = true
+	): void {
+		$this->withAuthorizedDatabase(
+			function (PDO $primary) use (
+				$test,
+				$rollback_only
+			): void {
+				$core = $GLOBALS['core'];
+				$config = $core->config;
+				$primary_container = $core->db_container;
+
+				self::assertInstanceOf(OConfig::class, $config);
+
+				self::assertInstanceOf(
+					ODBContainer::class,
+					$primary_container
+				);
+
+				self::assertSame($primary, ODB::getInstance());
+
+				self::assertSame(
+					$rollback_only,
+					$primary->inTransaction()
+				);
+
+				self::assertSame('mysql', $config->getDB('driver'));
+				self::assertSame('localhost', $config->getDB('host'));
+				self::assertSame('ofw10_orm_test', $config->getDB('user'));
+				self::assertSame(self::DATABASE, $config->getDB('name'));
+				self::assertSame('utf8mb4', $config->getDB('charset'));
+
+				if ($config->getDB('pass') === '') {
+					throw new RuntimeException(
+						'The authorized test database password is unavailable.'
+					);
+				}
+
+				$primary_id = self::assertConcurrentSession($primary);
+
+				self::assertSame(
+					$primary_id,
+					(int) $primary->query(
+						"SELECT IS_USED_LOCK('" . self::LOCK_NAME . "')"
+					)->fetchColumn()
+				);
+
+				self::configureConcurrentSession($primary);
+
+				$secondary_container = new ODBContainer();
+
+				$secondary = null;
+				$secondary_authorized = false;
+
+				try {
+					$connection = $secondary_container->getConnection(
+						$config->getDB('driver'),
+						$config->getDB('host'),
+						$config->getDB('user'),
+						$config->getDB('pass'),
+						$config->getDB('name'),
+						$config->getDB('charset')
+					);
+
+					$secondary = $connection['link'];
+
+					self::assertNotSame($primary, $secondary);
+
+					$secondary_id = self::assertConcurrentSession(
+						$secondary
+					);
+
+					self::assertNotSame(
+						$primary_id,
+						$secondary_id
+					);
+
+					self::assertFalse(
+						$secondary->inTransaction()
+					);
+
+					/*
+                 * Both sessions must observe the same exclusive
+                 * advisory lock owned by the primary connection.
+                 */
+					self::assertSame(
+						$primary_id,
+						(int) $secondary->query(
+							"SELECT IS_USED_LOCK('" . self::LOCK_NAME . "')"
+						)->fetchColumn()
+					);
+
+					$secondary_authorized = true;
+
+					self::configureConcurrentSession($secondary);
+
+					/*
+                 * Validate the complete dedicated schema before
+                 * allowing the test callback to perform operations.
+                 */
+					$this->assertDedicatedSchema($secondary);
+
+					self::assertSame(
+						$primary,
+						ODB::getInstance()
+					);
+
+					self::assertSame(
+						$rollback_only,
+						$primary->inTransaction()
+					);
+
+					self::assertFalse(
+						$secondary->inTransaction()
+					);
+
+					OModel::invalidateResultsCache();
+
+					$test($primary, $secondary);
+
+					self::assertSame(
+						$core,
+						$GLOBALS['core'] ?? null
+					);
+
+					self::assertSame(
+						$config,
+						$core->config
+					);
+
+					self::assertSame(
+						$primary_container,
+						$core->db_container
+					);
+
+					self::assertSame(
+						$primary,
+						ODB::getInstance()
+					);
+
+					self::assertSame(
+						$primary_id,
+						(int) $primary->query(
+							"SELECT IS_USED_LOCK('" . self::LOCK_NAME . "')"
+						)->fetchColumn()
+					);
+				} finally {
+					/*
+                 * Restore the primary framework context before
+                 * the outer authorization helper performs cleanup.
+                 */
+					$GLOBALS['core'] = $core;
+					$core->config = $config;
+					$core->db_container = $primary_container;
+
+					try {
+						if (
+							$secondary_authorized &&
+							$secondary !== null &&
+							$secondary->inTransaction()
+						) {
+							self::assertTrue(
+								$secondary->rollBack()
+							);
+
+							self::assertFalse(
+								$secondary->inTransaction()
+							);
+						}
+					} finally {
+						$secondary_container->closeAllConnections();
+
+						OModel::invalidateResultsCache();
+					}
+				}
+			},
+			timestamp_precision: $timestamp_precision,
+			rollback_only: $rollback_only
+		);
+	}
+
+	/**
 	 * Verify the exact dedicated tables, engines, columns and empty state.
 	 * This routine never creates, drops or alters schema objects.
 	 *
@@ -1641,7 +2140,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -4997,7 +5496,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
