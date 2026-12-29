@@ -139,6 +139,70 @@ can set `orm.results_cache_enabled` to `false`.
 Disabling result caching does not disable model
 metadata caching.
 
+### Shared Transactions and Locking (S04, OFW 10 development)
+
+`ODB::transaction(callable $callback): mixed` coordinates a transaction
+on the registered default PDO. All ORM models using that connection
+share the same database transaction. The callback receives the PDO;
+its return value (including false or null) is returned after commit.
+Throw on failure when a rollback is required.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Osumi\OsumiFramework\ORM\ODB;
+
+$user = ODB::transaction(static function (\PDO $pdo): User {
+    $user = User::findOneForUpdate(['id' => 42]);
+    if ($user === null) {
+        throw new \RuntimeException('User not found.');
+    }
+
+    $user->name = 'Updated name';
+    if (!$user->save()) {
+        throw new \RuntimeException('User update failed.');
+    }
+
+    return $user;
+});
+```
+
+- Nested calls use the same PDO; only the outer scope finalizes it.
+  An escaping nested failure makes the whole scope rollback-only,
+  even if caught by the outer callback. No savepoints.
+- `ODB::getInstance(): PDO` returns the default PDO;
+  `ODB::inTransaction(): bool` checks it. An already active external
+  PDO transaction is not adopted by the managed API. The application
+  retains ownership and must finalize it itself.
+- Do not manually commit/rollback or change the framework connection
+  context inside a managed scope. Detected context changes or
+  different connections prevent commit. SQL causing implicit commits
+  is outside the contract.
+- On callback failure, the owner attempts rollback if still active.
+  `Osumi\OsumiFramework\Exceptions\OTransactionException` reports
+  coordination failures; `getPrevious()` preserves the cause when
+  available, and `getRollbackFailure()` the additional cleanup error.
+  A failure does not guarantee a particular database outcome.
+- Locking reads require an active transaction on the default PDO.
+  Use `findOneForUpdate()`, `where($conditions, ['for_update' => true])`
+  or `all(['for_update' => true])`. The option is strictly boolean.
+  These execute SELECT FOR UPDATE, invalidate cached results and
+  never use or populate the cache, even with cache set to true.
+  The database determines lock granularity and duration.
+- The outer managed scope invalidates S15 at entry and exit, even
+  with direct SQL only. Raw PDO transactions started and completed
+  without ORM participation remain invisible; explicitly invalidate
+  cached results around their boundaries. Fresh reads respect
+  transaction isolation.
+- S03 refreshes use the same PDO. SQL rollback does not restore PHP
+  model instances; discard or reload affected instances. Exceptions
+  caught entirely inside the owning callback need not cause rollback.
+
+See the [S04 acceptance](../../validation/ofw10-s04-orm-transactions-and-locking.md)
+for ownership, cache behavior, error semantics and limits.
+
 ### Saving and Updating
 
 Use `create()` for new records and `from()` for persisted record data with a complete primary key. `save()` inserts new models or updates changed ordinary fields of persisted models; an unchanged save does not execute an UPDATE.

@@ -335,8 +335,18 @@ connection may require explicit invalidation.
 Fresh queries remain subject to the database transaction
 isolation level.
 
-S15 does not implement optimistic locking, pessimistic
-locking or shared transaction coordination.
+S15 itself does not implement optimistic locking, pessimistic
+locking or shared transaction coordination. Subsequent
+[S04 acceptance](ofw10-s04-orm-transactions-and-locking.md)
+adds managed default-PDO transaction callbacks and explicit
+FOR UPDATE reads. Managed outer scopes invalidate all cached
+rows before begin and on exit, including direct-SQL-only
+callbacks, commit, rollback and coordination errors.
+Locking reads invalidate and bypass the cache, regardless of
+the cache option, and require an active transaction.
+External PDO transactions that never interact with the ORM
+still require explicit invalidation or fresh reads. No
+distributed coherence or optimistic locking is introduced.
 
 Applications requiring strict freshness should select
 the appropriate database consistency and cache policies.

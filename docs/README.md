@@ -37,4 +37,4 @@ For AI systems, see docs/en/llm/osumi-framework-llm.md (authoritative).
 
 ## OFW 10 development
 
-For the current development checkpoint and remaining work, see [OFW 10 C1.5h](validation/ofw10-development-checkpoint-c15h.md). Generated and database-managed ORM fields are covered by the [S03 acceptance](validation/ofw10-s03-orm-database-managed-fields.md). Earlier checkpoints and acceptance reports remain historical evidence. This is development documentation, not a stable release announcement.
+For the current development checkpoint and remaining work, see [OFW 10 C1.6g](validation/ofw10-development-checkpoint-c16g.md). Shared ORM transactions and explicit locking are covered by the [S04 acceptance](validation/ofw10-s04-orm-transactions-and-locking.md). Generated and database-managed ORM fields are covered by the [S03 acceptance](validation/ofw10-s03-orm-database-managed-fields.md); result caching by the [S15 acceptance](validation/ofw10-s15-orm-results-cache.md). Earlier checkpoints and acceptance reports remain historical evidence. This is development documentation, not a stable release announcement.

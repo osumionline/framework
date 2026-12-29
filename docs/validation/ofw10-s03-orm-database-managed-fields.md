@@ -354,7 +354,13 @@ schema migration reconstruction, distributed cache coherence, optimistic
 locking or shared transaction coordination. No dependencies or PHP minimum
 changes were introduced. The Composer version remains 9.12.2.
 
-The next development task is to audit OFW-S04 (shared transaction
-coordination and explicit locking). Read the current ODB, ODBContainer,
-OModel and S15 implementation before designing an API. See the
-[development checkpoint C1.5h](ofw10-development-checkpoint-c15h.md).
+Subsequent C1.6 accepted shared transaction coordination and locking separately
+in [S04](ofw10-s04-orm-transactions-and-locking.md). S03 refreshes remain on
+the original PDO and do not own the transaction. An escaping failure
+triggers the managed owner's rollback attempt; caught nested failures
+make the outer scope rollback-only. If the owner catches a refresh
+failure internally and returns normally, a successful write may commit.
+The flag wasWriteExecuted() still describes execution, not commit.
+SQL rollback does not rewind PHP instance state: discard/reload affected
+models. External transaction ownership remains unchanged. See the
+[current C1.6g checkpoint](ofw10-development-checkpoint-c16g.md).

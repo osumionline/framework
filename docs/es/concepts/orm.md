@@ -140,6 +140,73 @@ funcionalidad globalmente, se puede establecer
 Deshabilitar la caché de resultados no deshabilita la
 caché de metadatos de los modelos.
 
+### Transacciones compartidas y bloqueo explícito (S04, OFW 10 en desarrollo)
+
+`ODB::transaction(callable $callback): mixed` coordina una transacción
+sobre la conexión PDO predeterminada registrada. Todos los modelos ORM
+que la utilizan comparten la misma transacción de base de datos.
+El callback recibe el PDO y se devuelve su resultado (incluso false
+o null) tras confirmar la transacción. Lanza una excepción si un fallo
+debe provocar rollback.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Osumi\OsumiFramework\ORM\ODB;
+
+$user = ODB::transaction(static function (\PDO $pdo): User {
+    $user = User::findOneForUpdate(['id' => 42]);
+    if ($user === null) {
+        throw new \RuntimeException('User not found.');
+    }
+
+    $user->name = 'Updated name';
+    if (!$user->save()) {
+        throw new \RuntimeException('User update failed.');
+    }
+
+    return $user;
+});
+```
+
+- Las llamadas anidadas utilizan el mismo PDO; solo el ámbito exterior
+  finaliza la transacción. Un fallo que salga de un callback anidado
+  marca toda la transacción como rollback-only aunque se capture fuera.
+  No hay savepoints.
+- `ODB::getInstance(): PDO` devuelve el PDO predeterminado;
+  `ODB::inTransaction(): bool` consulta su estado. La API gestionada
+  no adopta una transacción PDO externa ya activa. La aplicación
+  conserva su propiedad y debe finalizarla.
+- No confirmes/reviertas manualmente ni cambies el contexto de conexión
+  dentro de un ámbito gestionado. Los cambios detectados u otras
+  conexiones impiden el commit. El SQL con commit implícito queda
+  fuera del contrato.
+- Si falla el callback, el propietario intenta rollback si sigue activa.
+  `Osumi\OsumiFramework\Exceptions\OTransactionException` indica
+  fallos de coordinación; `getPrevious()` conserva la causa cuando
+  existe y `getRollbackFailure()` el fallo adicional de limpieza.
+  Una excepción no garantiza un resultado concreto en la base de datos.
+- Las lecturas con bloqueo requieren una transacción activa en el PDO
+  predeterminado. Usa `findOneForUpdate()`,
+  `where($conditions, ['for_update' => true])` o
+  `all(['for_update' => true])`. La opción debe ser booleana.
+  Ejecutan SELECT FOR UPDATE, invalidan resultados y nunca utilizan ni
+  alimentan la caché, incluso con cache true. El motor de base de datos
+  determina la granularidad y duración reales de los bloqueos.
+- El ámbito gestionado exterior invalida S15 antes de comenzar y al
+  salir, incluso si solo ejecuta SQL directo. Las transacciones PDO
+  externas que empiezan y terminan sin participación ORM siguen siendo
+  invisibles; invalida explícitamente en sus límites. Las lecturas
+  frescas respetan el aislamiento de la transacción.
+- Los refrescos de S03 utilizan el mismo PDO. El rollback SQL no restaura
+  las instancias PHP; descarta o recarga las afectadas. Una excepción
+  capturada enteramente en el callback propietario no implica rollback.
+
+Consulta la [aceptación S04](../../validation/ofw10-s04-orm-transactions-and-locking.md)
+para las garantías de propiedad, caché, errores y límites.
+
 ### Guardado y actualización
 
 Usa `create()` para nuevos registros y `from()` para datos de un registro persistido con clave primaria completa. `save()` inserta modelos nuevos o actualiza los campos ordinarios modificados de modelos persistidos; si no hay cambios, no ejecuta un UPDATE.
