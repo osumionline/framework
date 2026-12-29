@@ -1628,18 +1628,11 @@ final class OModelMariaDbContractTest extends TestCase {
 	 */
 	private function withCommittedLockingRecord(callable $test): void {
 		$this->withAuthorizedIndependentDatabase(
-			static function (PDO $primary, PDO $secondary) use (
-				$test
-			): void {
+			static function (PDO $primary, PDO $secondary) use ($test): void {
 				self::assertFalse($primary->inTransaction());
 				self::assertFalse($secondary->inTransaction());
 
-				self::assertSame(
-					1,
-					(int) $primary->query(
-						'SELECT @@SESSION.autocommit'
-					)->fetchColumn()
-				);
+				self::assertSame(1, (int) $primary->query('SELECT @@SESSION.autocommit')->fetchColumn());
 
 				$id = self::LOCK_RECORD_ID;
 
@@ -1662,22 +1655,16 @@ final class OModelMariaDbContractTest extends TestCase {
 					self::assertSame(1, $statement->rowCount());
 
 					/*
-                 * The committed fixture must be visible from
-                 * the independent connection before testing locks.
-                 */
+					 * The committed fixture must be visible from
+					 * the independent connection before testing locks.
+					 */
 					$verification = $secondary->prepare(
-						'SELECT `label` FROM `orm_contract_records` ' .
-							'WHERE `id` = :id'
+						'SELECT `label` FROM `orm_contract_records` ' . 'WHERE `id` = :id'
 					);
 
-					self::assertTrue(
-						$verification->execute([':id' => $id])
-					);
+					self::assertTrue($verification->execute([':id' => $id]));
 
-					self::assertSame(
-						self::LOCK_RECORD_ORIGINAL,
-						$verification->fetchColumn()
-					);
+					self::assertSame(self::LOCK_RECORD_ORIGINAL, $verification->fetchColumn());
 
 					$verification->closeCursor();
 
@@ -1687,9 +1674,9 @@ final class OModelMariaDbContractTest extends TestCase {
 				} finally {
 					try {
 						/*
-                     * Both transactions must be finalized before
-                     * removing the committed fixture.
-                     */
+						 * Both transactions must be finalized before
+						 * removing the committed fixture.
+						 */
 						try {
 							if ($secondary->inTransaction()) {
 								self::assertTrue($secondary->rollBack());
@@ -1703,34 +1690,22 @@ final class OModelMariaDbContractTest extends TestCase {
 						self::assertFalse($secondary->inTransaction());
 						self::assertFalse($primary->inTransaction());
 
-						$delete = $primary->prepare(
-							'DELETE FROM `orm_contract_records` ' .
-								'WHERE `id` = :id'
-						);
+						$delete = $primary->prepare('DELETE FROM `orm_contract_records` ' . 'WHERE `id` = :id');
 
-						self::assertTrue(
-							$delete->execute([':id' => $id])
-						);
+						self::assertTrue($delete->execute([':id' => $id]));
 
 						/*
-                     * Both connections must observe the removal
-                     * of the committed test fixture.
-                     */
+						 * Both connections must observe the removal
+						 * of the committed test fixture.
+						 */
 						foreach ([$primary, $secondary] as $connection) {
 							$verification = $connection->prepare(
-								'SELECT COUNT(*) ' .
-									'FROM `orm_contract_records` ' .
-									'WHERE `id` = :id'
+								'SELECT COUNT(*) ' . 'FROM `orm_contract_records` ' . 'WHERE `id` = :id'
 							);
 
-							self::assertTrue(
-								$verification->execute([':id' => $id])
-							);
+							self::assertTrue($verification->execute([':id' => $id]));
 
-							self::assertSame(
-								0,
-								(int) $verification->fetchColumn()
-							);
+							self::assertSame(0, (int) $verification->fetchColumn());
 
 							$verification->closeCursor();
 						}
@@ -1752,28 +1727,18 @@ final class OModelMariaDbContractTest extends TestCase {
 	 *
 	 * @return void
 	 */
-	private static function assertNativeLockWaitTimeout(
-		callable $operation
-	): void {
+	private static function assertNativeLockWaitTimeout(callable $operation): void {
 		try {
 			$operation();
 		} catch (PDOException $exception) {
-			self::assertSame(
-				'HY000',
-				$exception->errorInfo[0] ?? null
-			);
+			self::assertSame('HY000', $exception->errorInfo[0] ?? null);
 
-			self::assertSame(
-				1205,
-				(int) ($exception->errorInfo[1] ?? 0)
-			);
+			self::assertSame(1205, (int) ($exception->errorInfo[1] ?? 0));
 
 			return;
 		}
 
-		self::fail(
-			'The database operation was expected to encounter a lock wait timeout.'
-		);
+		self::fail('The database operation was expected to encounter a lock wait timeout.');
 	}
 
 	/**
@@ -1785,20 +1750,14 @@ final class OModelMariaDbContractTest extends TestCase {
 	 *
 	 * @return string Persisted record label.
 	 */
-	private static function readNativeLockedRecord(
-		PDO $pdo,
-		int $id
-	): string {
+	private static function readNativeLockedRecord(PDO $pdo, int $id): string {
 		self::assertTrue($pdo->inTransaction());
 
 		$statement = $pdo->prepare(
-			'SELECT `label` FROM `orm_contract_records` ' .
-				'WHERE `id` = :id FOR UPDATE'
+			'SELECT `label` FROM `orm_contract_records` ' . 'WHERE `id` = :id FOR UPDATE'
 		);
 
-		self::assertTrue(
-			$statement->execute([':id' => $id])
-		);
+		self::assertTrue($statement->execute([':id' => $id]));
 
 		$label = $statement->fetchColumn();
 
@@ -1821,41 +1780,30 @@ final class OModelMariaDbContractTest extends TestCase {
 	 *
 	 * @return void
 	 */
-	private static function assertSecondaryLockConflict(
-		PDO $secondary,
-		int $id,
-		bool $write
-	): void {
+	private static function assertSecondaryLockConflict(PDO $secondary, int $id, bool $write): void {
 		self::assertFalse($secondary->inTransaction());
 
 		self::assertTrue($secondary->beginTransaction());
 
 		try {
-			self::assertNativeLockWaitTimeout(
-				static function () use (
-					$secondary,
-					$id,
-					$write
-				): void {
-					if ($write) {
-						$statement = $secondary->prepare(
-							'UPDATE `orm_contract_records` ' .
-								'SET `label` = :label WHERE `id` = :id'
-						);
+			self::assertNativeLockWaitTimeout(static function () use ($secondary, $id, $write): void {
+				if ($write) {
+					$statement = $secondary->prepare(
+						'UPDATE `orm_contract_records` ' . 'SET `label` = :label WHERE `id` = :id'
+					);
 
-						self::assertTrue(
-							$statement->execute([
-								':label' => self::LOCK_RECORD_SECONDARY,
-								':id' => $id
-							])
-						);
+					self::assertTrue(
+						$statement->execute([
+							':label' => self::LOCK_RECORD_SECONDARY,
+							':id' => $id
+						])
+					);
 
-						return;
-					}
-
-					self::readNativeLockedRecord($secondary, $id);
+					return;
 				}
-			);
+
+				self::readNativeLockedRecord($secondary, $id);
+			});
 		} finally {
 			if ($secondary->inTransaction()) {
 				self::assertTrue($secondary->rollBack());
@@ -1890,80 +1838,56 @@ final class OModelMariaDbContractTest extends TestCase {
 		$conditions = ['id' => $id];
 
 		$records = match ($operation) {
-			'findOne' => [
-				PluralRecord::findOneForUpdate($conditions)
-			],
-			'where' => PluralRecord::where(
-				$conditions,
-				[
-					'order_by' => 'id#ASC',
-					'limit' => 1,
-					'offset' => 0,
-					'for_update' => true,
-					'cache' => true
-				]
-			),
+			'findOne' => [PluralRecord::findOneForUpdate($conditions)],
+			'where' => PluralRecord::where($conditions, [
+				'order_by' => 'id#ASC',
+				'limit' => 1,
+				'offset' => 0,
+				'for_update' => true,
+				'cache' => true
+			]),
 			'all' => PluralRecord::all([
 				'order_by' => 'id#ASC',
 				'limit' => 1,
 				'offset' => 0,
 				'for_update' => true
 			]),
-			default => throw new RuntimeException(
-				'Unknown native locking read operation.'
-			)
+			default => throw new RuntimeException('Unknown native locking read operation.')
 		};
 
 		self::assertCount(1, $records);
 
 		$record = $records[0];
 
-		self::assertInstanceOf(
-			PluralRecord::class,
-			$record
-		);
+		self::assertInstanceOf(PluralRecord::class, $record);
 
 		self::assertSame($id, $record->id);
 
-		self::assertSame(
-			self::LOCK_RECORD_ORIGINAL,
-			$record->label
-		);
+		self::assertSame(self::LOCK_RECORD_ORIGINAL, $record->label);
 
 		/*
-     * The ORM SELECT alone must have acquired the lock.
-     * No ORM write has been performed yet.
-     */
-		self::assertSecondaryLockConflict(
-			$secondary,
-			$id,
-			false
-		);
+		 * The ORM SELECT alone must have acquired the lock.
+		 * No ORM write has been performed yet.
+		 */
+		self::assertSecondaryLockConflict($secondary, $id, false);
 
 		self::assertTrue($primary->inTransaction());
 
-		self::assertSecondaryLockConflict(
-			$secondary,
-			$id,
-			true
-		);
+		self::assertSecondaryLockConflict($secondary, $id, true);
 
 		self::assertTrue($primary->inTransaction());
 
 		/*
-     * The primary transaction must still be able to
-     * update the record that it previously locked.
-     */
+		 * The primary transaction must still be able to
+		 * update the record that it previously locked.
+		 */
 		$record->label = self::LOCK_RECORD_UPDATED;
 
 		self::assertTrue($record->save());
 
 		self::assertTrue($primary->inTransaction());
 
-		self::assertSame(
-			self::LOCK_RECORD_UPDATED,
-			PluralRecord::findOne(['id' => $id])?->label
-		);
+		self::assertSame(self::LOCK_RECORD_UPDATED, PluralRecord::findOne(['id' => $id])?->label);
 	}
 
 	/**
@@ -1989,14 +1913,10 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertTrue($secondary->beginTransaction());
 
 		try {
-			self::assertSame(
-				$expected_label,
-				self::readNativeLockedRecord($secondary, $id)
-			);
+			self::assertSame($expected_label, self::readNativeLockedRecord($secondary, $id));
 
 			$statement = $secondary->prepare(
-				'UPDATE `orm_contract_records` ' .
-					'SET `label` = :label WHERE `id` = :id'
+				'UPDATE `orm_contract_records` ' . 'SET `label` = :label WHERE `id` = :id'
 			);
 
 			self::assertTrue(
@@ -2020,10 +1940,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertFalse($primary->inTransaction());
 		self::assertFalse($secondary->inTransaction());
 
-		self::assertSame(
-			$expected_label,
-			PluralRecord::findOneFresh(['id' => $id])?->label
-		);
+		self::assertSame($expected_label, PluralRecord::findOneFresh(['id' => $id])?->label);
 	}
 
 	/**
@@ -2034,26 +1951,10 @@ final class OModelMariaDbContractTest extends TestCase {
 	 */
 	public static function nativeLockingReadModes(): array {
 		return [
-			'external commit with findOneForUpdate' => [
-				false,
-				true,
-				'findOne'
-			],
-			'external rollback with where' => [
-				false,
-				false,
-				'where'
-			],
-			'managed commit with all' => [
-				true,
-				true,
-				'all'
-			],
-			'managed rollback with findOneForUpdate' => [
-				true,
-				false,
-				'findOne'
-			]
+			'external commit with findOneForUpdate' => [false, true, 'findOne'],
+			'external rollback with where' => [false, false, 'where'],
+			'managed commit with all' => [true, true, 'all'],
+			'managed rollback with findOneForUpdate' => [true, false, 'findOne']
 		];
 	}
 
@@ -2073,87 +1974,60 @@ final class OModelMariaDbContractTest extends TestCase {
 		bool $commit,
 		string $operation
 	): void {
-		$this->withCommittedLockingRecord(
-			static function (
-				PDO $primary,
-				PDO $secondary,
-				int $id
-			) use (
-				$managed,
-				$commit,
+		$this->withCommittedLockingRecord(static function (PDO $primary, PDO $secondary, int $id) use (
+			$managed,
+			$commit,
+			$operation
+		): void {
+			$lock_and_update = static function (PDO $pdo) use (
+				$primary,
+				$secondary,
+				$id,
 				$operation
 			): void {
-				$lock_and_update = static function (PDO $pdo) use (
-					$primary,
-					$secondary,
-					$id,
-					$operation
-				): void {
-					self::assertSame($primary, $pdo);
+				self::assertSame($primary, $pdo);
 
-					self::exerciseNativeOrmLock(
-						$pdo,
-						$secondary,
-						$id,
-						$operation
-					);
-				};
+				self::exerciseNativeOrmLock($pdo, $secondary, $id, $operation);
+			};
 
-				if ($managed) {
-					$rollback = new RuntimeException(
-						'Deliberate managed locking test rollback.'
-					);
+			if ($managed) {
+				$rollback = new RuntimeException('Deliberate managed locking test rollback.');
 
-					try {
-						ODB::transaction(
-							static function (PDO $pdo) use (
-								$lock_and_update,
-								$commit,
-								$rollback
-							): void {
-								$lock_and_update($pdo);
+				try {
+					ODB::transaction(static function (PDO $pdo) use (
+						$lock_and_update,
+						$commit,
+						$rollback
+					): void {
+						$lock_and_update($pdo);
 
-								if (!$commit) {
-									throw $rollback;
-								}
-							}
-						);
-
-						self::assertTrue(
-							$commit,
-							'The managed transaction was expected to roll back.'
-						);
-					} catch (RuntimeException $failure) {
-						if ($commit || $failure !== $rollback) {
-							throw $failure;
+						if (!$commit) {
+							throw $rollback;
 						}
-					}
-				} else {
-					self::assertTrue(
-						$primary->beginTransaction()
-					);
+					});
 
-					$lock_and_update($primary);
-
-					if ($commit) {
-						self::assertTrue($primary->commit());
-					} else {
-						self::assertTrue($primary->rollBack());
+					self::assertTrue($commit, 'The managed transaction was expected to roll back.');
+				} catch (RuntimeException $failure) {
+					if ($commit || $failure !== $rollback) {
+						throw $failure;
 					}
 				}
+			} else {
+				self::assertTrue($primary->beginTransaction());
 
-				$expected_label = $commit
-					? self::LOCK_RECORD_UPDATED
-					: self::LOCK_RECORD_ORIGINAL;
+				$lock_and_update($primary);
 
-				self::assertNativeLockReleased(
-					$primary,
-					$secondary,
-					$id,
-					$expected_label
-				);
+				if ($commit) {
+					self::assertTrue($primary->commit());
+				} else {
+					self::assertTrue($primary->rollBack());
+				}
 			}
-		);
+
+			$expected_label = $commit ? self::LOCK_RECORD_UPDATED : self::LOCK_RECORD_ORIGINAL;
+
+			self::assertNativeLockReleased($primary, $secondary, $id, $expected_label);
+		});
 	}
 
 	/**
@@ -2166,107 +2040,70 @@ final class OModelMariaDbContractTest extends TestCase {
 	 * @return void
 	 */
 	public function testNativeForUpdateReportsConnectionContention(): void {
-		$this->withCommittedLockingRecord(
-			static function (
-				PDO $primary,
-				PDO $secondary,
-				int $id
-			): void {
-				/*
-             * Acquire the record lock outside the ORM.
-             */
-				self::assertTrue(
-					$secondary->beginTransaction()
-				);
+		$this->withCommittedLockingRecord(static function (
+			PDO $primary,
+			PDO $secondary,
+			int $id
+		): void {
+			/*
+			 * Acquire the record lock outside the ORM.
+			 */
+			self::assertTrue($secondary->beginTransaction());
 
-				self::assertSame(
-					self::LOCK_RECORD_ORIGINAL,
-					self::readNativeLockedRecord($secondary, $id)
-				);
+			self::assertSame(self::LOCK_RECORD_ORIGINAL, self::readNativeLockedRecord($secondary, $id));
 
-				self::assertFalse(
-					$primary->inTransaction()
-				);
+			self::assertFalse($primary->inTransaction());
 
-				/*
-             * The ORM must propagate the original native
-             * lock wait timeout to its transaction owner.
-             */
-				self::assertNativeLockWaitTimeout(
-					static function () use (
-						$primary,
-						$id
-					): void {
-						ODB::transaction(
-							static function (PDO $pdo) use (
-								$primary,
-								$id
-							): void {
-								self::assertSame($primary, $pdo);
+			/*
+			 * The ORM must propagate the original native
+			 * lock wait timeout to its transaction owner.
+			 */
+			self::assertNativeLockWaitTimeout(static function () use ($primary, $id): void {
+				ODB::transaction(static function (PDO $pdo) use ($primary, $id): void {
+					self::assertSame($primary, $pdo);
 
-								PluralRecord::findOneForUpdate([
-									'id' => $id
-								]);
-							}
-						);
-					}
-				);
+					PluralRecord::findOneForUpdate([
+						'id' => $id
+					]);
+				});
+			});
 
-				self::assertFalse(
-					$primary->inTransaction()
-				);
+			self::assertFalse($primary->inTransaction());
 
-				/*
-             * Rolling back the failing managed transaction
-             * must not release the independent owner's lock.
-             */
-				self::assertTrue(
-					$secondary->inTransaction()
-				);
+			/*
+			 * Rolling back the failing managed transaction
+			 * must not release the independent owner's lock.
+			 */
+			self::assertTrue($secondary->inTransaction());
 
-				self::assertTrue(
-					$secondary->rollBack()
-				);
+			self::assertTrue($secondary->rollBack());
 
-				self::assertFalse(
-					$secondary->inTransaction()
-				);
+			self::assertFalse($secondary->inTransaction());
 
-				/*
-             * A new managed transaction must now be able
-             * to acquire the previously conflicting lock.
-             */
-				$result = ODB::transaction(
-					static function (PDO $pdo) use (
-						$primary,
-						$id
-					): int {
-						self::assertSame($primary, $pdo);
+			/*
+			 * A new managed transaction must now be able
+			 * to acquire the previously conflicting lock.
+			 */
+			$result = ODB::transaction(static function (PDO $pdo) use ($primary, $id): int {
+				self::assertSame($primary, $pdo);
 
-						$record = PluralRecord::findOneForUpdate([
-							'id' => $id
-						]);
+				$record = PluralRecord::findOneForUpdate([
+					'id' => $id
+				]);
 
-						self::assertNotNull($record);
+				self::assertNotNull($record);
 
-						self::assertSame($id, $record->id);
+				self::assertSame($id, $record->id);
 
-						self::assertSame(
-							self::LOCK_RECORD_ORIGINAL,
-							$record->label
-						);
+				self::assertSame(self::LOCK_RECORD_ORIGINAL, $record->label);
 
-						return $id;
-					}
-				);
+				return $id;
+			});
 
-				self::assertSame($id, $result);
+			self::assertSame($id, $result);
 
-				self::assertFalse(
-					$primary->inTransaction()
-				);
-			}
-		);
+			self::assertFalse($primary->inTransaction());
+		});
 	}
 
 	/**
@@ -2639,7 +2476,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -5995,7 +5832,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
