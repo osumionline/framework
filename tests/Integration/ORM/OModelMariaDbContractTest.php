@@ -20,6 +20,8 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\ProjectedRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Generated\Record as GeneratedRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Generated\HardDeleteRecord as GeneratedHardDeleteRecord;
+use Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
@@ -1997,6 +1999,384 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertCount(1, $all);
 
 			self::assertSame($expected, $all[0]->toArray());
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Verify explicit managed field refresh and unchanged saves.
+	 *
+	 * External changes must not cause an unchanged save to write
+	 * or refresh the record. An explicit refresh must preserve
+	 * pending ordinary changes and their original values.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedColumnExplicitRefreshAndNoOp(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$timezone = new DateTimeZone('UTC');
+
+			$record = GeneratedRecord::create([
+				'quantity' => 2,
+				'unit_price' => '5.2500',
+				'label' => 'Original'
+			]);
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:00:00.123456', $timezone));
+
+			self::assertTrue($record->save());
+			self::assertIsInt($record->id);
+
+			$id = $record->id;
+			$initial = $record->toArray();
+
+			self::assertSame('10.5000', $record->stored_amount);
+
+			self::assertSame($initial, self::readGeneratedRow($pdo, $id));
+
+			/*
+			 * Simulate external changes to ordinary and
+			 * explicitly database-managed fields.
+			 */
+			$external_label = 'External 雪🚀';
+			$external_timestamp = '2000-01-01 00:00:00.123456';
+
+			$statement = $pdo->prepare(
+				'UPDATE `orm_contract_generated_records` ' .
+					'SET quantity = :quantity, ' .
+					'unit_price = :unit_price, ' .
+					'label = :label, ' .
+					'managed_revision = :revision, ' .
+					'managed_at = :managed_at ' .
+					'WHERE id = :id'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					':quantity' => 4,
+					':unit_price' => '7.1250',
+					':label' => $external_label,
+					':revision' => 9,
+					':managed_at' => $external_timestamp,
+					':id' => $id
+				])
+			);
+
+			$physical = array_replace($initial, [
+				'quantity' => 4,
+				'unit_price' => '7.1250',
+				'label' => $external_label,
+				'managed_revision' => 9,
+				'managed_at' => $external_timestamp,
+				'virtual_quantity' => 4,
+				'stored_amount' => '28.5000',
+				'virtual_label' => $external_label . $external_label
+			]);
+
+			self::assertSame($physical, self::readGeneratedRow($pdo, $id));
+
+			/*
+			 * A save without local changes must neither
+			 * overwrite external values nor refresh the model.
+			 */
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:00:01.987654', $timezone));
+
+			self::assertTrue($record->save());
+
+			self::assertSame($initial, $record->toArray());
+
+			self::assertSame($physical, self::readGeneratedRow($pdo, $id));
+
+			/*
+			 * Introduce a pending local change before
+			 * refreshing database-managed values.
+			 */
+			$pending_label = 'Pending local change 🚀';
+
+			$record->label = $pending_label;
+
+			$expected = $initial;
+			$expected['label'] = $pending_label;
+
+			$managed_fields = $record->getModel()['database_managed_fields'];
+
+			foreach ($managed_fields as $field_name) {
+				$expected[$field_name] = $physical[$field_name];
+			}
+
+			$record->refreshDatabaseManagedFields();
+
+			self::assertSame($expected, $record->toArray());
+
+			/*
+			 * Refresh must be read-only and preserve
+			 * all ordinary fields, including pending edits.
+			 */
+			self::assertSame($physical, self::readGeneratedRow($pdo, $id));
+
+			self::assertSame(2, $record->quantity);
+
+			self::assertSame('5.2500', $record->unit_price);
+
+			self::assertSame($pending_label, $record->label);
+
+			self::assertSame(4, $record->virtual_quantity);
+
+			self::assertSame('28.5000', $record->stored_amount);
+
+			/*
+			 * The pending label must still be dirty.
+			 *
+			 * Unchanged ordinary fields must not overwrite
+			 * their externally modified database values.
+			 */
+			self::assertTrue($record->save());
+
+			self::assertIsString($record->managed_at);
+
+			self::assertNotSame($external_timestamp, $record->managed_at);
+
+			$physical = array_replace($physical, [
+				'label' => $pending_label,
+				'managed_at' => $record->managed_at,
+				'updated_at' => '2026-12-29 12:00:01.987',
+				'virtual_label' => $pending_label . $pending_label
+			]);
+
+			self::assertSame($physical, self::readGeneratedRow($pdo, $id));
+
+			/*
+			 * Ordinary fields are not implicitly reloaded
+			 * by the post-write managed field refresh.
+			 */
+			self::assertSame(
+				array_replace($physical, [
+					'quantity' => 2,
+					'unit_price' => '5.2500'
+				]),
+				$record->toArray()
+			);
+
+			/*
+			 * A fresh model contains the complete current
+			 * physical database row.
+			 */
+			$fresh = GeneratedRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedRecord::class, $fresh);
+
+			self::assertSame($physical, $fresh->toArray());
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Verify native soft deletion, hard deletion, failed refresh
+	 * and reinsertion of a database-managed model.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedColumnDeletionLifecycle(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$timezone = new DateTimeZone('UTC');
+
+			$record = GeneratedRecord::create([
+				'quantity' => 3,
+				'unit_price' => '12.3400',
+				'label' => 'Deletion contract 🚀'
+			]);
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:00:00.123456', $timezone));
+
+			self::assertTrue($record->save());
+			self::assertIsInt($record->id);
+
+			$id = $record->id;
+			$initial = $record->toArray();
+
+			self::assertFalse($record->stored_deleted);
+			self::assertNull($record->deleted_at);
+
+			/*
+			 * Introduce external managed values before soft
+			 * deletion to verify that deletion refreshes them.
+			 */
+			$external_timestamp = '2000-01-01 00:00:00.654321';
+
+			$statement = $pdo->prepare(
+				'UPDATE `orm_contract_generated_records` ' .
+					'SET managed_revision = :revision, ' .
+					'managed_at = :managed_at ' .
+					'WHERE id = :id'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					':revision' => 11,
+					':managed_at' => $external_timestamp,
+					':id' => $id
+				])
+			);
+
+			self::assertSame(1, $record->managed_revision);
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:05:00.987654', $timezone));
+
+			/*
+			 * Soft deletion must update deleted_at and
+			 * automatically refresh managed values.
+			 */
+			self::assertTrue($record->delete());
+
+			self::assertIsString($record->managed_at);
+
+			self::assertNotSame($external_timestamp, $record->managed_at);
+
+			$expected = array_replace($initial, [
+				'managed_revision' => 11,
+				'managed_at' => $record->managed_at,
+				'deleted_at' => '2026-12-29 12:05:00.987',
+				'stored_deleted' => true
+			]);
+
+			self::assertSame($expected, $record->toArray());
+
+			self::assertSame($expected, self::readGeneratedRow($pdo, $id));
+
+			self::assertSame($initial['updated_at'], $record->updated_at);
+
+			self::assertSame(
+				1,
+				GeneratedRecord::count([
+					'stored_deleted' => true
+				])
+			);
+
+			self::assertSame(
+				0,
+				GeneratedRecord::count([
+					'stored_deleted' => false
+				])
+			);
+
+			/*
+			 * The record remains physically present and
+			 * can be hydrated after soft deletion.
+			 */
+			$fresh = GeneratedRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedRecord::class, $fresh);
+
+			self::assertSame($expected, $fresh->toArray());
+
+			/*
+			 * Hydrate the same physical record through a
+			 * model without the ODeletedAt decorator.
+			 */
+			$hard = GeneratedHardDeleteRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedHardDeleteRecord::class, $hard);
+
+			self::assertNull($hard->getModel()['deleted_at']);
+
+			self::assertSame($expected, $hard->toArray());
+
+			$managed_fields = $hard->getModel()['database_managed_fields'];
+
+			/*
+			 * Hard deletion must remove the physical record
+			 * and reset every database-managed property.
+			 */
+			self::assertTrue($hard->delete());
+
+			self::assertSame(0, GeneratedHardDeleteRecord::count());
+
+			self::assertNull(
+				GeneratedRecord::findOneFresh([
+					'id' => $id
+				])
+			);
+
+			foreach ($managed_fields as $field_name) {
+				self::assertNull($hard->$field_name);
+			}
+
+			/*
+			 * The hard-deleted instance is transient and
+			 * cannot refresh database-managed fields.
+			 */
+			try {
+				$hard->refreshDatabaseManagedFields();
+
+				self::fail('A hard-deleted model must reject refresh.');
+			} catch (\LogicException $exception) {
+				self::assertStringContainsString('existing persisted model', $exception->getMessage());
+			}
+
+			/*
+			 * Another instance still represents the former
+			 * persisted identity. Refresh must fail without
+			 * modifying its previously hydrated values.
+			 */
+			$stale_values = $record->toArray();
+
+			try {
+				$record->refreshDatabaseManagedFields();
+
+				self::fail('Refreshing a missing database row must fail.');
+			} catch (ODatabaseManagedRefreshException $exception) {
+				self::assertFalse($exception->wasWriteExecuted());
+
+				self::assertInstanceOf(UnexpectedValueException::class, $exception->getPrevious());
+			}
+
+			self::assertSame($stale_values, $record->toArray());
+
+			self::assertSame(0, GeneratedHardDeleteRecord::count());
+
+			/*
+			 * The hard-deleted model can be inserted again.
+			 * Managed values must be recovered from the
+			 * new physical record, not from its former state.
+			 */
+			$hard->deleted_at = null;
+			$hard->quantity = 2;
+
+			self::assertTrue($hard->save());
+
+			self::assertIsInt($hard->id);
+
+			self::assertGreaterThan(0, $hard->id);
+
+			self::assertNotSame($id, $hard->id);
+
+			self::assertSame(1, $hard->managed_revision);
+
+			self::assertIsString($hard->managed_at);
+
+			self::assertSame(2, $hard->virtual_quantity);
+
+			self::assertSame('24.6800', $hard->stored_amount);
+
+			self::assertFalse($hard->stored_deleted);
+
+			self::assertNull($hard->deleted_at);
+
+			self::assertSame($hard->toArray(), self::readGeneratedRow($pdo, $hard->id));
+
+			self::assertSame(1, GeneratedHardDeleteRecord::count());
 
 			self::assertTrue($pdo->inTransaction());
 		});
