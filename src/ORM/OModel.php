@@ -1334,8 +1334,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-								? 'Y-m-d H:i:s'
-								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+							? 'Y-m-d H:i:s'
+							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1522,13 +1522,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntries()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+			? $config->getOrmResultsCacheMaxEntries()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-				? $config->getOrmResultsCacheMaxEntryBytes()
-				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+			? $config->getOrmResultsCacheMaxEntryBytes()
+			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1563,7 +1563,8 @@ abstract class OModel {
 	 *     order_by?: string,
 	 *     limit?: int|string,
 	 *     offset?: int|string,
-	 *     cache?: bool
+	 *     cache?: bool,
+	 *     for_update?: bool
 	 * } $options Query options.
 	 * @param string $sql Prepared SQL query.
 	 * @param array<string, mixed> $params Bound query parameters.
@@ -1572,6 +1573,8 @@ abstract class OModel {
 	 *
 	 * @throws \RuntimeException If the query cannot be executed.
 	 * @throws \JsonException If a cache key cannot be encoded.
+	 * @throws \LogicException If a locking read is requested
+	 *                        without an active transaction.
 	 */
 	private static function queryResults(
 		string $table,
@@ -1581,9 +1584,11 @@ abstract class OModel {
 		string $sql,
 		array $params = []
 	): array {
-		$allow_cache = $options['cache'] ?? true;
+		$for_update = $options['for_update'] ?? false;
 
-		unset($options['cache']);
+		$allow_cache = !$for_update && ($options['cache'] ?? true);
+
+		unset($options['cache'], $options['for_update']);
 
 		if (!$allow_cache) {
 			self::clearResultsCache();
@@ -1591,10 +1596,20 @@ abstract class OModel {
 
 		$db = ODB::getInstance();
 
+		if ($for_update) {
+			if (!$db->inTransaction()) {
+				throw new \LogicException(
+					'ORM locking reads require an active database transaction.'
+				);
+			}
+
+			$sql .= ' FOR UPDATE';
+		}
+
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -1922,7 +1937,8 @@ abstract class OModel {
 	 *     order_by?: string,
 	 *     limit?: int|string,
 	 *     offset?: int|string,
-	 *     cache?: bool
+	 *     cache?: bool,
+	 *     for_update?: bool
 	 * } $options Query options.
 	 *
 	 * @return string SQL query with applied options.
@@ -2043,6 +2059,7 @@ abstract class OModel {
 	 * - limit: Maximum number of rows or "start#count".
 	 * - offset: Number of rows to skip.
 	 * - cache: Whether result caching is permitted for this query.
+	 * - for_update: Whether to acquire an exclusive database lock.
 	 *
 	 * @param array<array-key, mixed> $options Query options to validate.
 	 *
@@ -2051,7 +2068,13 @@ abstract class OModel {
 	 * @throws \InvalidArgumentException If an option name or value type is invalid.
 	 */
 	protected static function validateQueryOptions(array $options): void {
-		$allowed_options = ['order_by', 'limit', 'offset', 'cache'];
+		$allowed_options = [
+			'order_by',
+			'limit',
+			'offset',
+			'cache',
+			'for_update'
+		];
 
 		foreach ($options as $key => $value) {
 			if (!is_string($key) || !in_array($key, $allowed_options, true)) {
@@ -2068,8 +2091,13 @@ abstract class OModel {
 				);
 			}
 
-			if ($key === 'cache' && !is_bool($value)) {
-				throw new \InvalidArgumentException("ORM query option 'cache' must be a boolean.");
+			if (
+				($key === 'cache' || $key === 'for_update') &&
+				!is_bool($value)
+			) {
+				throw new \InvalidArgumentException(
+					"ORM query option '{$key}' must be a boolean."
+				);
 			}
 		}
 	}
@@ -2161,6 +2189,33 @@ abstract class OModel {
 	}
 
 	/**
+	 * Find one record using an exclusive database lock.
+	 *
+	 * The database connection must have an active transaction.
+	 * The query never uses or populates the ORM result cache.
+	 *
+	 * The lock remains subject to the database transaction
+	 * lifecycle and isolation guarantees.
+	 *
+	 * @param array<string, mixed> $conditions Query conditions.
+	 *
+	 * @return static|null Matching model or null.
+	 *
+	 * @throws \LogicException If no database transaction is active.
+	 * @throws \RuntimeException If the query cannot be executed.
+	 */
+	public static function findOneForUpdate(
+		array $conditions
+	): ?static {
+		$results = static::where($conditions, [
+			'limit' => 1,
+			'for_update' => true
+		]);
+
+		return $results[0] ?? null;
+	}
+
+	/**
 	 * Find records matching the given conditions.
 	 *
 	 * @param array<string, mixed> $conditions Query conditions.
@@ -2168,13 +2223,16 @@ abstract class OModel {
 	 *     order_by?: string,
 	 *     limit?: int|string,
 	 *     offset?: int|string,
-	 *     cache?: bool
+	 *     cache?: bool,
+	 *     for_update?: bool
 	 * } $options Query options.
 	 *
 	 * @return list<static> Matching model instances.
 	 *
 	 * @throws \InvalidArgumentException If query options are invalid.
 	 * @throws \RuntimeException If the query cannot be executed.
+	 * @throws \LogicException If a locking read is requested
+	 *                        without an active transaction.
 	 */
 	public static function where(array $conditions, array $options = []): array {
 		self::validateQueryOptions($options);
@@ -2207,13 +2265,16 @@ abstract class OModel {
 	 *     order_by?: string,
 	 *     limit?: int|string,
 	 *     offset?: int|string,
-	 *     cache?: bool
+	 *     cache?: bool,
+	 *     for_update?: bool
 	 * } $options Query options.
 	 *
 	 * @return list<static> Model instances.
 	 *
 	 * @throws \InvalidArgumentException If query options are invalid.
 	 * @throws \RuntimeException If the query cannot be executed.
+	 * @throws \LogicException If a locking read is requested
+	 *                        without an active transaction.
 	 */
 	public static function all(array $options = []): array {
 		self::validateQueryOptions($options);
@@ -2302,8 +2363,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-					? is_string($id) && $id !== '0'
-					: is_int($id) && $id > 0;
+				? is_string($id) && $id !== '0'
+				: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2936,15 +2997,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-					: OTimestampPrecision::parseDateTimeValue(
-						$value,
-						self::resolveTimestampPrecision(
-							$schema,
-							$field,
-							self::getConfiguredTimestampPrecision()
-						)
-					);
+				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+				: OTimestampPrecision::parseDateTimeValue(
+					$value,
+					self::resolveTimestampPrecision(
+						$schema,
+						$field,
+						self::getConfiguredTimestampPrecision()
+					)
+				);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
