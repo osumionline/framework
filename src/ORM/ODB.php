@@ -120,11 +120,7 @@ class ODB {
 		$managed = OTransaction::getManagedConnection();
 
 		if ($managed !== null) {
-			return OTransaction::run(
-				$managed['link'],
-				$managed['index'],
-				$callback
-			);
+			return OTransaction::run($managed['link'], $managed['index'], $callback);
 		}
 
 		$odb = new ODB();
@@ -133,11 +129,7 @@ class ODB {
 			throw new Exception('Database connection could not be established.');
 		}
 
-		return OTransaction::run(
-			$odb->link,
-			$odb->connection_index,
-			$callback
-		);
+		return OTransaction::run($odb->link, $odb->connection_index, $callback);
 	}
 
 	/**
@@ -167,10 +159,7 @@ class ODB {
 
 		if ($managed !== null) {
 			if ($this->connection_index !== null) {
-				OTransaction::assertConnection(
-					$this->link,
-					$this->connection_index
-				);
+				OTransaction::assertConnection($this->link, $this->connection_index);
 
 				return true;
 			}
@@ -233,10 +222,7 @@ class ODB {
 	 * @throws \Exception If the query cannot be executed.
 	 */
 	public function query(string $sql, array $params = []): bool {
-		OTransaction::assertConnection(
-			$this->link,
-			$this->connection_index
-		);
+		OTransaction::assertConnection($this->link, $this->connection_index);
 
 		try {
 			$this->stmt = $this->link->prepare($sql);

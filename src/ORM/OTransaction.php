@@ -63,11 +63,7 @@ final class OTransaction {
 	 * @throws OTransactionException If transaction coordination fails.
 	 * @throws Throwable If the callback fails.
 	 */
-	public static function run(
-		PDO $pdo,
-		string $index,
-		callable $callback
-	): mixed {
+	public static function run(PDO $pdo, string $index, callable $callback): mixed {
 		if (self::$owner_connection !== null) {
 			return self::participate($pdo, $index, $callback);
 		}
@@ -128,18 +124,11 @@ final class OTransaction {
 	 *                               active or is marked rollback-only.
 	 * @throws Throwable If the callback fails.
 	 */
-	private static function participate(
-		PDO $pdo,
-		string $index,
-		callable $callback
-	): mixed {
+	private static function participate(PDO $pdo, string $index, callable $callback): mixed {
 		try {
 			self::assertContext();
 
-			if (
-				$pdo !== self::$owner_connection ||
-				$index !== self::$owner_context['index']
-			) {
+			if ($pdo !== self::$owner_connection || $index !== self::$owner_context['index']) {
 				throw new LogicException(
 					'A nested managed transaction cannot use a different database connection.'
 				);
@@ -208,17 +197,13 @@ final class OTransaction {
 			!($config instanceof OConfig) ||
 			!($container instanceof ODBContainer)
 		) {
-			throw new LogicException(
-				'Cannot capture the managed database transaction context.'
-			);
+			throw new LogicException('Cannot capture the managed database transaction context.');
 		}
 
 		$connection = $container->getConnectionByIndex($index);
 
 		if ($connection === null || $connection['link'] !== $pdo) {
-			throw new LogicException(
-				'The managed database transaction connection is not registered.'
-			);
+			throw new LogicException('The managed database transaction connection is not registered.');
 		}
 
 		self::$owner_context = [
@@ -248,9 +233,7 @@ final class OTransaction {
 			$context = self::$owner_context;
 
 			if ($context === null) {
-				throw new LogicException(
-					'Managed database transaction context is unavailable.'
-				);
+				throw new LogicException('Managed database transaction context is unavailable.');
 			}
 
 			$core = $GLOBALS['core'] ?? null;
@@ -277,10 +260,7 @@ final class OTransaction {
 
 			$connection = $container->getConnectionByIndex($context['index']);
 
-			if (
-				$connection === null ||
-				$connection['link'] !== self::$owner_connection
-			) {
+			if ($connection === null || $connection['link'] !== self::$owner_connection) {
 				throw new LogicException(
 					'The managed database transaction connection was removed or replaced.'
 				);
@@ -316,9 +296,7 @@ final class OTransaction {
 			$context = self::$owner_context;
 
 			if ($context === null) {
-				throw new LogicException(
-					'Managed database transaction context is unavailable.'
-				);
+				throw new LogicException('Managed database transaction context is unavailable.');
 			}
 
 			if ($settings !== null && $settings !== $context['settings']) {
@@ -363,10 +341,7 @@ final class OTransaction {
 				return;
 			}
 
-			if (
-				$connection['link'] !== $pdo ||
-				$connection['index'] !== $index
-			) {
+			if ($connection['link'] !== $pdo || $connection['index'] !== $index) {
 				throw new LogicException(
 					'An existing database connection cannot participate in this managed transaction.'
 				);

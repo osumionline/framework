@@ -19,8 +19,7 @@ final class SqlContractConnectionContainer extends ODBContainer {
 	 *
 	 * @param SqlContractPDO $connection SQL-spy connection.
 	 */
-	public function __construct(private SqlContractPDO $connection) {
-	}
+	public function __construct(private SqlContractPDO $connection) {}
 
 	/**
 	 * Provide the existing spy connection regardless of test credentials.

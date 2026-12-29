@@ -388,10 +388,7 @@ final class ODBTransactionNestingTest extends TestCase {
 
 		self::assertInstanceOf(OTransactionException::class, $failure);
 
-		self::assertStringContainsString(
-			'ended before database access',
-			$failure->getMessage()
-		);
+		self::assertStringContainsString('ended before database access', $failure->getMessage());
 
 		self::assertFalse(ODB::inTransaction());
 
