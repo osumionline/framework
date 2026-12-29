@@ -19,6 +19,7 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record as PluralReco
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\ProjectedRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Timestamp\Record as TimestampRecord;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Generated\Record as GeneratedRecord;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
@@ -1739,6 +1740,326 @@ final class OModelMariaDbContractTest extends TestCase {
 				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_generated_records`')->fetchColumn()
 			);
 		});
+	}
+
+	/**
+	 * Verify native inserts, updates and reads of generated
+	 * and explicitly database-managed fields.
+	 *
+	 * All writes are performed inside a rollback-only transaction.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedColumnInsertAndUpdate(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$timezone = new DateTimeZone('UTC');
+			$label = 'é雪🚀';
+
+			$record = GeneratedRecord::create([
+				'quantity' => 3,
+				'unit_price' => '12.34',
+				'label' => $label
+			]);
+
+			$managed_fields = [
+				'managed_revision',
+				'managed_at',
+				'virtual_quantity',
+				'stored_amount',
+				'virtual_label',
+				'stored_deleted'
+			];
+
+			self::assertSame($managed_fields, $record->getModel()['database_managed_fields']);
+
+			/*
+			 * Database-managed fields have no values before
+			 * the first successful persistence operation.
+			 */
+			foreach ($managed_fields as $field_name) {
+				self::assertNull($record->$field_name);
+			}
+
+			self::assertNull($record->id);
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:00:00.123456', $timezone));
+
+			/*
+			 * INSERT must omit all database-managed fields
+			 * and automatically recover their database values.
+			 */
+			self::assertTrue($record->save());
+
+			self::assertIsInt($record->id);
+			self::assertGreaterThan(0, $record->id);
+
+			$id = $record->id;
+
+			self::assertIsString($record->managed_at);
+
+			self::assertMatchesRegularExpression(
+				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}$/D',
+				$record->managed_at
+			);
+
+			$expected = [
+				'id' => $id,
+				'quantity' => 3,
+				'unit_price' => '12.3400',
+				'label' => $label,
+				'managed_revision' => 1,
+				'managed_at' => $record->managed_at,
+				'created_at' => '2026-12-29 12:00:00.123',
+				'updated_at' => '2026-12-29 12:00:00.123',
+				'deleted_at' => null,
+				'virtual_quantity' => 3,
+				'stored_amount' => '37.0200',
+				'virtual_label' => $label . $label,
+				'stored_deleted' => false
+			];
+
+			self::assertSame($expected, $record->toArray());
+
+			self::assertSame($expected, self::readGeneratedRow($pdo, $id));
+
+			self::assertSame($expected, json_decode($record->toJSON(), true, 512, JSON_THROW_ON_ERROR));
+
+			self::assertSame('37.0200', $record->get('stored_amount'));
+
+			self::assertSame($expected['managed_at'], $record->get('managed_at', 'Y-m-d H:i:s.u'));
+
+			/*
+			 * Generated fields can be used as query conditions.
+			 */
+			$matches = GeneratedRecord::where([
+				'virtual_quantity' => 3,
+				'stored_amount' => '37.0200',
+				'virtual_label' => $label . $label,
+				'stored_deleted' => false
+			]);
+
+			self::assertCount(1, $matches);
+
+			self::assertSame($expected, $matches[0]->toArray());
+
+			/*
+			 * Assign deterministic database-managed timestamps
+			 * using native SQL. This avoids timing dependencies
+			 * and makes stale ORM writes detectable.
+			 */
+			$first_managed_at = '2000-01-01 00:00:00.123456';
+			$second_managed_at = '2001-01-01 00:00:00.654321';
+
+			$statement = $pdo->prepare(
+				'UPDATE `orm_contract_generated_records` ' .
+					'SET managed_revision = :revision, ' .
+					'managed_at = :managed_at ' .
+					'WHERE id = :id'
+			);
+
+			self::assertTrue(
+				$statement->execute([
+					':revision' => 1,
+					':managed_at' => $first_managed_at,
+					':id' => $id
+				])
+			);
+
+			$record = GeneratedRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedRecord::class, $record);
+
+			self::assertSame($first_managed_at, $record->managed_at);
+
+			self::assertSame(1, $record->managed_revision);
+
+			/*
+			 * Simulate external changes after ORM hydration.
+			 * The next ORM UPDATE must not overwrite them
+			 * using stale in-memory managed values.
+			 */
+			self::assertTrue(
+				$statement->execute([
+					':revision' => 7,
+					':managed_at' => $second_managed_at,
+					':id' => $id
+				])
+			);
+
+			self::assertSame(7, self::readGeneratedRow($pdo, $id)['managed_revision']);
+
+			self::assertSame($second_managed_at, self::readGeneratedRow($pdo, $id)['managed_at']);
+
+			self::assertSame(1, $record->managed_revision);
+
+			self::assertSame($first_managed_at, $record->managed_at);
+
+			/*
+			 * An effective ORM update must preserve the external
+			 * revision, allow MariaDB to update its timestamp,
+			 * and refresh all generated values automatically.
+			 */
+			$updated_label = 'Changed 雪🚀';
+
+			$record->quantity = 0;
+			$record->unit_price = '99.1250';
+			$record->label = $updated_label;
+
+			$record->setTimestampForTest(new DateTimeImmutable('2026-12-29 12:00:01.987654', $timezone));
+
+			self::assertTrue($record->save());
+
+			self::assertIsString($record->managed_at);
+
+			self::assertMatchesRegularExpression(
+				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}$/D',
+				$record->managed_at
+			);
+
+			self::assertNotSame($first_managed_at, $record->managed_at);
+
+			self::assertNotSame($second_managed_at, $record->managed_at);
+
+			$expected = [
+				'id' => $id,
+				'quantity' => 0,
+				'unit_price' => '99.1250',
+				'label' => $updated_label,
+				'managed_revision' => 7,
+				'managed_at' => $record->managed_at,
+				'created_at' => '2026-12-29 12:00:00.123',
+				'updated_at' => '2026-12-29 12:00:01.987',
+				'deleted_at' => null,
+				'virtual_quantity' => null,
+				'stored_amount' => '0.0000',
+				'virtual_label' => $updated_label . $updated_label,
+				'stored_deleted' => false
+			];
+
+			self::assertSame($expected, $record->toArray());
+
+			self::assertSame($expected, self::readGeneratedRow($pdo, $id));
+
+			self::assertSame($expected, json_decode($record->toJSON(), true, 512, JSON_THROW_ON_ERROR));
+
+			$found = GeneratedRecord::findOne([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedRecord::class, $found);
+
+			self::assertSame($expected, $found->toArray());
+
+			$fresh = GeneratedRecord::findOneFresh([
+				'id' => $id
+			]);
+
+			self::assertInstanceOf(GeneratedRecord::class, $fresh);
+
+			self::assertSame($expected, $fresh->toArray());
+
+			$matches = GeneratedRecord::where([
+				'virtual_quantity' => null,
+				'stored_amount' => '0.0000'
+			]);
+
+			self::assertCount(1, $matches);
+
+			self::assertSame($expected, $matches[0]->toArray());
+
+			self::assertSame(
+				1,
+				GeneratedRecord::count([
+					'virtual_quantity' => null
+				])
+			);
+
+			self::assertSame(
+				0,
+				GeneratedRecord::count([
+					'virtual_quantity' => 3
+				])
+			);
+
+			self::assertSame(
+				0,
+				GeneratedRecord::count([
+					'stored_amount' => '37.0200'
+				])
+			);
+
+			$all = GeneratedRecord::all();
+
+			self::assertCount(1, $all);
+
+			self::assertSame($expected, $all[0]->toArray());
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Read generated and database-managed values directly through PDO.
+	 *
+	 * Normalize only the integer and boolean representations that
+	 * can differ between PDO configurations. Decimal and temporal
+	 * values must retain their exact string representations.
+	 *
+	 * @param PDO $pdo Active database connection.
+	 * @param int $id Record identifier.
+	 *
+	 * @return array<string, mixed> Native database row.
+	 */
+	private static function readGeneratedRow(PDO $pdo, int $id): array {
+		$statement = $pdo->prepare(
+			'SELECT id, quantity, ' .
+				'CAST(unit_price AS CHAR) AS unit_price, ' .
+				'label, managed_revision, managed_at, ' .
+				'created_at, updated_at, deleted_at, ' .
+				'virtual_quantity, ' .
+				'CAST(stored_amount AS CHAR) AS stored_amount, ' .
+				'virtual_label, stored_deleted ' .
+				'FROM `orm_contract_generated_records` ' .
+				'WHERE id = :id'
+		);
+
+		self::assertTrue(
+			$statement->execute([
+				':id' => $id
+			])
+		);
+
+		$row = $statement->fetch(PDO::FETCH_ASSOC);
+
+		self::assertIsArray($row);
+
+		foreach (['id', 'quantity', 'managed_revision', 'virtual_quantity'] as $field_name) {
+			$value = $row[$field_name];
+
+			if ($value === null) {
+				continue;
+			}
+
+			self::assertTrue(
+				is_int($value) || (is_string($value) && preg_match('/^-?\d+$/D', $value) === 1)
+			);
+
+			$row[$field_name] = (int) $value;
+		}
+
+		self::assertContains($row['stored_deleted'], [0, 1, '0', '1', false, true]);
+
+		$row['stored_deleted'] = (bool) $row['stored_deleted'];
+
+		self::assertIsString($row['unit_price']);
+		self::assertIsString($row['stored_amount']);
+		self::assertIsString($row['managed_at']);
+
+		return $row;
 	}
 
 	/**
