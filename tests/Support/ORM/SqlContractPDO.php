@@ -24,6 +24,14 @@ final class SqlContractPDO extends PDO {
 
 	private bool $transaction_active = false;
 
+	public int $begin_transaction_calls = 0;
+	public int $commit_calls = 0;
+	public int $rollback_calls = 0;
+
+	public bool|\Throwable $begin_transaction_result = true;
+	public bool|\Throwable $commit_result = true;
+	public bool|\Throwable $rollback_result = true;
+
 	public bool $next_prepare_result = true;
 
 	public string|false $last_insert_id_result = '7';
@@ -46,7 +54,8 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @return void
 	 */
-	public function __construct() {}
+	public function __construct() {
+	}
 
 	/**
 	 * Configure a response for a specific future query.
@@ -158,11 +167,23 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @return bool Whether the transaction was started.
 	 *
-	 * @throws \PDOException If a transaction is already active.
+	 * @throws \Throwable If the operation is invalid or configured to fail.
 	 */
 	public function beginTransaction(): bool {
+		$this->begin_transaction_calls++;
+
 		if ($this->transaction_active) {
-			throw new \PDOException('A transaction is already active.');
+			throw new \PDOException(
+				'A transaction is already active.'
+			);
+		}
+
+		if ($this->begin_transaction_result instanceof \Throwable) {
+			throw $this->begin_transaction_result;
+		}
+
+		if (!$this->begin_transaction_result) {
+			return false;
 		}
 
 		$this->transaction_active = true;
@@ -175,11 +196,21 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @return bool Whether the transaction was committed.
 	 *
-	 * @throws \PDOException If no transaction is active.
+	 * @throws \Throwable If the operation is invalid or configured to fail.
 	 */
 	public function commit(): bool {
+		$this->commit_calls++;
+
 		if (!$this->transaction_active) {
 			throw new \PDOException('No active transaction.');
+		}
+
+		if ($this->commit_result instanceof \Throwable) {
+			throw $this->commit_result;
+		}
+
+		if (!$this->commit_result) {
+			return false;
 		}
 
 		$this->transaction_active = false;
@@ -192,11 +223,21 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @return bool Whether the transaction was rolled back.
 	 *
-	 * @throws \PDOException If no transaction is active.
+	 * @throws \Throwable If the operation is invalid or configured to fail.
 	 */
 	public function rollBack(): bool {
+		$this->rollback_calls++;
+
 		if (!$this->transaction_active) {
 			throw new \PDOException('No active transaction.');
+		}
+
+		if ($this->rollback_result instanceof \Throwable) {
+			throw $this->rollback_result;
+		}
+
+		if (!$this->rollback_result) {
+			return false;
 		}
 
 		$this->transaction_active = false;

@@ -76,6 +76,37 @@ class ODB {
 	}
 
 	/**
+	 * Determine whether the default database connection has
+	 * an active transaction.
+	 *
+	 * @return bool Whether a transaction is active.
+	 */
+	public static function inTransaction(): bool {
+		return self::getInstance()->inTransaction();
+	}
+
+	/**
+	 * Execute a callback within a transaction using the
+	 * default database connection.
+	 *
+	 * @template T
+	 *
+	 * @param callable(PDO): T $callback Transaction callback.
+	 *
+	 * @return T Callback result after a successful commit.
+	 *
+	 * @throws \LogicException If a transaction is already active.
+	 * @throws OTransactionException If transaction coordination fails.
+	 * @throws \Throwable If the callback fails.
+	 */
+	public static function transaction(callable $callback): mixed {
+		return OTransaction::run(
+			self::getInstance(),
+			$callback
+		);
+	}
+
+	/**
 	 * Acquire the configured database connection or retrieve the
 	 * previously acquired connection from the active container.
 	 *
