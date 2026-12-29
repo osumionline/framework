@@ -54,8 +54,7 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @return void
 	 */
-	public function __construct() {
-	}
+	public function __construct() {}
 
 	/**
 	 * Configure a response for a specific future query.
@@ -173,9 +172,7 @@ final class SqlContractPDO extends PDO {
 		$this->begin_transaction_calls++;
 
 		if ($this->transaction_active) {
-			throw new \PDOException(
-				'A transaction is already active.'
-			);
+			throw new \PDOException('A transaction is already active.');
 		}
 
 		if ($this->begin_transaction_result instanceof \Throwable) {
