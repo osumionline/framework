@@ -416,19 +416,19 @@ public ?int $id = null;
 
 ### Canonical SQL field types (OFW 10 development)
 
-| Field type | PHP property | MariaDB type |
-| --- | --- | --- |
-| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | Same SQL type |
-| `BIGINT` | `?int` (signed, 64-bit PHP) / `?string` (unsigned) | `BIGINT` |
-| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
-| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
-| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
-| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` | `?string` | Same SQL type |
-| `JSON` | `?string` | `JSON` |
-| `BOOL` | `?bool` | `TINYINT(1)` |
-| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
-| `NUMBER` (legacy) | `?int` | `INT(11)` |
-| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
+| Field type                                | PHP property                                       | MariaDB type                |
+| ----------------------------------------- | -------------------------------------------------- | --------------------------- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int`                                             | Same SQL type               |
+| `BIGINT`                                  | `?int` (signed, 64-bit PHP) / `?string` (unsigned) | `BIGINT`                    |
+| `FLOAT`, `DOUBLE`                         | `?float`                                           | `FLOAT`, `DOUBLE`           |
+| `DECIMAL`                                 | `?string`                                          | `DECIMAL(precision,scale)`  |
+| `CHAR`, `VARCHAR`                         | `?string`                                          | `CHAR(max)`, `VARCHAR(max)` |
+| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT`      | `?string`                                          | Same SQL type               |
+| `JSON`                                    | `?string`                                          | `JSON`                      |
+| `BOOL`                                    | `?bool`                                            | `TINYINT(1)`                |
+| `DATE`, `DATETIME`                        | `?string`                                          | `DATE`, `DATETIME`          |
+| `NUMBER` (legacy)                         | `?int`                                             | `INT(11)`                   |
+| `TEXT` (legacy)                           | `?string`                                          | `VARCHAR(max)`              |
 
 - Canonical integer types enforce their signed/unsigned SQL ranges. `unsigned: true` is supported on canonical integers, `FLOAT`, `DOUBLE` and `DECIMAL`, not on `NUMBER`, `BOOL` or text fields. `INT UNSIGNED` requires 64-bit PHP. `BIGINT UNSIGNED` uses exact decimal strings, including generated identities and query parameters; its range is `0` to `18446744073709551615`. Never convert it to PHP `float` or an out-of-range PHP `int`.
 - `FLOAT` and `DOUBLE` are approximate; non-finite values and nonzero inputs that underflow to zero are rejected. MariaDB may round `FLOAT` to binary32 on storage. `DECIMAL` is exact, with no automatic rounding. Unsigned numeric fields reject negative values. `ZEROFILL` is not supported by database introspection.
@@ -458,13 +458,12 @@ public ?string $managed_at = null;
 - Creation input cannot supply managed values, even null. Existing rows can be hydrated with managed values; direct changes to those values are rejected on save/delete. They remain readable and queryable using the normal type rules.
 - After a successful INSERT, effective UPDATE or soft delete, the ORM reads the managed fields using the same PDO connection. A no-op save neither writes nor implicitly refreshes; a hard delete resets managed values to null.
 - `refreshDatabaseManagedFields(): void` requires an existing model with an unchanged, complete primary key (models without managed fields need no refresh). It bypasses and invalidates the result cache, reads only managed fields, and updates their snapshot. Ordinary fields and pending edits are untouched. Use `findOneFresh()` to reload the entire record.
-- Catch `Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException` if a refresh fails. `wasWriteExecuted()` is true when the preceding write succeeded, false for a failed explicit refresh. It does not imply a commit or rollback. Failed post-write refresh leaves managed values unavailable (null) and synchronizes the persisted write state; failed explicit refresh preserves the prior values. Do not retry a successful write blindly. The ORM does not create an implicit transaction for refresh.
-- Reads project only declared model fields, not SELECT *. Physical columns can be omitted from a model if the application does not need them; ordinary SQL constraints still apply to writes. Unknown condition or input fields are rejected.
+- Catch `Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException` if a refresh fails. `wasWriteExecuted()` is true when the preceding write succeeded, false for a failed explicit refresh. It does not imply a commit or rollback. Failed post-write refresh leaves managed values unavailable (null) and synchronizes the persisted write state; failed explicit refresh preserves the prior values. Do not retry a successful write blindly. The ORM does not create an implicit transaction for refresh.
+- Reads project only declared model fields, not SELECT \*. Physical columns can be omitted from a model if the application does not need them; ordinary SQL constraints still apply to writes. Unknown condition or input fields are rejected.
 - JSON model definitions use boolean `database_managed` and `generated` values `"OField::VIRTUAL"`, `"OField::STORED"` or null. MariaDB introspection identifies generated column modes, not arbitrary business-managed defaults, triggers or expressions. Expressions are not reconstructed. `toSQL()`/`generateModel` reject models with managed fields.
 - Generated model/list JSON components use the `scalar` pipe for managed fields, preserving null, booleans, numbers and exact strings without formatting or reinterpreting template markers. Normal components retain their existing formatting rules.
 
 See the [S03 acceptance](../../validation/ofw10-s03-orm-database-managed-fields.md) for the full scope and limitations.
-
 
 ---
 

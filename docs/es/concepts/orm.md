@@ -417,19 +417,19 @@ public ?int $id = null;
 
 ### Tipos de campo SQL canónicos (OFW 10 en desarrollo)
 
-| Tipo de campo | Propiedad PHP | Tipo MariaDB |
-| --- | --- | --- |
-| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int` | Mismo tipo SQL |
-| `BIGINT` | `?int` (con signo, PHP de 64 bits) / `?string` (sin signo) | `BIGINT` |
-| `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
-| `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
-| `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
-| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` | `?string` | Mismo tipo SQL |
-| `JSON` | `?string` | `JSON` |
-| `BOOL` | `?bool` | `TINYINT(1)` |
-| `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
-| `NUMBER` (legacy) | `?int` | `INT(11)` |
-| `TEXT` (legacy) | `?string` | `VARCHAR(max)` |
+| Tipo de campo                             | Propiedad PHP                                              | Tipo MariaDB                |
+| ----------------------------------------- | ---------------------------------------------------------- | --------------------------- |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT` | `?int`                                                     | Mismo tipo SQL              |
+| `BIGINT`                                  | `?int` (con signo, PHP de 64 bits) / `?string` (sin signo) | `BIGINT`                    |
+| `FLOAT`, `DOUBLE`                         | `?float`                                                   | `FLOAT`, `DOUBLE`           |
+| `DECIMAL`                                 | `?string`                                                  | `DECIMAL(precision,scale)`  |
+| `CHAR`, `VARCHAR`                         | `?string`                                                  | `CHAR(max)`, `VARCHAR(max)` |
+| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT`      | `?string`                                                  | Mismo tipo SQL              |
+| `JSON`                                    | `?string`                                                  | `JSON`                      |
+| `BOOL`                                    | `?bool`                                                    | `TINYINT(1)`                |
+| `DATE`, `DATETIME`                        | `?string`                                                  | `DATE`, `DATETIME`          |
+| `NUMBER` (legacy)                         | `?int`                                                     | `INT(11)`                   |
+| `TEXT` (legacy)                           | `?string`                                                  | `VARCHAR(max)`              |
 
 - Los tipos enteros canónicos validan sus rangos SQL con y sin signo. `unsigned: true` se admite en enteros canónicos, `FLOAT`, `DOUBLE` y `DECIMAL`, no en `NUMBER`, `BOOL` ni campos textuales. `INT UNSIGNED` requiere PHP de 64 bits. `BIGINT UNSIGNED` usa cadenas decimales exactas, también en identificadores generados y condiciones de consulta; su rango es de `0` a `18446744073709551615`. Nunca debe convertirse a `float` ni a un `int` fuera de rango.
 - `FLOAT` y `DOUBLE` son aproximados; se rechazan valores no finitos y entradas distintas de cero que sufran subdesbordamiento a cero. MariaDB puede redondear `FLOAT` a binary32 al almacenarlo. `DECIMAL` es exacto y no realiza redondeo automático. Los campos numéricos sin signo rechazan negativos. La introspección no admite `ZEROFILL`.
@@ -459,13 +459,12 @@ public ?string $managed_at = null;
 - La creación no admite valores gestionados, ni siquiera null. La hidratación de registros existentes sí los admite; las modificaciones directas se rechazan al guardar/borrar. Se pueden leer y consultar mediante las reglas normales de sus tipos.
 - Tras un INSERT, UPDATE efectivo o borrado lógico exitoso, el ORM lee los campos gestionados mediante la misma conexión PDO. Guardar sin cambios no escribe ni refresca implícitamente; el borrado físico restablece los valores gestionados a null.
 - `refreshDatabaseManagedFields(): void` requiere un modelo persistido con clave primaria completa y sin modificar (los modelos sin campos gestionados no necesitan refresco). Evita e invalida la caché, lee únicamente los campos gestionados y actualiza su snapshot. No modifica campos ordinarios ni ediciones pendientes. Utiliza `findOneFresh()` para recargar el registro completo.
-- Captura `Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException` si falla el refresco. `wasWriteExecuted()` es true si la escritura previa se ejecutó correctamente, false si falló un refresco explícito. No implica commit ni rollback. Un fallo tras escribir deja los valores gestionados no disponibles (null) y sincroniza el estado de la escritura; un fallo explícito conserva los valores anteriores. No repitas ciegamente una escritura ejecutada. El ORM no crea una transacción implícita para refrescar.
-- Las lecturas proyectan solo los campos declarados, no SELECT *. Se pueden omitir columnas físicas innecesarias en el modelo; las restricciones SQL ordinarias siguen aplicándose a las escrituras. Se rechazan condiciones o entradas con campos desconocidos.
+- Captura `Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException` si falla el refresco. `wasWriteExecuted()` es true si la escritura previa se ejecutó correctamente, false si falló un refresco explícito. No implica commit ni rollback. Un fallo tras escribir deja los valores gestionados no disponibles (null) y sincroniza el estado de la escritura; un fallo explícito conserva los valores anteriores. No repitas ciegamente una escritura ejecutada. El ORM no crea una transacción implícita para refrescar.
+- Las lecturas proyectan solo los campos declarados, no SELECT \*. Se pueden omitir columnas físicas innecesarias en el modelo; las restricciones SQL ordinarias siguen aplicándose a las escrituras. Se rechazan condiciones o entradas con campos desconocidos.
 - Las definiciones JSON de modelos usan `database_managed` booleano y `generated` con `"OField::VIRTUAL"`, `"OField::STORED"` o null. La introspección identifica modos de columnas generadas, no defaults gestionados por el negocio, triggers ni expresiones arbitrarias. No reconstruye expresiones. `toSQL()`/`generateModel` rechazan modelos con campos gestionados.
 - Los componentes JSON de modelo/lista generados usan el pipe `scalar` para estos campos, conservando null, booleanos, números y strings exactos sin formatear ni reinterpretar marcadores de plantilla. El formateo de los campos ordinarios no cambia.
 
 Consulta la [aceptación S03](../../validation/ofw10-s03-orm-database-managed-fields.md) para el alcance y las limitaciones.
-
 
 ---
 

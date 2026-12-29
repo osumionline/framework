@@ -8,9 +8,7 @@ use LogicException;
 use PDO;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\OCreatedAt;
-use Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException;
 use Osumi\OsumiFramework\ORM\OField;
-use Osumi\OsumiFramework\ORM\OInsertIdentityException;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OPK;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
@@ -18,6 +16,8 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\ExampleModel;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException;
+use Osumi\OsumiFramework\Exceptions\OInsertIdentityException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

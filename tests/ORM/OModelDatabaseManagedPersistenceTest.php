@@ -8,7 +8,6 @@ use LogicException;
 use PDO;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\OCreatedAt;
-use Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException;
 use Osumi\OsumiFramework\ORM\ODeletedAt;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OModel;
@@ -18,6 +17,7 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\ExampleModel;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -497,10 +497,10 @@ final class OModelDatabaseManagedPersistenceTest extends TestCase {
 	public function testModifiedManagedValuesDoNotReachPdo(string $operation): void {
 		$model =
 			$operation === 'insert'
-				? DatabaseManagedWriteModel::create([
-					'label' => 'new record'
-				])
-				: DatabaseManagedWriteModel::from($this->row());
+			? DatabaseManagedWriteModel::create([
+				'label' => 'new record'
+			])
+			: DatabaseManagedWriteModel::from($this->row());
 
 		$model->computed_amount = '100.00';
 

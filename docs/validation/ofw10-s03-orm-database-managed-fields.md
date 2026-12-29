@@ -18,35 +18,35 @@ or claim that every final test was separately run on Windows or PHP 8.5.
 
 ## Completed development blocks
 
-| Block | Description | Status |
-| --- | --- | --- |
-| C1.5a | Explicit model read projections | PASS |
-| C1.5b | Generated and database-managed metadata | PASS |
-| C1.5c | Hydration, creation and value protection | PASS |
-| C1.5d | Exclusion from writes | PASS |
-| C1.5e.1 | Explicit managed field refresh | PASS |
-| C1.5e.2 | Post-write automatic refresh | PASS |
-| C1.5f.1a | JSON model definition and OBuild integration | PASS |
-| C1.5f.1b | Generated model/list component scalar rendering | PASS |
-| C1.5f.2 | MariaDB introspection | PASS |
-| C1.5g.1 | Dedicated fixture and isolation | PASS |
-| C1.5g.2a | Native insert, update, query and serialization | PASS |
-| C1.5g.2b.1 | Explicit refresh, no-op save and deletion lifecycle | PASS |
-| C1.5g.2b.2 | Native S15 interaction and transaction boundaries | PASS |
-| C1.5h | Documentation and acceptance | PASS on application of this documentation |
+| Block      | Description                                         | Status                                    |
+| ---------- | --------------------------------------------------- | ----------------------------------------- |
+| C1.5a      | Explicit model read projections                     | PASS                                      |
+| C1.5b      | Generated and database-managed metadata             | PASS                                      |
+| C1.5c      | Hydration, creation and value protection            | PASS                                      |
+| C1.5d      | Exclusion from writes                               | PASS                                      |
+| C1.5e.1    | Explicit managed field refresh                      | PASS                                      |
+| C1.5e.2    | Post-write automatic refresh                        | PASS                                      |
+| C1.5f.1a   | JSON model definition and OBuild integration        | PASS                                      |
+| C1.5f.1b   | Generated model/list component scalar rendering     | PASS                                      |
+| C1.5f.2    | MariaDB introspection                               | PASS                                      |
+| C1.5g.1    | Dedicated fixture and isolation                     | PASS                                      |
+| C1.5g.2a   | Native insert, update, query and serialization      | PASS                                      |
+| C1.5g.2b.1 | Explicit refresh, no-op save and deletion lifecycle | PASS                                      |
+| C1.5g.2b.2 | Native S15 interaction and transaction boundaries   | PASS                                      |
+| C1.5h      | Documentation and acceptance                        | PASS on application of this documentation |
 
 ## Scope and terminology
 
 S03 addresses the original [Void Universe suggestion](https://github.com/igorosabel/Void/blob/main/docs/technical/ofw-suggestions.md)
 without introducing application-specific logic.
 
-| Concept | S03 behavior |
-| --- | --- |
-| Database-generated column | Database computes its value; VIRTUAL or STORED mode is represented |
-| Database-managed ordinary column | Application explicitly opts out of ORM writes to the declared column |
-| PHP readonly property | Not supported for managed fields; hydration and refresh must assign properties |
-| Insert-only / immutable field | Separate concept; not implemented by S03 |
-| Undeclared physical column | Not selected or assigned by the ORM |
+| Concept                          | S03 behavior                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| Database-generated column        | Database computes its value; VIRTUAL or STORED mode is represented             |
+| Database-managed ordinary column | Application explicitly opts out of ORM writes to the declared column           |
+| PHP readonly property            | Not supported for managed fields; hydration and refresh must assign properties |
+| Insert-only / immutable field    | Separate concept; not implemented by S03                                       |
+| Undeclared physical column       | Not selected or assigned by the ORM                                            |
 
 A database-managed field is not a general PHP access-control mechanism.
 Its public property can be read, and assignment may be possible in PHP,
@@ -146,13 +146,18 @@ clears its original values; a later save can insert it again.
 
 ## Failure semantics
 
-`Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException` exposes
+The framework-specific exceptions were subsequently organized
+under the `Osumi\OsumiFramework\Exceptions` namespace during
+C1.6c.2. This organizational change does not modify the accepted
+S03 exception contracts or failure semantics.
+
+`Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException` exposes
 `wasWriteExecuted(): bool` and preserves the underlying exception.
 
-| Failure | Flag | Model state |
-| --- | --- | --- |
-| Explicit refresh after valid identity checks | false | Previously held values remain unchanged |
-| Refresh after a successful SQL write | true | Managed values are reset to null and the successful write state is synchronized |
+| Failure                                      | Flag  | Model state                                                                     |
+| -------------------------------------------- | ----- | ------------------------------------------------------------------------------- |
+| Explicit refresh after valid identity checks | false | Previously held values remain unchanged                                         |
+| Refresh after a successful SQL write         | true  | Managed values are reset to null and the successful write state is synchronized |
 
 The flag describes SQL execution, not a transaction commit or an affected-row
 count. In particular, do not blindly repeat an INSERT if its managed refresh
@@ -168,13 +173,13 @@ The JSON model definition format accepts:
 
 ```json
 {
-  "name": "stored_amount",
-  "decorator": "OField",
-  "attribute_type": "string",
-  "type": "OField::DECIMAL",
-  "precision": 22,
-  "scale": 4,
-  "generated": "OField::STORED"
+	"name": "stored_amount",
+	"decorator": "OField",
+	"attribute_type": "string",
+	"type": "OField::DECIMAL",
+	"precision": 22,
+	"scale": 4,
+	"generated": "OField::STORED"
 }
 ```
 
@@ -227,17 +232,17 @@ the S03 round-trip contract.
 administrative fixture script, requiring explicit S03 DDL authorization.
 The dedicated table `orm_contract_generated_records` uses InnoDB and contains:
 
-| Column(s) | Physical contract |
-| --- | --- |
-| id | INT AUTO_INCREMENT primary key |
-| quantity, unit_price, label | INT, DECIMAL(12,4), VARCHAR(64) |
-| managed_revision | INT NOT NULL DEFAULT 1 |
-| managed_at | DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) |
-| created_at, updated_at, deleted_at | DATETIME(3), deleted_at nullable |
-| virtual_quantity | INT VIRTUAL, NULLIF(quantity, 0) |
-| stored_amount | DECIMAL(22,4) PERSISTENT/STORED, quantity * unit_price |
-| virtual_label | VARCHAR(128) VIRTUAL, CONCAT(label, label) |
-| stored_deleted | TINYINT(1) STORED, deleted_at IS NOT NULL |
+| Column(s)                          | Physical contract                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| id                                 | INT AUTO_INCREMENT primary key                                          |
+| quantity, unit_price, label        | INT, DECIMAL(12,4), VARCHAR(64)                                         |
+| managed_revision                   | INT NOT NULL DEFAULT 1                                                  |
+| managed_at                         | DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) |
+| created_at, updated_at, deleted_at | DATETIME(3), deleted_at nullable                                        |
+| virtual_quantity                   | INT VIRTUAL, NULLIF(quantity, 0)                                        |
+| stored_amount                      | DECIMAL(22,4) PERSISTENT/STORED, quantity \* unit_price                 |
+| virtual_label                      | VARCHAR(128) VIRTUAL, CONCAT(label, label)                              |
+| stored_deleted                     | TINYINT(1) STORED, deleted_at IS NOT NULL                               |
 
 The exact dedicated eight-table schema is verified: generated, JSON,
 memberships, numeric, records, text, timestamps and unsigned records.
@@ -320,21 +325,21 @@ test runs in the full suite. Unauthorized native tests intentionally skip.
 
 ## Implementation history (functional commits)
 
-| Commit | Description |
-| --- | --- |
-| [f362af0](https://github.com/osumionline/framework/commit/f362af0abb858a78f210af1af23fbbcb3544bdbe) | feat(orm): select explicitly declared model columns |
-| [6d511b4](https://github.com/osumionline/framework/commit/6d511b4a90dd4bad6269dfe41ddd5b2dc17f0379) | feat(orm): introduce database-managed and generated field metadata |
-| [8c30dae](https://github.com/osumionline/framework/commit/8c30daea6877d5b183bd3b2a127f00250cc9a6f7) | feat(orm): protect database-managed field values |
-| [e71f0c0](https://github.com/osumionline/framework/commit/e71f0c0ea45f6d8bc585bc20358cddb5abfc02c4) | feat(orm): exclude database-managed fields from writes |
-| [2ba9ed9](https://github.com/osumionline/framework/commit/2ba9ed92a036bef4ab6d060a5b1ba30a232c9713) | feat(orm): support explicit database-managed field refresh |
-| [37914ae](https://github.com/osumionline/framework/commit/37914ae484ffb6caf73aed07efe2b7cc64724eb2) | feat(orm): refresh database-managed fields after successful writes |
-| [c4a0a1b](https://github.com/osumionline/framework/commit/c4a0a1b7baf36579f40e8696bd9372b2f6c90158) | feat(orm): support database-managed fields in model generation |
-| [bd26444](https://github.com/osumionline/framework/commit/bd264445fab97eb38c4bbe87c21f0cedeaff0871) | feat(orm): preserve database-managed values in generated components |
-| [bdf88ef](https://github.com/osumionline/framework/commit/bdf88efe34d8f57a411e9e77ab536475b8d5b900) | feat(orm): support generated columns in MariaDB introspection |
-| [35a14ce](https://github.com/osumionline/framework/commit/35a14ceb99e176275ed7d69bda2be9bd41cb87f9) | test(orm): add isolated MariaDB generated column fixture |
-| [dd39bd6](https://github.com/osumionline/framework/commit/dd39bd6098c1428ad2dd2b12dd05b0d95e0a02b0) | test(orm): verify native generated column inserts and updates |
+| Commit                                                                                              | Description                                                           |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [f362af0](https://github.com/osumionline/framework/commit/f362af0abb858a78f210af1af23fbbcb3544bdbe) | feat(orm): select explicitly declared model columns                   |
+| [6d511b4](https://github.com/osumionline/framework/commit/6d511b4a90dd4bad6269dfe41ddd5b2dc17f0379) | feat(orm): introduce database-managed and generated field metadata    |
+| [8c30dae](https://github.com/osumionline/framework/commit/8c30daea6877d5b183bd3b2a127f00250cc9a6f7) | feat(orm): protect database-managed field values                      |
+| [e71f0c0](https://github.com/osumionline/framework/commit/e71f0c0ea45f6d8bc585bc20358cddb5abfc02c4) | feat(orm): exclude database-managed fields from writes                |
+| [2ba9ed9](https://github.com/osumionline/framework/commit/2ba9ed92a036bef4ab6d060a5b1ba30a232c9713) | feat(orm): support explicit database-managed field refresh            |
+| [37914ae](https://github.com/osumionline/framework/commit/37914ae484ffb6caf73aed07efe2b7cc64724eb2) | feat(orm): refresh database-managed fields after successful writes    |
+| [c4a0a1b](https://github.com/osumionline/framework/commit/c4a0a1b7baf36579f40e8696bd9372b2f6c90158) | feat(orm): support database-managed fields in model generation        |
+| [bd26444](https://github.com/osumionline/framework/commit/bd264445fab97eb38c4bbe87c21f0cedeaff0871) | feat(orm): preserve database-managed values in generated components   |
+| [bdf88ef](https://github.com/osumionline/framework/commit/bdf88efe34d8f57a411e9e77ab536475b8d5b900) | feat(orm): support generated columns in MariaDB introspection         |
+| [35a14ce](https://github.com/osumionline/framework/commit/35a14ceb99e176275ed7d69bda2be9bd41cb87f9) | test(orm): add isolated MariaDB generated column fixture              |
+| [dd39bd6](https://github.com/osumionline/framework/commit/dd39bd6098c1428ad2dd2b12dd05b0d95e0a02b0) | test(orm): verify native generated column inserts and updates         |
 | [a1263d0](https://github.com/osumionline/framework/commit/a1263d0f3143af5d4143c75531043547e3eac01e) | test(orm): verify native managed field refresh and deletion lifecycle |
-| [425a0d0](https://github.com/osumionline/framework/commit/425a0d0d6507be91efa99b6bf580aeeb77e5d50c) | test(orm): verify generated field result cache coherence |
+| [425a0d0](https://github.com/osumionline/framework/commit/425a0d0d6507be91efa99b6bf580aeeb77e5d50c) | test(orm): verify generated field result cache coherence              |
 
 Formatting-only commits are omitted from this table; the validated HEAD
 includes them.

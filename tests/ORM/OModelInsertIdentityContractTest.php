@@ -8,7 +8,6 @@ use LogicException;
 use PDOException;
 use UnexpectedValueException;
 use Osumi\OsumiFramework\Core\OConfig;
-use Osumi\OsumiFramework\ORM\OInsertIdentityException;
 use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\ExampleModel;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\TemporalBigIntModel;
@@ -17,6 +16,7 @@ use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Composite\MembershipRecord
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
+use Osumi\OsumiFramework\Exceptions\OInsertIdentityException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 

@@ -8,6 +8,7 @@ use PDO;
 use PDOException;
 use Exception;
 use PDOStatement;
+use Osumi\OsumiFramework\Exceptions\OTransactionException;
 
 class ODB {
 	private string $driver = 'mysql';

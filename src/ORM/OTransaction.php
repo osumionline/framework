@@ -8,6 +8,7 @@ use LogicException;
 use PDO;
 use RuntimeException;
 use Throwable;
+use Osumi\OsumiFramework\Exceptions\OTransactionException;
 
 /**
  * Coordinate the lifecycle of framework-managed database
