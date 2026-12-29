@@ -105,10 +105,7 @@ class ODB {
 	 * @throws \Throwable If the callback fails.
 	 */
 	public static function transaction(callable $callback): mixed {
-		return OTransaction::run(
-			self::getInstance(),
-			$callback
-		);
+		return OTransaction::run(self::getInstance(), $callback);
 	}
 
 	/**

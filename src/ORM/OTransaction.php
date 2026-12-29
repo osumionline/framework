@@ -49,10 +49,7 @@ final class OTransaction {
 	 * @throws OTransactionException If transaction coordination fails.
 	 * @throws Throwable If the callback fails.
 	 */
-	public static function run(
-		PDO $pdo,
-		callable $callback
-	): mixed {
+	public static function run(PDO $pdo, callable $callback): mixed {
 		if (self::$owner_connection !== null) {
 			return self::participate($pdo, $callback);
 		}
@@ -109,10 +106,7 @@ final class OTransaction {
 	 *                               active or is marked rollback-only.
 	 * @throws Throwable If the callback fails.
 	 */
-	private static function participate(
-		PDO $pdo,
-		callable $callback
-	): mixed {
+	private static function participate(PDO $pdo, callable $callback): mixed {
 		try {
 			if ($pdo !== self::$owner_connection) {
 				throw new LogicException(
