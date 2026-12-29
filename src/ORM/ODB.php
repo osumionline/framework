@@ -90,18 +90,25 @@ class ODB {
 	 * Execute a callback within a transaction using the
 	 * default database connection.
 	 *
+	 * Nested calls participate in the same managed transaction.
+	 * Only the outermost call commits or rolls back its changes.
+	 *
 	 * @template T
 	 *
 	 * @param callable(PDO): T $callback Transaction callback.
 	 *
-	 * @return T Callback result after a successful commit.
+	 * @return T Callback result.
 	 *
-	 * @throws \LogicException If a transaction is already active.
+	 * @throws \LogicException If an external transaction is active or
+	 *                        a nested call uses a different connection.
 	 * @throws OTransactionException If transaction coordination fails.
 	 * @throws \Throwable If the callback fails.
 	 */
 	public static function transaction(callable $callback): mixed {
-		return OTransaction::run(self::getInstance(), $callback);
+		return OTransaction::run(
+			self::getInstance(),
+			$callback
+		);
 	}
 
 	/**

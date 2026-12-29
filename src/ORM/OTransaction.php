@@ -18,7 +18,21 @@ use Osumi\OsumiFramework\Exceptions\OTransactionException;
  */
 final class OTransaction {
 	/**
+	 * PDO connection owned by the outermost managed transaction.
+	 */
+	private static ?PDO $owner_connection = null;
+
+	/**
+	 * First failure that marked the managed transaction as rollback-only.
+	 */
+	private static ?Throwable $rollback_reason = null;
+
+	/**
 	 * Execute a callback within a managed database transaction.
+	 *
+	 * Nested calls on the same connection participate in the
+	 * outermost transaction without independently committing
+	 * or rolling back its changes.
 	 *
 	 * The callback must not manually finalize the transaction
 	 * or replace its database connection.
@@ -28,13 +42,21 @@ final class OTransaction {
 	 * @param PDO $pdo Transaction connection.
 	 * @param callable(PDO): T $callback Transaction callback.
 	 *
-	 * @return T Callback result after a successful commit.
+	 * @return T Callback result.
 	 *
-	 * @throws LogicException If a transaction is already active.
+	 * @throws LogicException If an external transaction is active or
+	 *                        a nested call uses a different connection.
 	 * @throws OTransactionException If transaction coordination fails.
 	 * @throws Throwable If the callback fails.
 	 */
-	public static function run(PDO $pdo, callable $callback): mixed {
+	public static function run(
+		PDO $pdo,
+		callable $callback
+	): mixed {
+		if (self::$owner_connection !== null) {
+			return self::participate($pdo, $callback);
+		}
+
 		if ($pdo->inTransaction()) {
 			throw new LogicException(
 				'Cannot start a managed transaction while a transaction is already active.'
@@ -46,7 +68,12 @@ final class OTransaction {
 		try {
 			self::begin($pdo);
 
+			self::$owner_connection = $pdo;
+			self::$rollback_reason = null;
+
 			$result = $callback($pdo);
+
+			self::assertNotRollbackOnly();
 
 			self::commit($pdo);
 
@@ -56,7 +83,83 @@ final class OTransaction {
 
 			throw $failure;
 		} finally {
+			self::$owner_connection = null;
+			self::$rollback_reason = null;
+
 			OModel::invalidateResultsCache();
+		}
+	}
+
+	/**
+	 * Participate in an existing framework-managed transaction.
+	 *
+	 * Nested callbacks never finalize the physical transaction.
+	 * Any failure marks the outermost transaction as rollback-only.
+	 *
+	 * @template T
+	 *
+	 * @param PDO $pdo Requested transaction connection.
+	 * @param callable(PDO): T $callback Nested transaction callback.
+	 *
+	 * @return T Callback result.
+	 *
+	 * @throws LogicException If the requested connection differs
+	 *                        from the transaction owner.
+	 * @throws OTransactionException If the transaction is no longer
+	 *                               active or is marked rollback-only.
+	 * @throws Throwable If the callback fails.
+	 */
+	private static function participate(
+		PDO $pdo,
+		callable $callback
+	): mixed {
+		try {
+			if ($pdo !== self::$owner_connection) {
+				throw new LogicException(
+					'A nested managed transaction cannot use a different database connection.'
+				);
+			}
+
+			self::assertNotRollbackOnly();
+
+			if (!$pdo->inTransaction()) {
+				throw new OTransactionException(
+					'Managed database transaction ended before nested callback.'
+				);
+			}
+
+			$result = $callback($pdo);
+
+			if (!$pdo->inTransaction()) {
+				throw new OTransactionException(
+					'Managed database transaction ended during nested callback.'
+				);
+			}
+
+			self::assertNotRollbackOnly();
+
+			return $result;
+		} catch (Throwable $failure) {
+			self::$rollback_reason ??= $failure;
+
+			throw $failure;
+		}
+	}
+
+	/**
+	 * Reject further managed transaction participation or commit
+	 * after a nested transaction has failed.
+	 *
+	 * @return void
+	 *
+	 * @throws OTransactionException If the transaction is rollback-only.
+	 */
+	private static function assertNotRollbackOnly(): void {
+		if (self::$rollback_reason !== null) {
+			throw new OTransactionException(
+				'Managed database transaction is marked rollback-only.',
+				self::$rollback_reason
+			);
 		}
 	}
 
