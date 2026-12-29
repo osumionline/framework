@@ -612,6 +612,118 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Execute a native cache test with an authorized committed
+	 * generated-column fixture.
+	 *
+	 * The fixture uses an explicit primary key so its cleanup
+	 * never depends on recovering an auto-increment identity.
+	 *
+	 * @param callable(PDO, int): void $test Test callback.
+	 *
+	 * @return void
+	 */
+	private function withCommittedGeneratedRecord(callable $test): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo) use ($test): void {
+			self::assertFalse($pdo->inTransaction());
+
+			self::assertSame(1, (int) $pdo->query('SELECT @@autocommit')->fetchColumn());
+
+			$id = 1;
+
+			try {
+				$statement = $pdo->prepare(
+					'INSERT INTO `orm_contract_generated_records` ' .
+						'(`id`, `quantity`, `unit_price`, `label`, ' .
+						'`created_at`, `updated_at`) ' .
+						'VALUES (:id, :quantity, :unit_price, :label, ' .
+						':created_at, :updated_at)'
+				);
+
+				self::assertTrue(
+					$statement->execute([
+						':id' => $id,
+						':quantity' => 2,
+						':unit_price' => '5.2500',
+						':label' => 'S03 cache fixture 🚀',
+						':created_at' => '2026-12-29 12:00:00.123',
+						':updated_at' => '2026-12-29 12:00:00.123'
+					])
+				);
+
+				self::assertSame(1, $statement->rowCount());
+
+				OModel::invalidateResultsCache();
+
+				$test($pdo, $id);
+			} finally {
+				try {
+					if ($pdo->inTransaction()) {
+						self::assertTrue($pdo->rollBack());
+					}
+
+					$delete = $pdo->prepare(
+						'DELETE FROM `orm_contract_generated_records` ' . 'WHERE id = :id'
+					);
+
+					self::assertTrue(
+						$delete->execute([
+							':id' => $id
+						])
+					);
+
+					$verification = $pdo->prepare(
+						'SELECT COUNT(*) ' . 'FROM `orm_contract_generated_records` ' . 'WHERE id = :id'
+					);
+
+					self::assertTrue(
+						$verification->execute([
+							':id' => $id
+						])
+					);
+
+					self::assertSame(0, (int) $verification->fetchColumn());
+				} finally {
+					OModel::invalidateResultsCache();
+				}
+			}
+		}, rollback_only: false);
+	}
+
+	/**
+	 * Modify a generated-column fixture outside ORM persistence.
+	 *
+	 * @param PDO $pdo Active database connection.
+	 * @param int $id Fixture identifier.
+	 * @param int $quantity New quantity.
+	 * @param int $revision New managed revision.
+	 *
+	 * @return void
+	 */
+	private static function updateGeneratedCacheFixture(
+		PDO $pdo,
+		int $id,
+		int $quantity,
+		int $revision
+	): void {
+		$statement = $pdo->prepare(
+			'UPDATE `orm_contract_generated_records` ' .
+				'SET quantity = :quantity, ' .
+				'managed_revision = :revision ' .
+				'WHERE id = :id'
+		);
+
+		self::assertTrue(
+			$statement->execute([
+				':quantity' => $quantity,
+				':revision' => $revision,
+				':id' => $id
+			])
+		);
+
+		self::assertSame(1, $statement->rowCount());
+	}
+
+	/**
 	 * Verify that transactional ORM reads immediately observe
 	 * native PDO writes made inside the same transaction.
 	 *
@@ -2379,6 +2491,447 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame(1, GeneratedHardDeleteRecord::count());
 
 			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Verify result cache invalidation when generated and
+	 * database-managed fields are explicitly refreshed.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedColumnResultCacheRefresh(): void {
+		$this->withCommittedGeneratedRecord(static function (PDO $pdo, int $id): void {
+			self::assertFalse($pdo->inTransaction());
+
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			self::assertTrue($config->getOrmResultsCacheEnabled());
+
+			$conditions = ['id' => $id];
+
+			$initial = self::readGeneratedRow($pdo, $id);
+
+			/*
+			 * Populate independent cache entries using
+			 * different models and query conditions.
+			 */
+			$record = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $record);
+
+			self::assertSame($initial, $record->toArray());
+
+			self::assertSame('10.5000', $record->stored_amount);
+
+			$cached = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $cached);
+
+			self::assertNotSame($record, $cached);
+
+			self::assertSame($initial, $cached->toArray());
+
+			self::assertSame($initial, GeneratedHardDeleteRecord::findOne($conditions)?->toArray());
+
+			$all = GeneratedRecord::all();
+
+			self::assertCount(1, $all);
+
+			self::assertSame($initial, $all[0]->toArray());
+
+			$matches = GeneratedRecord::where([
+				'stored_amount' => '10.5000'
+			]);
+
+			self::assertCount(1, $matches);
+
+			self::assertSame($initial, $matches[0]->toArray());
+
+			/*
+			 * Cache an empty query result as well.
+			 */
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'virtual_quantity' => null
+				])
+			);
+
+			/*
+			 * External writes change physical generated
+			 * values without notifying the ORM cache.
+			 */
+			self::updateGeneratedCacheFixture($pdo, $id, 0, 2);
+
+			$physical = self::readGeneratedRow($pdo, $id);
+
+			self::assertNull($physical['virtual_quantity']);
+
+			self::assertSame('0.0000', $physical['stored_amount']);
+
+			self::assertSame(2, $physical['managed_revision']);
+
+			self::assertSame($initial, GeneratedRecord::findOne($conditions)?->toArray());
+
+			self::assertSame($initial, GeneratedHardDeleteRecord::findOne($conditions)?->toArray());
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'virtual_quantity' => null
+				])
+			);
+
+			/*
+			 * Explicit refresh must bypass the result cache
+			 * and invalidate previously cached query results.
+			 */
+			$record->refreshDatabaseManagedFields();
+
+			self::assertSame(2, $record->quantity);
+
+			self::assertNull($record->virtual_quantity);
+
+			self::assertSame('0.0000', $record->stored_amount);
+
+			self::assertSame(2, $record->managed_revision);
+
+			self::assertSame($physical['managed_at'], $record->managed_at);
+
+			/*
+			 * Both model classes must now observe the
+			 * current physical row through ordinary reads.
+			 */
+			self::assertSame($physical, GeneratedRecord::findOne($conditions)?->toArray());
+
+			self::assertSame($physical, GeneratedHardDeleteRecord::findOne($conditions)?->toArray());
+
+			$all = GeneratedRecord::all();
+
+			self::assertCount(1, $all);
+
+			self::assertSame($physical, $all[0]->toArray());
+
+			/*
+			 * Previously cached positive and negative
+			 * query results must also be invalidated.
+			 */
+			self::assertSame(
+				[],
+				GeneratedRecord::where([
+					'stored_amount' => '10.5000'
+				])
+			);
+
+			self::assertSame(
+				$physical,
+				GeneratedRecord::findOne([
+					'virtual_quantity' => null
+				])?->toArray()
+			);
+
+			/*
+			 * A fresh read must invalidate old cached rows
+			 * without populating the cache again.
+			 */
+			self::updateGeneratedCacheFixture($pdo, $id, 4, 3);
+
+			self::assertSame($physical, GeneratedRecord::findOne($conditions)?->toArray());
+
+			$fresh_physical = self::readGeneratedRow($pdo, $id);
+
+			$fresh = GeneratedRecord::findOneFresh($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $fresh);
+
+			self::assertSame($fresh_physical, $fresh->toArray());
+
+			self::assertSame('21.0000', $fresh->stored_amount);
+
+			self::updateGeneratedCacheFixture($pdo, $id, 5, 4);
+
+			$latest_physical = self::readGeneratedRow($pdo, $id);
+
+			$latest = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $latest);
+
+			self::assertSame($latest_physical, $latest->toArray());
+
+			self::assertSame('26.2500', $latest->stored_amount);
+
+			self::assertSame(
+				$latest_physical,
+				GeneratedHardDeleteRecord::findOne($conditions)?->toArray()
+			);
+
+			/*
+			 * An already hydrated model must retain its
+			 * own values independently of other reads.
+			 */
+			self::assertSame($fresh_physical, $fresh->toArray());
+
+			/*
+			 * Remove the row through native SQL without
+			 * invalidating the ORM result cache.
+			 */
+			$delete = $pdo->prepare('DELETE FROM `orm_contract_generated_records` ' . 'WHERE id = :id');
+
+			self::assertTrue(
+				$delete->execute([
+					':id' => $id
+				])
+			);
+
+			self::assertSame(1, $delete->rowCount());
+
+			self::assertSame($latest_physical, GeneratedRecord::findOne($conditions)?->toArray());
+
+			/*
+			 * Even a failed explicit refresh must invalidate
+			 * cached results while preserving model values.
+			 */
+			try {
+				$latest->refreshDatabaseManagedFields();
+
+				self::fail('Refreshing a missing database row must fail.');
+			} catch (ODatabaseManagedRefreshException $exception) {
+				self::assertFalse($exception->wasWriteExecuted());
+			}
+
+			self::assertSame($latest_physical, $latest->toArray());
+
+			self::assertNull(GeneratedRecord::findOne($conditions));
+
+			self::assertNull(GeneratedHardDeleteRecord::findOne($conditions));
+
+			self::assertSame([], GeneratedRecord::all());
+
+			self::assertFalse($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Verify result cache coherence after ORM writes,
+	 * transaction boundaries and generated-column changes.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedColumnResultCacheWritesAndTransactions(): void {
+		$this->withCommittedGeneratedRecord(static function (PDO $pdo, int $id): void {
+			self::assertFalse($pdo->inTransaction());
+
+			$config = $GLOBALS['core']->config;
+
+			self::assertInstanceOf(OConfig::class, $config);
+
+			self::assertTrue($config->getOrmResultsCacheEnabled());
+
+			$conditions = ['id' => $id];
+
+			$record = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $record);
+
+			/*
+			 * Warm positive and negative cache entries
+			 * before an effective ORM update.
+			 */
+			self::assertSame(
+				$id,
+				GeneratedRecord::findOne([
+					'stored_amount' => '10.5000'
+				])?->id
+			);
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'stored_amount' => '15.7500'
+				])
+			);
+
+			self::assertSame('10.5000', GeneratedHardDeleteRecord::findOne($conditions)?->stored_amount);
+
+			self::assertCount(1, GeneratedRecord::all());
+
+			/*
+			 * UPDATE must refresh generated values and
+			 * invalidate all previous result entries.
+			 */
+			$record->quantity = 3;
+
+			self::assertTrue($record->save());
+
+			self::assertSame('15.7500', $record->stored_amount);
+
+			$committed = self::readGeneratedRow($pdo, $id);
+
+			self::assertSame($committed, $record->toArray());
+
+			self::assertSame($committed, GeneratedRecord::findOne($conditions)?->toArray());
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'stored_amount' => '10.5000'
+				])
+			);
+
+			self::assertSame(
+				$id,
+				GeneratedRecord::findOne([
+					'stored_amount' => '15.7500'
+				])?->id
+			);
+
+			self::assertSame($committed, GeneratedHardDeleteRecord::findOne($conditions)?->toArray());
+
+			$all = GeneratedRecord::all();
+
+			self::assertCount(1, $all);
+
+			self::assertSame($committed, $all[0]->toArray());
+
+			/*
+			 * An active transaction must bypass existing
+			 * cache entries and never retain its results.
+			 */
+			self::assertTrue($pdo->beginTransaction());
+
+			self::updateGeneratedCacheFixture($pdo, $id, 0, 7);
+
+			$transactional = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $transactional);
+
+			self::assertSame('0.0000', $transactional->stored_amount);
+
+			self::assertNull($transactional->virtual_quantity);
+
+			self::assertSame(7, $transactional->managed_revision);
+
+			self::updateGeneratedCacheFixture($pdo, $id, 4, 8);
+
+			$transactional->refreshDatabaseManagedFields();
+
+			self::assertSame('21.0000', $transactional->stored_amount);
+
+			self::assertSame(8, $transactional->managed_revision);
+
+			self::assertSame(
+				self::readGeneratedRow($pdo, $id),
+				GeneratedRecord::findOne($conditions)?->toArray()
+			);
+
+			self::assertTrue($pdo->rollBack());
+
+			/*
+			 * Values obtained inside the reverted
+			 * transaction must not survive in the cache.
+			 */
+			self::assertSame($committed, self::readGeneratedRow($pdo, $id));
+
+			self::assertSame($committed, GeneratedRecord::findOne($conditions)?->toArray());
+
+			/*
+			 * Repeat the transaction scenario with commit.
+			 */
+			self::assertTrue($pdo->beginTransaction());
+
+			self::updateGeneratedCacheFixture($pdo, $id, 5, 9);
+
+			self::assertSame('26.2500', GeneratedRecord::findOne($conditions)?->stored_amount);
+
+			self::assertTrue($pdo->commit());
+
+			/*
+			 * Modify the committed row before the next
+			 * normal ORM read. Transactional results must
+			 * not have populated the cache.
+			 */
+			self::updateGeneratedCacheFixture($pdo, $id, 6, 10);
+
+			$record = GeneratedRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedRecord::class, $record);
+
+			self::assertSame('31.5000', $record->stored_amount);
+
+			self::assertSame(10, $record->managed_revision);
+
+			self::assertSame(self::readGeneratedRow($pdo, $id), $record->toArray());
+
+			/*
+			 * Warm generated boolean query results
+			 * before soft deletion.
+			 */
+			self::assertSame(
+				$id,
+				GeneratedRecord::findOne([
+					'stored_deleted' => false
+				])?->id
+			);
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'stored_deleted' => true
+				])
+			);
+
+			self::assertFalse(GeneratedHardDeleteRecord::findOne($conditions)?->stored_deleted);
+
+			self::assertTrue($record->delete());
+
+			self::assertTrue($record->stored_deleted);
+
+			$deleted = self::readGeneratedRow($pdo, $id);
+
+			self::assertSame($deleted, $record->toArray());
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'stored_deleted' => false
+				])
+			);
+
+			self::assertSame(
+				$deleted,
+				GeneratedRecord::findOne([
+					'stored_deleted' => true
+				])?->toArray()
+			);
+
+			/*
+			 * Hard deletion must invalidate cached results
+			 * belonging to both models of the physical table.
+			 */
+			$hard = GeneratedHardDeleteRecord::findOne($conditions);
+
+			self::assertInstanceOf(GeneratedHardDeleteRecord::class, $hard);
+
+			self::assertSame($deleted, $hard->toArray());
+
+			self::assertSame($deleted, GeneratedRecord::findOne($conditions)?->toArray());
+
+			self::assertCount(1, GeneratedRecord::all());
+
+			self::assertTrue($hard->delete());
+
+			self::assertNull(GeneratedHardDeleteRecord::findOne($conditions));
+
+			self::assertNull(GeneratedRecord::findOne($conditions));
+
+			self::assertNull(
+				GeneratedRecord::findOne([
+					'stored_deleted' => true
+				])
+			);
+
+			self::assertSame([], GeneratedRecord::all());
+
+			self::assertSame(0, GeneratedRecord::count());
+
+			self::assertFalse($pdo->inTransaction());
 		});
 	}
 
