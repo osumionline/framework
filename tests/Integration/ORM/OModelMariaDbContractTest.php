@@ -44,6 +44,42 @@ final class OModelMariaDbContractTest extends TestCase {
 	private const string LOCK_NAME = 'ofw10_orm_s05_contract';
 
 	/**
+	 * Verify that default ODB instances share the same native
+	 * connection and preserve the application-owned transaction.
+	 *
+	 * @return void
+	 */
+	public function testNativeDefaultConnectionIdentity(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$connection_id = (int) $pdo->query('SELECT CONNECTION_ID()')->fetchColumn();
+
+			$first = new ODB();
+			$second = new ODB();
+
+			self::assertNotSame($first, $second);
+
+			self::assertSame($pdo, $first->link);
+			self::assertSame($pdo, $second->link);
+			self::assertSame($pdo, ODB::getInstance());
+
+			self::assertTrue($first->connect());
+			self::assertTrue($second->connect());
+
+			self::assertSame($pdo, $first->link);
+			self::assertSame($pdo, $second->link);
+
+			self::assertSame(
+				$connection_id,
+				(int) ODB::getInstance()->query('SELECT CONNECTION_ID()')->fetchColumn()
+			);
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
 	 * Prove native CRUD and all five read paths for an explicit plural table.
 	 *
 	 * @return void

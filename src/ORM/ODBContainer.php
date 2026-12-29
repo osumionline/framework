@@ -22,7 +22,7 @@ class ODBContainer {
 	 * @param string $name Name of the database to connect to.
 	 * @param string $charset Charset used in the database connection.
 	 *
-	 * @return array Connection data, containing the connection index and PDO link.
+	 * @return array{index: string, link: PDO} Connection data.
 	 */
 	public function getConnection(
 		string $driver,
@@ -32,26 +32,13 @@ class ODBContainer {
 		string $name,
 		string $charset
 	): array {
-		$index = $this->getConnectionIndex(
-			$driver,
-			$host,
-			$user,
-			$pass,
-			$name,
-			$charset
-		);
+		$index = $this->getConnectionIndex($driver, $host, $user, $pass, $name, $charset);
 
 		if (!array_key_exists($index, $this->connections)) {
-			$conn = new PDO(
+			$conn = $this->createConnection(
 				$driver . ':host=' . $host . ';dbname=' . $name . ';charset=' . $charset,
 				$user,
-				$pass,
-				[
-					PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-					PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-					PDO::ATTR_EMULATE_PREPARES => false,
-					PDO::ATTR_STRINGIFY_FETCHES => false
-				]
+				$pass
 			);
 
 			$this->connections[$index] = $conn;
@@ -59,7 +46,45 @@ class ODBContainer {
 
 		return [
 			'index' => $index,
-			'link'  => $this->connections[$index]
+			'link' => $this->connections[$index]
+		];
+	}
+
+	/**
+	 * Create a physical PDO connection.
+	 *
+	 * @param string $dsn PDO data source name.
+	 * @param string $user Database username.
+	 * @param string $pass Database password.
+	 *
+	 * @return PDO Established database connection.
+	 */
+	protected function createConnection(string $dsn, string $user, string $pass): PDO {
+		return new PDO($dsn, $user, $pass, [
+			PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+			PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+			PDO::ATTR_EMULATE_PREPARES => false,
+			PDO::ATTR_STRINGIFY_FETCHES => false
+		]);
+	}
+
+	/**
+	 * Retrieve an existing connection without creating a new one.
+	 *
+	 * @param string $index Opaque connection index.
+	 *
+	 * @return array{index: string, link: PDO}|null Registered connection or null.
+	 */
+	public function getConnectionByIndex(string $index): ?array {
+		$link = $this->connections[$index] ?? null;
+
+		if ($link === null) {
+			return null;
+		}
+
+		return [
+			'index' => $index,
+			'link' => $link
 		];
 	}
 
@@ -83,14 +108,7 @@ class ODBContainer {
 		string $name,
 		string $charset
 	): string {
-		$values = [
-			$driver,
-			$host,
-			$user,
-			$pass,
-			$name,
-			$charset
-		];
+		$values = [$driver, $host, $user, $pass, $name, $charset];
 
 		$index_source = '';
 
