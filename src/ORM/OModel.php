@@ -1334,8 +1334,8 @@ abstract class OModel {
 					if ($normalized === null) {
 						$format =
 							$timestamp_precision === 0
-							? 'Y-m-d H:i:s'
-							: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
+								? 'Y-m-d H:i:s'
+								: "Y-m-d H:i:s with fractional precision {$timestamp_precision}";
 
 						throw new Exception(
 							"The '{$field_name}' field must be in a valid " . "date and time format ({$format})."
@@ -1522,13 +1522,13 @@ abstract class OModel {
 
 		$max_entries =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntries()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+				? $config->getOrmResultsCacheMaxEntries()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
 		$max_entry_bytes =
 			$config instanceof OConfig
-			? $config->getOrmResultsCacheMaxEntryBytes()
-			: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+				? $config->getOrmResultsCacheMaxEntryBytes()
+				: OConfig::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 		if (!self::fitsResultsCacheEntryBudget($cache_key, $rows, $max_entry_bytes)) {
 			return;
@@ -1598,9 +1598,7 @@ abstract class OModel {
 
 		if ($for_update) {
 			if (!$db->inTransaction()) {
-				throw new \LogicException(
-					'ORM locking reads require an active database transaction.'
-				);
+				throw new \LogicException('ORM locking reads require an active database transaction.');
 			}
 
 			$sql .= ' FOR UPDATE';
@@ -1608,8 +1606,8 @@ abstract class OModel {
 
 		$cache_key =
 			$allow_cache && self::prepareResultsCacheContext($db)
-			? self::generateCacheKey($table, $method, $conditions, $options)
-			: null;
+				? self::generateCacheKey($table, $method, $conditions, $options)
+				: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
@@ -2068,13 +2066,7 @@ abstract class OModel {
 	 * @throws \InvalidArgumentException If an option name or value type is invalid.
 	 */
 	protected static function validateQueryOptions(array $options): void {
-		$allowed_options = [
-			'order_by',
-			'limit',
-			'offset',
-			'cache',
-			'for_update'
-		];
+		$allowed_options = ['order_by', 'limit', 'offset', 'cache', 'for_update'];
 
 		foreach ($options as $key => $value) {
 			if (!is_string($key) || !in_array($key, $allowed_options, true)) {
@@ -2091,13 +2083,8 @@ abstract class OModel {
 				);
 			}
 
-			if (
-				($key === 'cache' || $key === 'for_update') &&
-				!is_bool($value)
-			) {
-				throw new \InvalidArgumentException(
-					"ORM query option '{$key}' must be a boolean."
-				);
+			if (($key === 'cache' || $key === 'for_update') && !is_bool($value)) {
+				throw new \InvalidArgumentException("ORM query option '{$key}' must be a boolean.");
 			}
 		}
 	}
@@ -2204,9 +2191,7 @@ abstract class OModel {
 	 * @throws \LogicException If no database transaction is active.
 	 * @throws \RuntimeException If the query cannot be executed.
 	 */
-	public static function findOneForUpdate(
-		array $conditions
-	): ?static {
+	public static function findOneForUpdate(array $conditions): ?static {
 		$results = static::where($conditions, [
 			'limit' => 1,
 			'for_update' => true
@@ -2363,8 +2348,8 @@ abstract class OModel {
 
 			$is_positive =
 				$field_type === OField::BIGINT && $unsigned
-				? is_string($id) && $id !== '0'
-				: is_int($id) && $id > 0;
+					? is_string($id) && $id !== '0'
+					: is_int($id) && $id > 0;
 
 			if (!$is_positive) {
 				throw new \UnexpectedValueException(
@@ -2997,15 +2982,15 @@ abstract class OModel {
 
 			$date =
 				$field_schema['type'] === OField::DATE
-				? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
-				: OTimestampPrecision::parseDateTimeValue(
-					$value,
-					self::resolveTimestampPrecision(
-						$schema,
-						$field,
-						self::getConfiguredTimestampPrecision()
-					)
-				);
+					? OTimestampPrecision::parseTemporalValue($value, 'Y-m-d')
+					: OTimestampPrecision::parseDateTimeValue(
+						$value,
+						self::resolveTimestampPrecision(
+							$schema,
+							$field,
+							self::getConfiguredTimestampPrecision()
+						)
+					);
 
 			if ($date === null) {
 				throw new \UnexpectedValueException("Field '{$field}' contains an invalid temporal value.");
