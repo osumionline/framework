@@ -12,13 +12,15 @@ use Osumi\OsumiFramework\ORM\ODBContainer;
  */
 final class SqlContractConnectionContainer extends ODBContainer {
 	public int $connection_requests = 0;
+	private bool $registered = false;
 
 	/**
 	 * Create a container for the supplied spy connection.
 	 *
 	 * @param SqlContractPDO $connection SQL-spy connection.
 	 */
-	public function __construct(private SqlContractPDO $connection) {}
+	public function __construct(private SqlContractPDO $connection) {
+	}
 
 	/**
 	 * Provide the existing spy connection regardless of test credentials.
@@ -41,7 +43,50 @@ final class SqlContractConnectionContainer extends ODBContainer {
 		string $charset
 	): array {
 		$this->connection_requests++;
+		$this->registered = true;
 
 		return ['index' => 'sql-spy', 'link' => $this->connection];
+	}
+
+	/**
+	 * Retrieve the registered spy connection without creating it.
+	 *
+	 * @param string $index Connection index.
+	 * @return array{index: string, link: PDO}|null Registered connection.
+	 */
+	public function getConnectionByIndex(string $index): ?array {
+		if (!$this->registered || $index !== 'sql-spy') {
+			return null;
+		}
+
+		return [
+			'index' => 'sql-spy',
+			'link' => $this->connection
+		];
+	}
+
+	/**
+	 * Remove the registered spy connection.
+	 *
+	 * @param string $index Connection index.
+	 * @return bool Whether a connection was removed.
+	 */
+	public function closeConnection(string $index): bool {
+		if (!$this->registered || $index !== 'sql-spy') {
+			return false;
+		}
+
+		$this->registered = false;
+
+		return true;
+	}
+
+	/**
+	 * Remove all registered spy connections.
+	 *
+	 * @return void
+	 */
+	public function closeAllConnections(): void {
+		$this->registered = false;
 	}
 }

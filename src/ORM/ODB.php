@@ -45,6 +45,8 @@ class ODB {
 	) {
 		global $core;
 
+		OTransaction::assertContext();
+
 		if (empty($user) || empty($pass) || empty($host) || empty($name)) {
 			$this->driver = $core->config->getDB('driver');
 			$this->host = $core->config->getDB('host');
@@ -63,12 +65,22 @@ class ODB {
 	}
 
 	/**
-	 * Method to get directly a link to the database
+	 * Retrieve the default database connection.
 	 *
-	 * @return PDO Database link
+	 * Within a managed transaction, always return its verified
+	 * owner connection without establishing a new connection.
+	 *
+	 * @return PDO Database link.
 	 */
 	public static function getInstance(): PDO {
+		$managed = OTransaction::getManagedConnection();
+
+		if ($managed !== null) {
+			return $managed['link'];
+		}
+
 		$odb = new ODB();
+
 		if ($odb->link !== null) {
 			return $odb->link;
 		}
@@ -105,7 +117,27 @@ class ODB {
 	 * @throws \Throwable If the callback fails.
 	 */
 	public static function transaction(callable $callback): mixed {
-		return OTransaction::run(self::getInstance(), $callback);
+		$managed = OTransaction::getManagedConnection();
+
+		if ($managed !== null) {
+			return OTransaction::run(
+				$managed['link'],
+				$managed['index'],
+				$callback
+			);
+		}
+
+		$odb = new ODB();
+
+		if ($odb->link === null || $odb->connection_index === null) {
+			throw new Exception('Database connection could not be established.');
+		}
+
+		return OTransaction::run(
+			$odb->link,
+			$odb->connection_index,
+			$callback
+		);
 	}
 
 	/**
@@ -123,6 +155,31 @@ class ODB {
 	 */
 	public function connect(): bool {
 		global $core;
+
+		$managed = OTransaction::getManagedConnection([
+			$this->driver,
+			$this->host,
+			$this->user,
+			$this->pass,
+			$this->name,
+			$this->charset
+		]);
+
+		if ($managed !== null) {
+			if ($this->connection_index !== null) {
+				OTransaction::assertConnection(
+					$this->link,
+					$this->connection_index
+				);
+
+				return true;
+			}
+
+			$this->connection_index = $managed['index'];
+			$this->link = $managed['link'];
+
+			return true;
+		}
 
 		$container = $core->db_container ?? null;
 
@@ -176,6 +233,11 @@ class ODB {
 	 * @throws \Exception If the query cannot be executed.
 	 */
 	public function query(string $sql, array $params = []): bool {
+		OTransaction::assertConnection(
+			$this->link,
+			$this->connection_index
+		);
+
 		try {
 			$this->stmt = $this->link->prepare($sql);
 			$this->stmt->execute($params);
