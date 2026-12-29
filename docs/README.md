@@ -37,4 +37,4 @@ For AI systems, see docs/en/llm/osumi-framework-llm.md (authoritative).
 
 ## OFW 10 development
 
-For the current development checkpoint and remaining work, see [OFW 10 C1.4d.1](validation/ofw10-development-checkpoint-c14d1.md). This is development documentation, not a stable release announcement.
+For the current development checkpoint and remaining work, see [OFW 10 C1.5h](validation/ofw10-development-checkpoint-c15h.md). Generated and database-managed ORM fields are covered by the [S03 acceptance](validation/ofw10-s03-orm-database-managed-fields.md). Earlier checkpoints and acceptance reports remain historical evidence. This is development documentation, not a stable release announcement.

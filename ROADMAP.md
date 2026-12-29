@@ -7,8 +7,10 @@ Proximamente en Osumi Framework:
 - Tipos numéricos canónicos de MariaDB, incluidos `UNSIGNED` y decimales exactos: bloque C1.4c cerrado.
 - Tipos textuales canónicos `CHAR`, `VARCHAR`, `TINYTEXT`, `MEDIUMTEXT` y `LONGTEXT`: bloque C1.4d completado, incluida la generación de modelos, introspección y validación nativa de MariaDB.
 - Tipo SQL `JSON`: bloque C1.4e completado, incluida la validación sin pérdida de información, persistencia, igualdad binaria, generación de modelos, introspección, recuperación exacta de defaults y caché de resultados con MariaDB real.
-- Pendientes: restantes contratos ORM (revisión de S03 y S04 como siguientes prioridades), contratos HTTP y de rendimiento, migración final de nomenclatura (incluido SQL TEXT) y preparación de release.
-- Punto de continuidad: [aceptación C1.4e](docs/validation/ofw10-c14e-orm-json-type.md).
+- S03 (C1.5) completado dentro de su alcance: proyecciones explícitas de lectura, columnas generadas VIRTUAL/STORED, campos gestionados por la base de datos, refresco, generación de modelos/componentes, introspección y validación nativa, incluida la coherencia con S15.
+- Siguiente prioridad: auditar S04 (transacciones compartidas y bloqueo explícito). Posteriormente revisar S06–S09, S10–S14 y S16–S18 según su alcance y prioridad, sin asumir su inclusión automática en 10.0.
+- Pendientes de consolidación: benchmarks ampliados (incluido S15), regresión y compatibilidad, migración final de nomenclatura (incluido SQL TEXT), preparación y publicación de 10.0. PHP mínimo 8.5; Composer permanece en 9.12.2 hasta preparar la release.
+- Punto de continuidad: [checkpoint C1.5h](docs/validation/ofw10-development-checkpoint-c15h.md) y [aceptación S03](docs/validation/ofw10-s03-orm-database-managed-fields.md). [Aceptación anterior C1.4e](docs/validation/ofw10-c14e-orm-json-type.md).
 
 **10.1 — Planificado:** MCP.
 

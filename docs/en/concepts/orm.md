@@ -141,7 +141,7 @@ metadata caching.
 
 ### Saving and Updating
 
-The `save()` method automatically detects if a record is new or existing based on the PK.
+Use `create()` for new records and `from()` for persisted record data with a complete primary key. `save()` inserts new models or updates changed ordinary fields of persisted models; an unchanged save does not execute an UPDATE.
 
 ```php
 $user = new User();
@@ -423,7 +423,8 @@ public ?int $id = null;
 | `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
 | `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
 | `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
-| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` | `?string` | Same SQL type |
+| `JSON` | `?string` | `JSON` |
 | `BOOL` | `?bool` | `TINYINT(1)` |
 | `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
 | `NUMBER` (legacy) | `?int` | `INT(11)` |
@@ -432,11 +433,38 @@ public ?int $id = null;
 - Canonical integer types enforce their signed/unsigned SQL ranges. `unsigned: true` is supported on canonical integers, `FLOAT`, `DOUBLE` and `DECIMAL`, not on `NUMBER`, `BOOL` or text fields. `INT UNSIGNED` requires 64-bit PHP. `BIGINT UNSIGNED` uses exact decimal strings, including generated identities and query parameters; its range is `0` to `18446744073709551615`. Never convert it to PHP `float` or an out-of-range PHP `int`.
 - `FLOAT` and `DOUBLE` are approximate; non-finite values and nonzero inputs that underflow to zero are rejected. MariaDB may round `FLOAT` to binary32 on storage. `DECIMAL` is exact, with no automatic rounding. Unsigned numeric fields reject negative values. `ZEROFILL` is not supported by database introspection.
 - `CHAR` and `VARCHAR` use valid UTF-8 strings and count Unicode code points, not bytes or grapheme clusters. `CHAR` accepts `max` from 1 to 255; `VARCHAR` requires a positive `max`, subject to server/row limits. No automatic padding, trimming or Unicode normalization is performed by PHP; MariaDB may strip trailing spaces on `CHAR` retrieval. Length and encoding are checked on normalization (constructor, hydration, conditions, defaults) and before saving direct assignments.
+- `TINYTEXT`, `MEDIUMTEXT` and `LONGTEXT` use valid UTF-8 strings with intrinsic byte limits of 255, 16777215 and 4294967295 respectively (subject to PHP/platform and server limits). These limits are independent of `max`. No mbstring dependency is required.
+- `OField::JSON` uses `?string` containing an already encoded, valid UTF-8 JSON document (validated with `json_validate()`, depth parameter 512). PHP `null` is SQL NULL; `'null'` is a JSON document. No implicit encoding or decoding occurs. Exact document bytes, whitespace, duplicate keys and numeric representation are preserved. Document equality is binary, and serialization retains JSON documents as strings. The intrinsic LONGTEXT byte limit applies.
+- Intrinsically byte-limited text fields and JSON cannot be primary or foreign keys.
 - `NUMBER` and `TEXT` are deprecated compatibility types. At this checkpoint `TEXT` still generates `VARCHAR(max)` and retains the old byte-based save validation. Do not treat it as native SQL `TEXT` yet. The migration to canonical names will be implemented at the end of the development cycle.
 
 Auto-increment requires an integer type and no default. `CHAR` and `VARCHAR` can be non-incremental primary keys; `DECIMAL` cannot be a primary key.
 
-`generateModel` already emits canonical numeric types and `CHAR`/`VARCHAR`. JSON-based `generateModelFrom`, `OBuild` and `generateModelFromDB` support the canonical numeric types and `VARCHAR`; `CHAR` generation and database introspection are still pending. Native `TINYTEXT`, `TEXT`, `MEDIUMTEXT` and JSON support are not complete.
+`generateModel`, JSON-based `generateModelFrom`, `OBuild` and `generateModelFromDB` support the canonical numeric types, `CHAR`, `VARCHAR`, `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` and `JSON` within the accepted contracts. Native SQL `TEXT` and the compatibility migration remain pending. Generated and explicitly database-managed fields can be represented in generated PHP models, but SQL schema generation rejects models containing such fields; define their physical DDL separately.
+
+### Generated and database-managed fields (S03)
+
+Use `#[OField(database_managed: true)]` to map a column whose value the database supplies or controls. Use `generated: OField::VIRTUAL` or `generated: OField::STORED` for computed columns; either mode implies `database_managed: true`. MariaDB PERSISTENT is represented as STORED. Keep the physical expressions and DDL in application SQL.
+
+```php
+#[OField(type: OField::DECIMAL, precision: 22, scale: 4, generated: OField::STORED)]
+public ?string $stored_amount = null;
+
+#[OField(type: OField::DATETIME, nullable: false, timestamp_precision: 6, database_managed: true)]
+public ?string $managed_at = null;
+```
+
+- Managed properties use the nullable PHP scalar type of their ORM field, even when the SQL column is NOT NULL. They cannot use PHP readonly, non-null PHP or ORM defaults, primary-key attributes or automatic timestamp attributes. Generated fields cannot define foreign-key references; ordinary managed fields retain supported reference rules.
+- Creation input cannot supply managed values, even null. Existing rows can be hydrated with managed values; direct changes to those values are rejected on save/delete. They remain readable and queryable using the normal type rules.
+- After a successful INSERT, effective UPDATE or soft delete, the ORM reads the managed fields using the same PDO connection. A no-op save neither writes nor implicitly refreshes; a hard delete resets managed values to null.
+- `refreshDatabaseManagedFields(): void` requires an existing model with an unchanged, complete primary key (models without managed fields need no refresh). It bypasses and invalidates the result cache, reads only managed fields, and updates their snapshot. Ordinary fields and pending edits are untouched. Use `findOneFresh()` to reload the entire record.
+- Catch `Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException` if a refresh fails. `wasWriteExecuted()` is true when the preceding write succeeded, false for a failed explicit refresh. It does not imply a commit or rollback. Failed post-write refresh leaves managed values unavailable (null) and synchronizes the persisted write state; failed explicit refresh preserves the prior values. Do not retry a successful write blindly. The ORM does not create an implicit transaction for refresh.
+- Reads project only declared model fields, not SELECT *. Physical columns can be omitted from a model if the application does not need them; ordinary SQL constraints still apply to writes. Unknown condition or input fields are rejected.
+- JSON model definitions use boolean `database_managed` and `generated` values `"OField::VIRTUAL"`, `"OField::STORED"` or null. MariaDB introspection identifies generated column modes, not arbitrary business-managed defaults, triggers or expressions. Expressions are not reconstructed. `toSQL()`/`generateModel` reject models with managed fields.
+- Generated model/list JSON components use the `scalar` pipe for managed fields, preserving null, booleans, numbers and exact strings without formatting or reinterpreting template markers. Normal components retain their existing formatting rules.
+
+See the [S03 acceptance](../../validation/ofw10-s03-orm-database-managed-fields.md) for the full scope and limitations.
+
 
 ---
 

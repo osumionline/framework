@@ -33,7 +33,7 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OCreatedAt;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
 
-class User extiende OModel {
+class User extends OModel {
   #[OPK(comment: 'ID único')]
   public ?int $id = null;
 
@@ -142,7 +142,7 @@ caché de metadatos de los modelos.
 
 ### Guardado y actualización
 
-El método `save()` detecta automáticamente si un registro es nuevo o existente según la clave primaria.
+Usa `create()` para nuevos registros y `from()` para datos de un registro persistido con clave primaria completa. `save()` inserta modelos nuevos o actualiza los campos ordinarios modificados de modelos persistidos; si no hay cambios, no ejecuta un UPDATE.
 
 ```php
 $user = new User();
@@ -424,7 +424,8 @@ public ?int $id = null;
 | `FLOAT`, `DOUBLE` | `?float` | `FLOAT`, `DOUBLE` |
 | `DECIMAL` | `?string` | `DECIMAL(precision,scale)` |
 | `CHAR`, `VARCHAR` | `?string` | `CHAR(max)`, `VARCHAR(max)` |
-| `LONGTEXT` | `?string` | `LONGTEXT` |
+| `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` | `?string` | Mismo tipo SQL |
+| `JSON` | `?string` | `JSON` |
 | `BOOL` | `?bool` | `TINYINT(1)` |
 | `DATE`, `DATETIME` | `?string` | `DATE`, `DATETIME` |
 | `NUMBER` (legacy) | `?int` | `INT(11)` |
@@ -433,11 +434,38 @@ public ?int $id = null;
 - Los tipos enteros canónicos validan sus rangos SQL con y sin signo. `unsigned: true` se admite en enteros canónicos, `FLOAT`, `DOUBLE` y `DECIMAL`, no en `NUMBER`, `BOOL` ni campos textuales. `INT UNSIGNED` requiere PHP de 64 bits. `BIGINT UNSIGNED` usa cadenas decimales exactas, también en identificadores generados y condiciones de consulta; su rango es de `0` a `18446744073709551615`. Nunca debe convertirse a `float` ni a un `int` fuera de rango.
 - `FLOAT` y `DOUBLE` son aproximados; se rechazan valores no finitos y entradas distintas de cero que sufran subdesbordamiento a cero. MariaDB puede redondear `FLOAT` a binary32 al almacenarlo. `DECIMAL` es exacto y no realiza redondeo automático. Los campos numéricos sin signo rechazan negativos. La introspección no admite `ZEROFILL`.
 - `CHAR` y `VARCHAR` usan cadenas UTF-8 válidas y cuentan puntos de código Unicode, no bytes ni grafemas. `CHAR` admite `max` de 1 a 255; `VARCHAR` requiere un `max` positivo, sujeto a los límites del servidor y de fila. PHP no añade ni elimina espacios ni normaliza Unicode; MariaDB puede eliminar los espacios finales al recuperar `CHAR`. La longitud y la codificación se validan durante la normalización (constructor, hidratación, condiciones y defaults), y antes de guardar asignaciones directas.
+- `TINYTEXT`, `MEDIUMTEXT` y `LONGTEXT` usan cadenas UTF-8 válidas con límites intrínsecos en bytes de 255, 16777215 y 4294967295 respectivamente (sujetos a límites de PHP/plataforma y servidor). No dependen de `max`. No requieren mbstring.
+- `OField::JSON` usa `?string` con un documento JSON válido, UTF-8 y ya codificado (validado mediante `json_validate()`, parámetro de profundidad 512). PHP `null` es SQL NULL; `'null'` es un documento JSON. No se codifica ni decodifica implícitamente. Se conservan bytes, espacios, claves duplicadas y representación numérica. La igualdad de documentos es binaria y la serialización conserva los documentos JSON como strings. Se aplica el límite intrínseco de LONGTEXT.
+- Los tipos textuales con límite intrínseco en bytes y JSON no pueden ser claves primarias ni foráneas.
 - `NUMBER` y `TEXT` son tipos de compatibilidad obsoletos. En este checkpoint `TEXT` sigue generando `VARCHAR(max)` y mantiene la validación antigua en bytes al guardar. No debe interpretarse aún como SQL `TEXT` nativo. La migración a la nomenclatura canónica se implementará al final del ciclo de desarrollo.
 
 El autoincremento requiere un tipo entero y ningún default. `CHAR` y `VARCHAR` pueden ser claves primarias no autoincrementales; `DECIMAL` no puede ser clave primaria.
 
-`generateModel` ya genera los tipos numéricos canónicos y `CHAR`/`VARCHAR`. `generateModelFrom` (JSON), `OBuild` y `generateModelFromDB` admiten los tipos numéricos canónicos y `VARCHAR`; la generación e introspección de `CHAR` siguen pendientes. El soporte nativo de `TINYTEXT`, `TEXT`, `MEDIUMTEXT` y JSON no está completo.
+`generateModel`, `generateModelFrom` (JSON), `OBuild` y `generateModelFromDB` admiten los tipos numéricos canónicos, `CHAR`, `VARCHAR`, `TINYTEXT`, `MEDIUMTEXT`, `LONGTEXT` y `JSON` dentro de los contratos aceptados. SQL `TEXT` nativo y la migración de compatibilidad siguen pendientes. Los campos generados y gestionados explícitamente pueden representarse en modelos PHP generados, pero la generación de esquema SQL rechaza los modelos que los contienen; su DDL físico se define por separado.
+
+### Columnas generadas y campos gestionados por la base de datos (S03)
+
+Utiliza `#[OField(database_managed: true)]` para mapear una columna cuyo valor proporciona o controla la base de datos. Utiliza `generated: OField::VIRTUAL` o `generated: OField::STORED` para columnas calculadas; ambos modos implican `database_managed: true`. PERSISTENT de MariaDB se representa como STORED. Las expresiones y el DDL físico se mantienen en el SQL de la aplicación.
+
+```php
+#[OField(type: OField::DECIMAL, precision: 22, scale: 4, generated: OField::STORED)]
+public ?string $stored_amount = null;
+
+#[OField(type: OField::DATETIME, nullable: false, timestamp_precision: 6, database_managed: true)]
+public ?string $managed_at = null;
+```
+
+- Las propiedades gestionadas usan el tipo escalar PHP nullable correspondiente al tipo ORM, incluso si la columna SQL es NOT NULL. No admiten readonly de PHP, defaults no nulos en PHP o en el ORM, atributos de clave primaria o timestamps automáticos. Los campos generados no pueden definir referencias de clave foránea; los campos ordinarios gestionados conservan las reglas de referencias soportadas.
+- La creación no admite valores gestionados, ni siquiera null. La hidratación de registros existentes sí los admite; las modificaciones directas se rechazan al guardar/borrar. Se pueden leer y consultar mediante las reglas normales de sus tipos.
+- Tras un INSERT, UPDATE efectivo o borrado lógico exitoso, el ORM lee los campos gestionados mediante la misma conexión PDO. Guardar sin cambios no escribe ni refresca implícitamente; el borrado físico restablece los valores gestionados a null.
+- `refreshDatabaseManagedFields(): void` requiere un modelo persistido con clave primaria completa y sin modificar (los modelos sin campos gestionados no necesitan refresco). Evita e invalida la caché, lee únicamente los campos gestionados y actualiza su snapshot. No modifica campos ordinarios ni ediciones pendientes. Utiliza `findOneFresh()` para recargar el registro completo.
+- Captura `Osumi\OsumiFramework\ORM\ODatabaseManagedRefreshException` si falla el refresco. `wasWriteExecuted()` es true si la escritura previa se ejecutó correctamente, false si falló un refresco explícito. No implica commit ni rollback. Un fallo tras escribir deja los valores gestionados no disponibles (null) y sincroniza el estado de la escritura; un fallo explícito conserva los valores anteriores. No repitas ciegamente una escritura ejecutada. El ORM no crea una transacción implícita para refrescar.
+- Las lecturas proyectan solo los campos declarados, no SELECT *. Se pueden omitir columnas físicas innecesarias en el modelo; las restricciones SQL ordinarias siguen aplicándose a las escrituras. Se rechazan condiciones o entradas con campos desconocidos.
+- Las definiciones JSON de modelos usan `database_managed` booleano y `generated` con `"OField::VIRTUAL"`, `"OField::STORED"` o null. La introspección identifica modos de columnas generadas, no defaults gestionados por el negocio, triggers ni expresiones arbitrarias. No reconstruye expresiones. `toSQL()`/`generateModel` rechazan modelos con campos gestionados.
+- Los componentes JSON de modelo/lista generados usan el pipe `scalar` para estos campos, conservando null, booleanos, números y strings exactos sin formatear ni reinterpretar marcadores de plantilla. El formateo de los campos ordinarios no cambia.
+
+Consulta la [aceptación S03](../../validation/ofw10-s03-orm-database-managed-fields.md) para el alcance y las limitaciones.
+
 
 ---
 
