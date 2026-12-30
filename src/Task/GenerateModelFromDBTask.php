@@ -29,24 +29,94 @@ class GenerateModelFromDBTask extends OTask {
 	/**
 	 * Get the list of tables from the configured database.
 	 *
-	 * @return list<array{table_name: string}> Database tables.
+	 * Validate physical table names and detect collisions between the
+	 * generated PHP class names before generating any model files.
+	 *
+	 * @return list<array{
+	 *     table_name: string,
+	 *     table_comment: string
+	 * }> Database tables.
+	 *
+	 * @throws \RuntimeException If table metadata cannot be represented
+	 *                           or generated class names collide.
 	 */
 	private function getTables(): array {
 		$sql = "SELECT
-		t.`TABLE_NAME` AS `table_name`
-		FROM INFORMATION_SCHEMA.`TABLES` t
-		WHERE t.`TABLE_SCHEMA` = :db_name
-		ORDER BY t.`TABLE_NAME`";
+	t.`TABLE_NAME` AS `table_name`,
+	CAST(CONVERT(t.`TABLE_COMMENT` USING utf8mb4) AS BINARY) AS `table_comment`
+	FROM INFORMATION_SCHEMA.`TABLES` t
+	WHERE t.`TABLE_SCHEMA` = :db_name
+		AND (
+			@@lower_case_table_names <> 0
+			OR CAST(t.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
+		)
+	ORDER BY t.`TABLE_NAME`";
 
 		$db = new ODB();
+
 		$db->query($sql, [
-			'db_name' => $this->db_name
+			'db_name' => $this->db_name,
+			'db_name_exact' => $this->db_name
 		]);
 
 		$ret = [];
+		$class_names = [];
 
 		while ($res = $db->next()) {
-			$ret[] = $res;
+			if (
+				!is_string($res['table_name'] ?? null) ||
+				!is_string($res['table_comment'] ?? null)
+			) {
+				throw new \RuntimeException(
+					'Invalid database table metadata.'
+				);
+			}
+
+			$table_name = $res['table_name'];
+			$table_comment = $res['table_comment'];
+
+			try {
+				OBuild::validateTableMetadata([
+					'name' => $table_name,
+					'comment' => $table_comment
+				]);
+			} catch (\InvalidArgumentException $exception) {
+				throw new \RuntimeException(
+					"Table '{$table_name}' cannot be represented by the ORM: " .
+						$exception->getMessage(),
+					0,
+					$exception
+				);
+			}
+
+			$class_name = OTools::underscoresToCamelCase(
+				$table_name,
+				true
+			);
+
+			if (
+				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $class_name) !== 1
+			) {
+				throw new \RuntimeException(
+					"Table '{$table_name}' cannot produce a valid PHP class identifier."
+				);
+			}
+
+			$class_key = strtolower($class_name);
+
+			if (isset($class_names[$class_key])) {
+				throw new \RuntimeException(
+					"Tables '{$class_names[$class_key]}' and '{$table_name}' " .
+						"produce conflicting PHP model class names."
+				);
+			}
+
+			$class_names[$class_key] = $table_name;
+
+			$ret[] = [
+				'table_name' => $table_name,
+				'table_comment' => $table_comment
+			];
 		}
 
 		return $ret;
@@ -224,8 +294,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-				? substr($field_type, strlen('OField::'))
-				: null;
+			? substr($field_type, strlen('OField::'))
+			: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -1004,17 +1074,25 @@ class GenerateModelFromDBTask extends OTask {
 			THEN 1
 			ELSE 0
 		END AS `HAS_JSON_VALID_CHECK`,
-		c.`COLUMN_COMMENT`
+		CAST(CONVERT(c.`COLUMN_COMMENT` USING utf8mb4) AS BINARY) AS `COLUMN_COMMENT`
 		FROM INFORMATION_SCHEMA.`COLUMNS` c
 		WHERE c.`TABLE_SCHEMA` = :db_name
 			AND c.`TABLE_NAME` = :table_name
-		ORDER BY c.`ORDINAL_POSITION`";
+			AND (
+				@@lower_case_table_names <> 0
+				OR CAST(c.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
+			)
+			AND CAST(c.`TABLE_NAME` AS BINARY) = CAST(:table_name_exact AS BINARY)
+		ORDER BY c.`ORDINAL_POSITION`
+";
 
 		$db = new ODB();
 
 		$db->query($sql, [
 			'db_name' => $this->db_name,
-			'table_name' => $table_name
+			'db_name_exact' => $this->db_name,
+			'table_name' => $table_name,
+			'table_name_exact' => $table_name
 		]);
 
 		$ret = [];
@@ -1024,9 +1102,15 @@ class GenerateModelFromDBTask extends OTask {
 
 			$generated = $this->resolveGeneratedColumnMode($field_name, $res);
 
+			if (!is_string($res['COLUMN_COMMENT'] ?? null)) {
+				throw new \RuntimeException(
+					"Invalid comment metadata for column '{$table_name}.{$field_name}'."
+				);
+			}
+
 			$field = [
 				'name' => $field_name,
-				'comment' => (string) $res['COLUMN_COMMENT']
+				'comment' => $res['COLUMN_COMMENT']
 			];
 
 			$data_type = strtolower((string) $res['DATA_TYPE']);
@@ -1151,6 +1235,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *
 	 * @param array{
 	 *     name: string,
+	 *     comment?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1181,30 +1266,49 @@ class GenerateModelFromDBTask extends OTask {
 	 */
 	private function getPK(array $model): array {
 		$sql = "SELECT
-		kcu.`TABLE_SCHEMA`,
-		kcu.`TABLE_NAME`,
-		kcu.`COLUMN_NAME`,
-		kcu.`ORDINAL_POSITION`,
-		c.`EXTRA`
-		FROM INFORMATION_SCHEMA.`KEY_COLUMN_USAGE` kcu
-		JOIN INFORMATION_SCHEMA.`TABLE_CONSTRAINTS` tc
-			ON tc.`CONSTRAINT_SCHEMA` = kcu.`CONSTRAINT_SCHEMA`
-			AND tc.`TABLE_NAME` = kcu.`TABLE_NAME`
-			AND tc.`CONSTRAINT_NAME` = kcu.`CONSTRAINT_NAME`
-		JOIN INFORMATION_SCHEMA.`COLUMNS` c
-			ON c.`TABLE_SCHEMA` = kcu.`TABLE_SCHEMA`
-			AND c.`TABLE_NAME` = kcu.`TABLE_NAME`
-			AND c.`COLUMN_NAME` = kcu.`COLUMN_NAME`
-		WHERE tc.`CONSTRAINT_TYPE` = 'PRIMARY KEY'
-			AND tc.`TABLE_SCHEMA` = :db_name
-			AND kcu.`TABLE_NAME` = :table_name
-		ORDER BY kcu.`ORDINAL_POSITION`";
+			kcu.`TABLE_SCHEMA`,
+			kcu.`TABLE_NAME`,
+			kcu.`COLUMN_NAME`,
+			kcu.`ORDINAL_POSITION`,
+			c.`EXTRA`
+			FROM INFORMATION_SCHEMA.`KEY_COLUMN_USAGE` kcu
+			JOIN INFORMATION_SCHEMA.`TABLE_CONSTRAINTS` tc
+				ON tc.`CONSTRAINT_SCHEMA` = kcu.`CONSTRAINT_SCHEMA`
+				AND tc.`TABLE_NAME` = kcu.`TABLE_NAME`
+				AND tc.`CONSTRAINT_NAME` = kcu.`CONSTRAINT_NAME`
+				AND CAST(tc.`CONSTRAINT_SCHEMA` AS BINARY) =
+					CAST(kcu.`CONSTRAINT_SCHEMA` AS BINARY)
+				AND CAST(tc.`TABLE_NAME` AS BINARY) =
+					CAST(kcu.`TABLE_NAME` AS BINARY)
+				AND CAST(tc.`CONSTRAINT_NAME` AS BINARY) =
+					CAST(kcu.`CONSTRAINT_NAME` AS BINARY)
+			JOIN INFORMATION_SCHEMA.`COLUMNS` c
+				ON c.`TABLE_SCHEMA` = kcu.`TABLE_SCHEMA`
+				AND c.`TABLE_NAME` = kcu.`TABLE_NAME`
+				AND c.`COLUMN_NAME` = kcu.`COLUMN_NAME`
+				AND CAST(c.`TABLE_SCHEMA` AS BINARY) =
+					CAST(kcu.`TABLE_SCHEMA` AS BINARY)
+				AND CAST(c.`TABLE_NAME` AS BINARY) =
+					CAST(kcu.`TABLE_NAME` AS BINARY)
+				AND CAST(c.`COLUMN_NAME` AS BINARY) =
+					CAST(kcu.`COLUMN_NAME` AS BINARY)
+			WHERE tc.`CONSTRAINT_TYPE` = 'PRIMARY KEY'
+				AND tc.`TABLE_SCHEMA` = :db_name
+				AND kcu.`TABLE_NAME` = :table_name
+				AND (
+					@@lower_case_table_names <> 0
+					OR CAST(tc.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
+				)
+				AND CAST(kcu.`TABLE_NAME` AS BINARY) = CAST(:table_name_exact AS BINARY)
+			ORDER BY kcu.`ORDINAL_POSITION`";
 
 		$db = new ODB();
 
 		$db->query($sql, [
 			'db_name' => $this->db_name,
-			'table_name' => $model['name']
+			'db_name_exact' => $this->db_name,
+			'table_name' => $model['name'],
+			'table_name_exact' => $model['name']
 		]);
 
 		while ($res = $db->next()) {
@@ -1295,6 +1399,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *
 	 * @param list<array{
 	 *     name: string,
+	 *     comment?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1318,6 +1423,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *
 	 * @return list<array{
 	 *     name: string,
+	 *     comment?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1350,15 +1456,28 @@ class GenerateModelFromDBTask extends OTask {
 			kcu.REFERENCED_COLUMN_NAME
 		FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
 		JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
-		ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
-		AND rc.CONSTRAINT_NAME   = kcu.CONSTRAINT_NAME
+			ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+			AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+			AND rc.TABLE_NAME = kcu.TABLE_NAME
+			AND CAST(rc.CONSTRAINT_SCHEMA AS BINARY) =
+				CAST(kcu.CONSTRAINT_SCHEMA AS BINARY)
+			AND CAST(rc.CONSTRAINT_NAME AS BINARY) =
+				CAST(kcu.CONSTRAINT_NAME AS BINARY)
+			AND CAST(rc.TABLE_NAME AS BINARY) =
+				CAST(kcu.TABLE_NAME AS BINARY)
 		WHERE kcu.TABLE_SCHEMA = :db_name
-		AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
+			AND (
+				@@lower_case_table_names <> 0
+				OR CAST(kcu.TABLE_SCHEMA AS BINARY) = CAST(:db_name_exact AS BINARY)
+			)
+			AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
 		ORDER BY kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION";
+
 
 		$db = new ODB();
 		$db->query($sql, [
-			'db_name' => $this->db_name
+			'db_name' => $this->db_name,
+			'db_name_exact' => $this->db_name
 		]);
 
 		$refs = [];
@@ -1414,6 +1533,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *
 	 * @param array{
 	 *     name: string,
+	 *     comment: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1442,12 +1562,18 @@ class GenerateModelFromDBTask extends OTask {
 	 */
 	private function generateTable(array $table): void {
 		$table_name = OTools::underscoresToCamelCase($table['name'], true);
+
 		$values = [
 			'table_name' => $table_name,
+			'table' => [
+				'name' => $table['name'],
+				'comment' => $table['comment']
+			],
 			'class_file' => $this->getConfig()->getDir('app_model') . $table_name . '.php',
 			'fields' => $table['fields'],
-			'refs' => array_key_exists('refs', $table) ? $table['refs'] : []
+			'refs' => $table['refs'] ?? []
 		];
+
 		$status = OBuild::addModelClass($values);
 
 		switch ($status) {
@@ -1503,9 +1629,12 @@ class GenerateModelFromDBTask extends OTask {
 		foreach ($tables as $table) {
 			$model = [
 				'name' => $table['table_name'],
+				'comment' => $table['table_comment'],
 				'fields' => $this->getColumns($table['table_name'])
 			];
+
 			$model = $this->getPK($model);
+
 			$models[] = $model;
 		}
 		$models = $this->getRefs($models);
