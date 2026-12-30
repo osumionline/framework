@@ -16,6 +16,7 @@ class OPK {
 	public mixed $default;
 	public int $max;
 	public bool $unsigned;
+	public ?string $collation;
 
 	/**
 	 * Create a primary key field definition.
@@ -29,6 +30,8 @@ class OPK {
 	 *                       is null and used when generating the SQL column.
 	 * @param int $max Maximum field size for textual primary keys.
 	 * @param bool $unsigned Whether the numeric primary key is unsigned.
+	 * @param string|null $collation Explicit column collation.
+	 *                               Null uses the table collation.
 	 */
 	public function __construct(
 		string $type = OField::INT,
@@ -38,8 +41,11 @@ class OPK {
 		bool $nullable = false,
 		mixed $default = null,
 		int $max = 50,
-		bool $unsigned = false
+		bool $unsigned = false,
+		?string $collation = null
 	) {
+		OSqlCollation::assertValid($collation);
+
 		$this->type = $type;
 		$this->incr = $incr;
 		$this->comment = $comment;
@@ -48,5 +54,6 @@ class OPK {
 		$this->default = $default;
 		$this->max = $max;
 		$this->unsigned = $unsigned;
+		$this->collation = $collation;
 	}
 }

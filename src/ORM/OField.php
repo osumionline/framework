@@ -62,6 +62,7 @@ class OField {
 	public bool $unsigned;
 	public bool $database_managed = false;
 	public ?string $generated = null;
+	public ?string $collation;
 
 	/**
 	 * Determine whether a field type supports UNSIGNED.
@@ -106,6 +107,8 @@ class OField {
 	 * @param string|null $generated Generated column storage mode. Supported values
 	 *                               are OField::VIRTUAL and OField::STORED.
 	 *                               A non-null value implies database management.
+	 * @param string|null $collation Explicit column collation.
+	 *                               Null uses the table collation.
 	 *
 	 * @throws \InvalidArgumentException If the timestamp precision, generated
 	 *                                   column mode or database-managed field
@@ -124,8 +127,10 @@ class OField {
 		?int $timestamp_precision = null,
 		bool $unsigned = false,
 		bool $database_managed = false,
-		?string $generated = null
+		?string $generated = null,
+		?string $collation = null
 	) {
+		OSqlCollation::assertValid($collation);
 		if ($timestamp_precision !== null) {
 			if ($type !== self::DATETIME) {
 				throw new \InvalidArgumentException(
@@ -167,5 +172,6 @@ class OField {
 		$this->unsigned = $unsigned;
 		$this->database_managed = $database_managed;
 		$this->generated = $generated;
+		$this->collation = $collation;
 	}
 }

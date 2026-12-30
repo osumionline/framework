@@ -36,6 +36,7 @@ abstract class OModel {
 	 * @var array<class-string, array{
 	 *     table_name: string,
 	 *     table_comment: string,
+	 *     table_collation: string|null,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -44,6 +45,7 @@ abstract class OModel {
 	 *         default: mixed,
 	 *         max: int|null,
 	 *         comment: string,
+	 *         collation: string|null,
 	 *         precision: int|null,
 	 *         scale: int|null,
 	 *         timestamp_precision: int|null,
@@ -610,6 +612,12 @@ abstract class OModel {
 
 		$type = $field->type;
 
+		if ($field->collation !== null && !OSqlCollation::supportsFieldType($type)) {
+			throw new \InvalidArgumentException(
+				"ORM field '{$field_name}' of type '{$type}' does not support a collation."
+			);
+		}
+
 		if ($field->unsigned && !OField::supportsUnsigned($type)) {
 			throw new Exception(
 				"ORM field '{$field_name}' of type '{$type}' " . 'does not support UNSIGNED.'
@@ -890,6 +898,7 @@ abstract class OModel {
 			$schema = [
 				'table_name' => self::resolveTableName($reflection, $table),
 				'table_comment' => $table->comment,
+				'table_collation' => $table->collation,
 				'fields' => [],
 				'primary_key' => [],
 				'database_managed_fields' => [],
@@ -908,6 +917,7 @@ abstract class OModel {
 					'default' => null,
 					'max' => null,
 					'comment' => '',
+					'collation' => null,
 					'precision' => null,
 					'scale' => null,
 					'timestamp_precision' => null,
@@ -932,6 +942,7 @@ abstract class OModel {
 						$field_schema['auto_increment'] = $attr_instance->incr;
 						$field_schema['ref'] = $attr_instance->ref;
 						$field_schema['comment'] = $attr_instance->comment;
+						$field_schema['collation'] = $attr_instance->collation;
 
 						$schema['primary_key'][] = $field_name;
 					} elseif ($attr_instance instanceof OField) {
@@ -943,6 +954,7 @@ abstract class OModel {
 						$field_schema['visible'] = $attr_instance->visible;
 						$field_schema['ref'] = $attr_instance->ref;
 						$field_schema['comment'] = $attr_instance->comment;
+						$field_schema['collation'] = $attr_instance->collation;
 						$field_schema['timestamp_precision'] = $attr_instance->timestamp_precision;
 						$field_schema['database_managed'] = $attr_instance->database_managed;
 						$field_schema['generated'] = $attr_instance->generated;
@@ -3228,6 +3240,7 @@ abstract class OModel {
 	 * @return array{
 	 *     table_name: string,
 	 *     table_comment: string,
+	 *     table_collation: string|null,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -3236,6 +3249,7 @@ abstract class OModel {
 	 *         default: mixed,
 	 *         max: int|null,
 	 *         comment: string,
+	 *         collation: string|null,
 	 *         precision: int|null,
 	 *         scale: int|null,
 	 *         timestamp_precision: int|null,
@@ -3362,6 +3376,7 @@ abstract class OModel {
 		// Get schema model from cache
 		$schema = self::$schema_cache[$class_name];
 		$table_name = $schema['table_name'];
+		$table_collation = $schema['table_collation'] ?? OSqlCollation::DEFAULT_COLLATION;
 		$fields = $schema['fields'];
 		if ($schema['database_managed_fields'] !== []) {
 			$field_name = $schema['database_managed_fields'][0];
@@ -3422,19 +3437,17 @@ abstract class OModel {
 
 				case OField::CHAR:
 					$sql_field .= " CHAR({$field['max']})";
-					$sql_field .= ' COLLATE utf8mb4_unicode_ci';
 					break;
 
 				case OField::VARCHAR:
 				case OField::TEXT:
 					$sql_field .= " VARCHAR({$field['max']})";
-					$sql_field .= ' COLLATE utf8mb4_unicode_ci';
 					break;
 
 				case OField::TINYTEXT:
 				case OField::MEDIUMTEXT:
 				case OField::LONGTEXT:
-					$sql_field .= " {$field['type']} COLLATE utf8mb4_unicode_ci";
+					$sql_field .= " {$field['type']}";
 					break;
 
 				case OField::JSON:
@@ -3463,6 +3476,12 @@ abstract class OModel {
 					}
 
 					break;
+			}
+
+			if (OSqlCollation::supportsFieldType($field['type'])) {
+				$collation = $field['collation'] ?? $table_collation;
+
+				$sql_field .= " COLLATE {$collation}";
 			}
 
 			if ($field['unsigned']) {
@@ -3551,7 +3570,7 @@ abstract class OModel {
 			$sql .= ",\n  PRIMARY KEY (" . implode(', ', $primary_key) . ')';
 		}
 
-		$sql .= "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+		$sql .= "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE={$table_collation}";
 
 		if ($schema['table_comment'] !== '') {
 			$sql .=
