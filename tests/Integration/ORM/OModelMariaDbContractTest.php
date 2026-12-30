@@ -47,11 +47,9 @@ final class OModelMariaDbContractTest extends TestCase {
 	private const string DATABASE = 'ofw10_orm_contract_test';
 	private const string LOCK_NAME = 'ofw10_orm_s05_contract';
 
-	private const string SCHEMA_METADATA_TABLE =
-	'orm_contract_schema__Records';
+	private const string SCHEMA_METADATA_TABLE = 'orm_contract_schema__Records';
 
-	private const string SCHEMA_METADATA_COMMENT =
-	"Iñigo's table — 雪 {{fields}} ?";
+	private const string SCHEMA_METADATA_COMMENT = "Iñigo's table — 雪 {{fields}} ?";
 
 	private const array SCHEMA_METADATA_COLUMN_COMMENTS = [
 		'id' => '0',
@@ -1378,9 +1376,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(
 				0,
-				(int) $pdo->query(
-					'SELECT COUNT(*) FROM `orm_contract_schema__Records`'
-				)->fetchColumn()
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_schema__Records`')->fetchColumn()
 			);
 		} finally {
 			try {
@@ -2942,9 +2938,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame(
 			0,
-			(int) $pdo->query(
-				'SELECT COUNT(*) FROM `orm_contract_schema__Records`'
-			)->fetchColumn()
+			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_schema__Records`')->fetchColumn()
 		);
 	}
 
@@ -2975,9 +2969,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				[
 					'TABLE_NAME' => self::SCHEMA_METADATA_TABLE,
 					'TABLE_COLLATION' => 'utf8mb4_unicode_ci',
-					'COMMENT_HEX' => strtoupper(
-						bin2hex(self::SCHEMA_METADATA_COMMENT)
-					)
+					'COMMENT_HEX' => strtoupper(bin2hex(self::SCHEMA_METADATA_COMMENT))
 				]
 			],
 			$table_statement->fetchAll(PDO::FETCH_ASSOC)
@@ -3000,19 +2992,14 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		$expected_comments = [];
 
-		foreach (
-			self::SCHEMA_METADATA_COLUMN_COMMENTS as $field_name => $comment
-		) {
+		foreach (self::SCHEMA_METADATA_COLUMN_COMMENTS as $field_name => $comment) {
 			$expected_comments[] = [
 				'COLUMN_NAME' => $field_name,
 				'COMMENT_HEX' => strtoupper(bin2hex($comment))
 			];
 		}
 
-		self::assertSame(
-			$expected_comments,
-			$column_statement->fetchAll(PDO::FETCH_ASSOC)
-		);
+		self::assertSame($expected_comments, $column_statement->fetchAll(PDO::FETCH_ASSOC));
 
 		$index_statement = $pdo->prepare(
 			"SELECT CONCAT(INDEX_NAME, ':', COLUMN_NAME, ':', " .
@@ -3029,10 +3016,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			])
 		);
 
-		self::assertSame(
-			['PRIMARY:id:0:1'],
-			$index_statement->fetchAll(PDO::FETCH_COLUMN)
-		);
+		self::assertSame(['PRIMARY:id:0:1'], $index_statement->fetchAll(PDO::FETCH_COLUMN));
 
 		$constraint_statement = $pdo->prepare(
 			'SELECT CONSTRAINT_TYPE ' .
@@ -3047,10 +3031,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			])
 		);
 
-		self::assertSame(
-			['PRIMARY KEY'],
-			$constraint_statement->fetchAll(PDO::FETCH_COLUMN)
-		);
+		self::assertSame(['PRIMARY KEY'], $constraint_statement->fetchAll(PDO::FETCH_COLUMN));
 
 		$trigger_statement = $pdo->prepare(
 			'SELECT COUNT(*) FROM information_schema.TRIGGERS ' .
@@ -3064,10 +3045,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			])
 		);
 
-		self::assertSame(
-			0,
-			(int) $trigger_statement->fetchColumn()
-		);
+		self::assertSame(0, (int) $trigger_statement->fetchColumn());
 	}
 
 	/**
@@ -3127,7 +3105,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -6483,7 +6461,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
@@ -7132,421 +7110,277 @@ final class OModelMariaDbContractTest extends TestCase {
 	 * @return void
 	 */
 	public function testNativeSchemaMetadataRoundTrip(): void {
-		$this->withAuthorizedDatabase(
-			static function (PDO $pdo): void {
-				self::assertTrue($pdo->inTransaction());
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
 
-				$table_name = self::SCHEMA_METADATA_TABLE;
+			$table_name = self::SCHEMA_METADATA_TABLE;
 
-				self::assertSame(
-					'utf8mb4',
-					$pdo->query(
-						'SELECT @@SESSION.character_set_results'
-					)->fetchColumn()
-				);
+			self::assertSame(
+				'utf8mb4',
+				$pdo->query('SELECT @@SESSION.character_set_results')->fetchColumn()
+			);
 
-				$original_sql_mode = $pdo->query(
-					'SELECT @@SESSION.sql_mode'
-				)->fetchColumn();
+			$original_sql_mode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
 
-				self::assertIsString($original_sql_mode);
+			self::assertIsString($original_sql_mode);
 
-				$mode_flags = array_values(
-					array_diff(
-						explode(',', $original_sql_mode),
-						['', 'NO_BACKSLASH_ESCAPES']
-					)
-				);
+			$mode_flags = array_values(
+				array_diff(explode(',', $original_sql_mode), ['', 'NO_BACKSLASH_ESCAPES'])
+			);
 
-				$sql_modes = [
-					implode(',', $mode_flags),
-					implode(',', [...$mode_flags, 'NO_BACKSLASH_ESCAPES'])
-				];
+			$sql_modes = [
+				implode(',', $mode_flags),
+				implode(',', [...$mode_flags, 'NO_BACKSLASH_ESCAPES'])
+			];
 
-				$task = new GenerateModelFromDBTask();
+			$task = new GenerateModelFromDBTask();
 
-				$db_name = new ReflectionProperty(
-					$task,
-					'db_name'
-				);
+			$db_name = new ReflectionProperty($task, 'db_name');
 
-				$db_name->setValue(
-					$task,
-					self::DATABASE
-				);
+			$db_name->setValue($task, self::DATABASE);
 
-				$get_tables = new ReflectionMethod(
-					$task,
-					'getTables'
-				);
+			$get_tables = new ReflectionMethod($task, 'getTables');
 
-				$get_columns = new ReflectionMethod(
-					$task,
-					'getColumns'
-				);
+			$get_columns = new ReflectionMethod($task, 'getColumns');
 
-				$get_pk = new ReflectionMethod(
-					$task,
-					'getPK'
-				);
+			$get_pk = new ReflectionMethod($task, 'getPK');
 
-				$get_refs = new ReflectionMethod(
-					$task,
-					'getRefs'
-				);
+			$get_refs = new ReflectionMethod($task, 'getRefs');
 
-				$set_mode = $pdo->prepare(
-					'SET SESSION sql_mode = :sql_mode'
-				);
+			$set_mode = $pdo->prepare('SET SESSION sql_mode = :sql_mode');
 
-				$definition = null;
+			$definition = null;
 
-				/*
+			/*
 			 * Verify metadata recovery under both SQL modes and
 			 * independently of the connection result character set.
 			 */
-				try {
-					foreach ($sql_modes as $sql_mode) {
-						self::assertTrue(
-							$set_mode->execute([
-								'sql_mode' => $sql_mode
-							])
+			try {
+				foreach ($sql_modes as $sql_mode) {
+					self::assertTrue(
+						$set_mode->execute([
+							'sql_mode' => $sql_mode
+						])
+					);
+
+					foreach (['utf8mb4', 'latin1'] as $results_charset) {
+						self::assertNotFalse(
+							$pdo->exec('SET SESSION character_set_results = ' . $results_charset)
 						);
 
-						foreach (
-							['utf8mb4', 'latin1'] as $results_charset
-						) {
-							self::assertNotFalse(
-								$pdo->exec(
-									'SET SESSION character_set_results = ' .
-										$results_charset
-								)
-							);
+						self::assertSame(
+							$results_charset,
+							$pdo->query('SELECT @@SESSION.character_set_results')->fetchColumn()
+						);
 
-							self::assertSame(
-								$results_charset,
-								$pdo->query(
-									'SELECT @@SESSION.character_set_results'
-								)->fetchColumn()
-							);
+						$tables = $get_tables->invoke($task);
 
-							$tables = $get_tables->invoke($task);
+						self::assertIsArray($tables);
+						self::assertCount(9, $tables);
 
-							self::assertIsArray($tables);
-							self::assertCount(9, $tables);
+						$tables_by_name = array_column($tables, null, 'table_name');
 
-							$tables_by_name = array_column(
-								$tables,
-								null,
-								'table_name'
-							);
+						self::assertArrayHasKey($table_name, $tables_by_name);
 
-							self::assertArrayHasKey(
-								$table_name,
-								$tables_by_name
-							);
+						$table = $tables_by_name[$table_name];
 
-							$table = $tables_by_name[$table_name];
+						self::assertSame($table_name, $table['table_name']);
 
-							self::assertSame(
-								$table_name,
-								$table['table_name']
-							);
+						self::assertSame(
+							self::SCHEMA_METADATA_COMMENT,
+							$table['table_comment'],
+							"Table comment changed under {$results_charset} " . "and SQL mode '{$sql_mode}'."
+						);
 
-							self::assertSame(
-								self::SCHEMA_METADATA_COMMENT,
-								$table['table_comment'],
-								"Table comment changed under {$results_charset} " .
-									"and SQL mode '{$sql_mode}'."
-							);
+						$columns = $get_columns->invoke($task, $table_name);
 
-							$columns = $get_columns->invoke(
-								$task,
-								$table_name
-							);
+						self::assertIsArray($columns);
+						self::assertCount(5, $columns);
 
-							self::assertIsArray($columns);
-							self::assertCount(5, $columns);
+						self::assertSame(
+							self::SCHEMA_METADATA_COLUMN_COMMENTS,
+							array_column($columns, 'comment', 'name')
+						);
 
-							self::assertSame(
-								self::SCHEMA_METADATA_COLUMN_COMMENTS,
-								array_column(
-									$columns,
-									'comment',
-									'name'
-								)
-							);
+						$model = $get_pk->invoke($task, [
+							'name' => $table_name,
+							'comment' => $table['table_comment'],
+							'fields' => $columns
+						]);
 
-							$model = $get_pk->invoke($task, [
-								'name' => $table_name,
-								'comment' => $table['table_comment'],
-								'fields' => $columns
-							]);
+						self::assertIsArray($model);
 
-							self::assertIsArray($model);
+						$models = $get_refs->invoke($task, [$model]);
 
-							$models = $get_refs->invoke(
-								$task,
-								[$model]
-							);
+						self::assertIsArray($models);
+						self::assertCount(1, $models);
 
-							self::assertIsArray($models);
-							self::assertCount(1, $models);
-
-							if ($definition === null) {
-								$definition = $models[0];
-							} else {
-								self::assertSame(
-									$definition,
-									$models[0]
-								);
-							}
+						if ($definition === null) {
+							$definition = $models[0];
+						} else {
+							self::assertSame($definition, $models[0]);
 						}
 					}
-				} finally {
-					try {
-						self::assertTrue(
-							$set_mode->execute([
-								'sql_mode' => $original_sql_mode
-							])
-						);
-					} finally {
-						self::assertNotFalse(
-							$pdo->exec(
-								'SET SESSION character_set_results = utf8mb4'
-							)
-						);
-					}
 				}
+			} finally {
+				try {
+					self::assertTrue(
+						$set_mode->execute([
+							'sql_mode' => $original_sql_mode
+						])
+					);
+				} finally {
+					self::assertNotFalse($pdo->exec('SET SESSION character_set_results = utf8mb4'));
+				}
+			}
 
-				self::assertIsArray($definition);
+			self::assertIsArray($definition);
 
-				/*
+			/*
 			 * Generate the PHP model using the actual database
 			 * generator and the introspected metadata.
 			 */
-				$config = $GLOBALS['core']->config;
+			$config = $GLOBALS['core']->config;
 
-				self::assertInstanceOf(
-					OConfig::class,
-					$config
-				);
+			self::assertInstanceOf(OConfig::class, $config);
 
-				$config->setDir(
-					'ofw_template',
-					dirname(__DIR__, 3) . '/src/Assets/template/'
-				);
+			$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
 
-				$translate = new OTranslate();
+			$translate = new OTranslate();
 
-				$translate->setTranslation(
-					'TASK_GENERATE_MODEL_FROM_OK',
-					'Generated %s in %s'
-				);
+			$translate->setTranslation('TASK_GENERATE_MODEL_FROM_OK', 'Generated %s in %s');
 
-				$GLOBALS['core']->translate = $translate;
+			$GLOBALS['core']->translate = $translate;
 
-				$model_path = $config->getDir('app_model');
+			$model_path = $config->getDir('app_model');
 
-				if (
-					!is_dir($model_path) &&
-					!mkdir($model_path, 0755, true)
-				) {
-					throw new RuntimeException(
-						'Could not create temporary model directory.'
-					);
+			if (!is_dir($model_path) && !mkdir($model_path, 0755, true)) {
+				throw new RuntimeException('Could not create temporary model directory.');
+			}
+
+			$generate_table = new ReflectionMethod($task, 'generateTable');
+
+			$buffer_level = ob_get_level();
+
+			self::assertTrue(ob_start());
+
+			try {
+				$generate_table->invoke($task, $definition);
+			} finally {
+				while (ob_get_level() > $buffer_level) {
+					ob_end_clean();
 				}
+			}
 
-				$generate_table = new ReflectionMethod(
-					$task,
-					'generateTable'
-				);
+			$short_class_name = 'OrmContractSchemaRecords';
 
-				$buffer_level = ob_get_level();
+			$path = $model_path . $short_class_name . '.php';
 
-				self::assertTrue(ob_start());
+			self::assertFileExists($path);
 
-				try {
-					$generate_table->invoke(
-						$task,
-						$definition
-					);
-				} finally {
-					while (ob_get_level() > $buffer_level) {
-						ob_end_clean();
-					}
-				}
+			$source = file_get_contents($path);
 
-				$short_class_name = 'OrmContractSchemaRecords';
+			self::assertIsString($source);
 
-				$path = $model_path . $short_class_name . '.php';
+			self::assertStringContainsString('#[OTable(', $source);
 
-				self::assertFileExists($path);
+			self::assertStringContainsString("name: '{$table_name}'", $source);
 
-				$source = file_get_contents($path);
+			self::assertStringContainsString('{{fields}}', $source);
 
-				self::assertIsString($source);
+			self::assertStringContainsString('{{table_attribute}}', $source);
 
-				self::assertStringContainsString(
-					'#[OTable(',
-					$source
-				);
+			$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
 
-				self::assertStringContainsString(
-					"name: '{$table_name}'",
-					$source
-				);
+			if (!class_exists($class_name, false)) {
+				require_once $path;
+			}
 
-				self::assertStringContainsString(
-					'{{fields}}',
-					$source
-				);
+			$prototype = new $class_name();
 
-				self::assertStringContainsString(
-					'{{table_attribute}}',
-					$source
-				);
+			self::assertInstanceOf(OModel::class, $prototype);
 
-				$class_name =
-					'Osumi\\OsumiFramework\\App\\Model\\' .
-					$short_class_name;
-
-				if (!class_exists($class_name, false)) {
-					require_once $path;
-				}
-
-				$prototype = new $class_name();
-
-				self::assertInstanceOf(
-					OModel::class,
-					$prototype
-				);
-
-				/*
+			/*
 			 * Verify that loading the generated PHP model
 			 * preserves the native schema metadata.
 			 */
-				$schema = $prototype->getModel();
+			$schema = $prototype->getModel();
 
-				self::assertSame(
-					$table_name,
-					$schema['table_name']
-				);
+			self::assertSame($table_name, $schema['table_name']);
 
-				self::assertSame(
-					self::SCHEMA_METADATA_COMMENT,
-					$schema['table_comment']
-				);
+			self::assertSame(self::SCHEMA_METADATA_COMMENT, $schema['table_comment']);
 
-				self::assertSame(
-					self::SCHEMA_METADATA_COLUMN_COMMENTS,
-					array_column(
-						$schema['fields'],
-						'comment',
-						'name'
-					)
-				);
+			self::assertSame(
+				self::SCHEMA_METADATA_COLUMN_COMMENTS,
+				array_column($schema['fields'], 'comment', 'name')
+			);
 
-				self::assertSame(
-					['id'],
-					$schema['primary_key']
-				);
+			self::assertSame(['id'], $schema['primary_key']);
 
-				self::assertTrue(
-					$schema['fields']['id']['auto_increment']
-				);
+			self::assertTrue($schema['fields']['id']['auto_increment']);
 
-				self::assertSame(
-					3,
-					$schema['fields']['created_at']['timestamp_precision']
-				);
+			self::assertSame(3, $schema['fields']['created_at']['timestamp_precision']);
 
-				self::assertSame(
-					6,
-					$schema['fields']['updated_at']['timestamp_precision']
-				);
+			self::assertSame(6, $schema['fields']['updated_at']['timestamp_precision']);
 
-				/*
+			/*
 			 * Verify the complete generated CREATE TABLE statement.
 			 * The actual replay belongs to the administrative
 			 * validation phase and is never executed by PHPUnit.
 			 */
-				$expected_sql =
-					"CREATE TABLE `orm_contract_schema__Records` (\n" .
-					"  `id` INT NOT NULL COMMENT '0' AUTO_INCREMENT,\n" .
-					"  `label` VARCHAR(64) COLLATE utf8mb4_unicode_ci NOT NULL " .
-					"COMMENT 'O''Brien — Euskara 雪 {{table_attribute}}',\n" .
-					"  `created_at` DATETIME(3) COMMENT 'Creation timestamp',\n" .
-					"  `updated_at` DATETIME(6) COMMENT 'Update timestamp',\n" .
-					"  `deleted_at` DATETIME(3),\n" .
-					"  PRIMARY KEY (`id`)\n" .
-					") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 " .
-					"COLLATE=utf8mb4_unicode_ci " .
-					"COMMENT='Iñigo''s table — 雪 {{fields}} ?';";
+			$expected_sql =
+				"CREATE TABLE `orm_contract_schema__Records` (\n" .
+				"  `id` INT NOT NULL COMMENT '0' AUTO_INCREMENT,\n" .
+				'  `label` VARCHAR(64) COLLATE utf8mb4_unicode_ci NOT NULL ' .
+				"COMMENT 'O''Brien — Euskara 雪 {{table_attribute}}',\n" .
+				"  `created_at` DATETIME(3) COMMENT 'Creation timestamp',\n" .
+				"  `updated_at` DATETIME(6) COMMENT 'Update timestamp',\n" .
+				"  `deleted_at` DATETIME(3),\n" .
+				"  PRIMARY KEY (`id`)\n" .
+				') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
+				'COLLATE=utf8mb4_unicode_ci ' .
+				"COMMENT='Iñigo''s table — 雪 {{fields}} ?';";
 
-				self::assertSame(
-					$expected_sql,
-					$prototype->toSQL()
-				);
+			self::assertSame($expected_sql, $prototype->toSQL());
 
-				/*
+			/*
 			 * Prove that ordinary ORM operations use the original
 			 * physical table name instead of the inferred class name.
 			 */
-				$model = $class_name::create([
-					'label' => 'Answer 42'
-				]);
+			$model = $class_name::create([
+				'label' => 'Answer 42'
+			]);
 
-				self::assertTrue($model->save());
+			self::assertTrue($model->save());
 
-				self::assertIsInt($model->id);
-				self::assertGreaterThan(0, $model->id);
+			self::assertIsInt($model->id);
+			self::assertGreaterThan(0, $model->id);
 
-				$id = $model->id;
+			$id = $model->id;
 
-				$read = $pdo->prepare(
-					'SELECT label FROM `orm_contract_schema__Records` ' .
-						'WHERE id = :id'
-				);
+			$read = $pdo->prepare('SELECT label FROM `orm_contract_schema__Records` ' . 'WHERE id = :id');
 
-				self::assertTrue(
-					$read->execute(['id' => $id])
-				);
+			self::assertTrue($read->execute(['id' => $id]));
 
-				self::assertSame(
-					'Answer 42',
-					$read->fetchColumn()
-				);
+			self::assertSame('Answer 42', $read->fetchColumn());
 
-				$fresh = $class_name::findOneFresh([
-					'id' => $id
-				]);
+			$fresh = $class_name::findOneFresh([
+				'id' => $id
+			]);
 
-				self::assertInstanceOf(
-					$class_name,
-					$fresh
-				);
+			self::assertInstanceOf($class_name, $fresh);
 
-				self::assertSame(
-					'Answer 42',
-					$fresh->label
-				);
+			self::assertSame('Answer 42', $fresh->label);
 
-				$fresh->label = 'Life, the Universe and Everything';
+			$fresh->label = 'Life, the Universe and Everything';
 
-				self::assertTrue($fresh->save());
+			self::assertTrue($fresh->save());
 
-				self::assertTrue(
-					$read->execute(['id' => $id])
-				);
+			self::assertTrue($read->execute(['id' => $id]));
 
-				self::assertSame(
-					'Life, the Universe and Everything',
-					$read->fetchColumn()
-				);
+			self::assertSame('Life, the Universe and Everything', $read->fetchColumn());
 
-				self::assertTrue($pdo->inTransaction());
-			}
-		);
+			self::assertTrue($pdo->inTransaction());
+		});
 	}
 }
