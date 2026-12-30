@@ -195,6 +195,8 @@ class GenerateModelFromTask extends OTask {
 		}
 
 		OBuild::validateDatabaseManagedFieldDefinition($field);
+		OBuild::validateCollationFieldDefinition($field);
+
 		$allowed_keys = match ($field['decorator']) {
 			'OPK' => [
 				'name',
@@ -207,7 +209,8 @@ class GenerateModelFromTask extends OTask {
 				'nullable',
 				'default',
 				'max',
-				'unsigned'
+				'unsigned',
+				'collation'
 			],
 			'OField' => [
 				'name',
@@ -225,7 +228,8 @@ class GenerateModelFromTask extends OTask {
 				'timestamp_precision',
 				'unsigned',
 				'database_managed',
-				'generated'
+				'generated',
+				'collation'
 			],
 			'OCreatedAt', 'OUpdatedAt', 'ODeletedAt' => [
 				'name',
@@ -680,7 +684,8 @@ class GenerateModelFromTask extends OTask {
 	 *     name: string,
 	 *     table?: array{
 	 *         name?: string|null,
-	 *         comment?: string
+	 *         comment?: string,
+	 *         collation?: string|null
 	 *     },
 	 *     fields: list<array{
 	 *         name: string,
@@ -694,6 +699,7 @@ class GenerateModelFromTask extends OTask {
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
 	 *         comment?: string,
+	 *         collation?: string|null,
 	 *         precision?: int,
 	 *         scale?: int,
 	 *         timestamp_precision?: int|null,

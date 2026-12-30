@@ -378,7 +378,7 @@ final class GenerateModelFromTableMetadataTest extends TestCase {
 			'null metadata' => [null, 'must be an array'],
 			'string metadata' => ['customers', 'must be an array'],
 			'list metadata' => [['customers'], 'unsupported property'],
-			'unknown property' => [['collation' => 'utf8mb4_bin'], 'unsupported property'],
+			'unknown property' => [['charset' => 'utf8mb4'], 'unsupported property'],
 			'empty name' => [['name' => ''], 'must be a valid identifier or null'],
 			'integer name' => [['name' => 42], 'must be a valid identifier or null'],
 			'unsafe identifier' => [['name' => 'table`name'], 'must be a valid identifier or null'],

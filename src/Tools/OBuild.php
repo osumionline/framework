@@ -15,6 +15,7 @@ use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OFloatType;
 use Osumi\OsumiFramework\ORM\OTextType;
 use Osumi\OsumiFramework\ORM\OJsonType;
+use Osumi\OsumiFramework\ORM\OSqlCollation;
 
 /**
  * OBuild - Utility class with tools to build framework components
@@ -924,7 +925,8 @@ class OBuild {
 			'timestamp_precision',
 			'unsigned',
 			'database_managed',
-			'generated'
+			'generated',
+			'collation'
 		];
 
 		foreach (array_keys($field) as $key) {
@@ -981,6 +983,71 @@ class OBuild {
 	}
 
 	/**
+	 * Validate optional column collation metadata before model generation.
+	 *
+	 * @param array<string, mixed> $field Field definition.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the collation metadata is invalid.
+	 */
+	public static function validateCollationFieldDefinition(array $field): void {
+		if (!array_key_exists('collation', $field)) {
+			return;
+		}
+
+		$field_name = $field['name'] ?? null;
+
+		if (!is_string($field_name) || preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field_name) !== 1) {
+			throw new \InvalidArgumentException(
+				'Every field with collation metadata must contain a valid "name".'
+			);
+		}
+
+		$decorator = $field['decorator'] ?? null;
+
+		if (!in_array($decorator, ['OField', 'OPK'], true)) {
+			throw new \InvalidArgumentException(
+				"Collation metadata on field '{$field_name}' requires the OField or OPK decorator."
+			);
+		}
+
+		$collation = $field['collation'];
+
+		if ($collation === null) {
+			return;
+		}
+
+		if (!is_string($collation)) {
+			throw new \InvalidArgumentException(
+				"Field '{$field_name}' property 'collation' must be a string or null."
+			);
+		}
+
+		OSqlCollation::assertValid($collation);
+
+		$field_type = $field['type'] ?? null;
+
+		if (
+			$field_type === null &&
+			$decorator === 'OField' &&
+			($field['attribute_type'] ?? null) === 'string'
+		) {
+			$field_type = 'OField::VARCHAR';
+		}
+
+		if (
+			!is_string($field_type) ||
+			!str_starts_with($field_type, 'OField::') ||
+			!OSqlCollation::supportsFieldType(substr($field_type, strlen('OField::')))
+		) {
+			throw new \InvalidArgumentException(
+				"Collation metadata on field '{$field_name}' requires a supported textual ORM type."
+			);
+		}
+	}
+
+	/**
 	 * Validate optional model table metadata.
 	 *
 	 * The metadata describes the arguments supported by OTable.
@@ -999,7 +1066,7 @@ class OBuild {
 		}
 
 		foreach (array_keys($table) as $key) {
-			if (!is_string($key) || !in_array($key, ['name', 'comment'], true)) {
+			if (!is_string($key) || !in_array($key, ['name', 'comment', 'collation'], true)) {
 				throw new \InvalidArgumentException(
 					"Model table metadata contains unsupported property '{$key}'."
 				);
@@ -1019,6 +1086,18 @@ class OBuild {
 
 		if (array_key_exists('comment', $table) && !is_string($table['comment'])) {
 			throw new \InvalidArgumentException("Model table property 'comment' must be a string.");
+		}
+
+		if (array_key_exists('collation', $table)) {
+			$collation = $table['collation'];
+
+			if ($collation !== null && !is_string($collation)) {
+				throw new \InvalidArgumentException(
+					"Model table property 'collation' must be a string or null."
+				);
+			}
+
+			OSqlCollation::assertValid($collation);
 		}
 	}
 
@@ -1064,7 +1143,8 @@ class OBuild {
 	 *     table_name: string,
 	 *     table?: array{
 	 *         name?: string|null,
-	 *         comment?: string
+	 *         comment?: string,
+	 *         collation?: string|null
 	 *     },
 	 *     class_file: string,
 	 *     fields: list<array{
@@ -1079,6 +1159,7 @@ class OBuild {
 	 *         default?: string|int|float|bool|null,
 	 *         max?: int,
 	 *         comment?: string,
+	 *         collation?: string|null,
 	 *         precision?: int,
 	 *         scale?: int,
 	 *         timestamp_precision?: int|null,
@@ -1120,6 +1201,7 @@ class OBuild {
 		// Add fields and check validations
 		foreach ($values['fields'] as $field) {
 			self::validateDatabaseManagedFieldDefinition($field);
+			self::validateCollationFieldDefinition($field);
 			self::validateTextFieldDefinition($field);
 			self::validateJsonFieldDefinition($field);
 
@@ -1280,6 +1362,10 @@ class OBuild {
 
 		if (($table['comment'] ?? '') !== '') {
 			$table_properties[] = 'comment: ' . self::quoteModelComment($table['comment']);
+		}
+
+		if (isset($table['collation'])) {
+			$table_properties[] = 'collation: ' . var_export($table['collation'], true);
 		}
 
 		$table_import = '';
