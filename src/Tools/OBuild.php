@@ -981,10 +981,100 @@ class OBuild {
 	}
 
 	/**
+	 * Validate optional model table metadata.
+	 *
+	 * The metadata describes the arguments supported by OTable.
+	 * SQL comment serialization restrictions are deliberately not
+	 * applied when generating PHP model classes.
+	 *
+	 * @param mixed $table Table metadata definition.
+	 *
+	 * @return void
+	 *
+	 * @throws \InvalidArgumentException If the metadata is invalid.
+	 */
+	public static function validateTableMetadata(mixed $table): void {
+		if (!is_array($table)) {
+			throw new \InvalidArgumentException(
+				'Model table metadata must be an array.'
+			);
+		}
+
+		foreach (array_keys($table) as $key) {
+			if (!is_string($key) || !in_array($key, ['name', 'comment'], true)) {
+				throw new \InvalidArgumentException(
+					"Model table metadata contains unsupported property '{$key}'."
+				);
+			}
+		}
+
+		if (
+			array_key_exists('name', $table) &&
+			$table['name'] !== null &&
+			(
+				!is_string($table['name']) ||
+				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $table['name']) !== 1
+			)
+		) {
+			throw new \InvalidArgumentException(
+				"Model table property 'name' must be a valid identifier or null."
+			);
+		}
+
+		if (
+			array_key_exists('comment', $table) &&
+			!is_string($table['comment'])
+		) {
+			throw new \InvalidArgumentException(
+				"Model table property 'comment' must be a string."
+			);
+		}
+	}
+
+	/**
+	 * Quote a comment for use in a generated PHP attribute.
+	 *
+	 * Preserve its original bytes independently of source file
+	 * line endings and prevent PHP string interpolation.
+	 *
+	 * @param string $comment Original comment.
+	 *
+	 * @return string PHP string literal.
+	 */
+	private static function quoteModelComment(string $comment): string {
+		$replacements = [
+			'\\' => '\\\\',
+			'"' => '\\"',
+			'$' => '\\$',
+			"\r" => '\\r',
+			"\n" => '\\n',
+			"\t" => '\\t',
+			"\x7F" => '\\x7F'
+		];
+
+		for ($byte = 0; $byte < 32; $byte++) {
+			$replacements[chr($byte)] ??= sprintf('\\x%02X', $byte);
+		}
+
+		// Preserve non-UTF-8 metadata without inserting invalid source bytes.
+		if (preg_match('//u', $comment) !== 1) {
+			for ($byte = 128; $byte <= 255; $byte++) {
+				$replacements[chr($byte)] = sprintf('\\x%02X', $byte);
+			}
+		}
+
+		return '"' . strtr($comment, $replacements) . '"';
+	}
+
+	/**
 	 * Create a model class.
 	 *
 	 * @param array{
 	 *     table_name: string,
+	 *     table?: array{
+	 *         name?: string|null,
+	 *         comment?: string
+	 *     },
 	 *     class_file: string,
 	 *     fields: list<array{
 	 *         name: string,
@@ -1024,6 +1114,12 @@ class OBuild {
 			return 'error-exists';
 		}
 
+		if (array_key_exists('table', $values)) {
+			self::validateTableMetadata($values['table']);
+		}
+
+		$table = $values['table'] ?? [];
+
 		// Validations
 		$has_pk = false;
 		$has_created_at = false;
@@ -1035,6 +1131,15 @@ class OBuild {
 			self::validateDatabaseManagedFieldDefinition($field);
 			self::validateTextFieldDefinition($field);
 			self::validateJsonFieldDefinition($field);
+
+			if (
+				array_key_exists('comment', $field) &&
+				!is_string($field['comment'])
+			) {
+				throw new \InvalidArgumentException(
+					"Field '{$field['name']}' property 'comment' must be a string."
+				);
+			}
 
 			if (
 				in_array(
@@ -1078,7 +1183,7 @@ class OBuild {
 					'OField::MEDIUMINT',
 					'OField::INT',
 					'OField::NUMBER'
-						=> 'int',
+					=> 'int',
 
 					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
@@ -1091,7 +1196,7 @@ class OBuild {
 					'OField::TEXT',
 					'OField::DATE',
 					'OField::DATETIME'
-						=> 'string',
+					=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -1108,7 +1213,9 @@ class OBuild {
 					} elseif (is_bool($value)) {
 						$field_value = $value ? 'true' : 'false';
 					} elseif (is_string($value)) {
-						if (
+						if ($key === 'comment') {
+							$field_value = self::quoteModelComment($value);
+						} elseif (
 							$key === 'default' &&
 							($field['type'] ?? null) === 'OField::DATETIME' &&
 							$value === OField::CURRENT_TIMESTAMP
@@ -1176,11 +1283,67 @@ class OBuild {
 			}
 		}
 
-		$template_path = $core->config->getDir('ofw_template') . 'generateModelFrom/modelTemplate.tpl';
-		$str_component = OTools::getTemplate($template_path, '', [
+		// Generate optional table metadata
+		$table_properties = [];
+
+		if (isset($table['name'])) {
+			$table_properties[] = 'name: ' . var_export($table['name'], true);
+		}
+
+		if (($table['comment'] ?? '') !== '') {
+			$table_properties[] =
+				'comment: ' . self::quoteModelComment($table['comment']);
+		}
+
+		$table_import = '';
+		$table_attribute = '';
+
+		if ($table_properties !== []) {
+			$table_import = "use Osumi\\OsumiFramework\\ORM\\OTable;\n";
+
+			$table_attribute =
+				"#[OTable(\n\t" .
+				implode(",\n\t", $table_properties) .
+				"\n)]\n";
+		}
+
+		$template_path =
+			$core->config->getDir('ofw_template') . 'generateModelFrom/modelTemplate.tpl';
+
+		$template = OTools::getTemplate($template_path, '', []);
+
+		if (
+			$table_attribute !== '' &&
+			(
+				stripos($template, '{{table_import}}') === false ||
+				stripos($template, '{{table_attribute}}') === false
+			)
+		) {
+			throw new \RuntimeException(
+				'The model template does not support table metadata.'
+			);
+		}
+
+		$replacements = [
 			'table_name' => $values['table_name'],
+			'table_import' => $table_import,
+			'table_attribute' => $table_attribute,
 			'fields' => $fields
-		]);
+		];
+
+		// Replace template placeholders in a single pass so that generated
+		// comments and field values cannot be interpreted as placeholders.
+		$str_component = preg_replace_callback(
+			'/\{\{(table_name|table_import|table_attribute|fields)\}\}/i',
+			static fn(array $matches): string =>
+			$replacements[strtolower($matches[1])],
+			$template
+		);
+
+		if ($str_component === null) {
+			throw new \RuntimeException('Could not render the model template.');
+		}
+
 		if (file_put_contents($values['class_file'], $str_component, LOCK_EX) === false) {
 			throw new \RuntimeException("Could not write model class '{$values['class_file']}'.");
 		}

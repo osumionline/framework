@@ -341,7 +341,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::MEDIUMINT',
 				'OField::INT',
 				'OField::NUMBER'
-					=> 'int',
+				=> 'int',
 
 				'OField::BIGINT' => $unsigned ? 'string' : 'int',
 
@@ -359,7 +359,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::DATE',
 				'OField::DATETIME',
 				'OField::DECIMAL'
-					=> 'string'
+				=> 'string'
 			};
 
 			if ($field['attribute_type'] !== $expected_attribute_type) {
@@ -575,7 +575,10 @@ class GenerateModelFromTask extends OTask {
 	 */
 	private function validateTable(array $table): void {
 		foreach (array_keys($table) as $key) {
-			if (!is_string($key) || !in_array($key, ['name', 'fields', 'refs'], true)) {
+			if (
+				!is_string($key) ||
+				!in_array($key, ['name', 'table', 'fields', 'refs'], true)
+			) {
 				throw new \InvalidArgumentException("Unsupported model property '{$key}'.");
 			}
 		}
@@ -586,6 +589,10 @@ class GenerateModelFromTask extends OTask {
 			!$this->isValidIdentifier($table['name'])
 		) {
 			throw new \InvalidArgumentException('Every model must contain a valid "name".');
+		}
+
+		if (array_key_exists('table', $table)) {
+			OBuild::validateTableMetadata($table['table']);
 		}
 
 		if (
@@ -674,6 +681,10 @@ class GenerateModelFromTask extends OTask {
 	 *
 	 * @param array{
 	 *     name: string,
+	 *     table?: array{
+	 *         name?: string|null,
+	 *         comment?: string
+	 *     },
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -707,6 +718,7 @@ class GenerateModelFromTask extends OTask {
 
 		$values = [
 			'table_name' => $table_name,
+			'table' => $table['table'] ?? [],
 			'class_file' => $this->getConfig()->getDir('app_model') . $table_name . '.php',
 			'fields' => $table['fields'],
 			'refs' => $table['refs'] ?? []

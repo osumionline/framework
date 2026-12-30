@@ -8,7 +8,7 @@ use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OCreatedAt;
 use Osumi\OsumiFramework\ORM\OUpdatedAt;
 use Osumi\OsumiFramework\ORM\ODeletedAt;
-
-class {{table_name}} extends OModel {
+{{table_import}}
+{{table_attribute}}class {{table_name}} extends OModel {
 {{fields}}
 }
