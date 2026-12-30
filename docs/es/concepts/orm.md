@@ -10,7 +10,7 @@ Osumi Framework incluye un ORM ligero que mapea clases PHP a tablas de bases de 
 
 Los modelos se almacenan en `src/Model/`. El framework infiere automáticamente el nombre de la tabla a partir del nombre de la clase mediante snake_case (por ejemplo, la clase `ProductCategory` se mapea a la tabla `product_category`).
 
-Los modelos pueden organizarse recursivamente en espacios de nombres bajo `src/Model/`. Sobrescribe `protected static function getTableName(): string` cuando la tabla física difiera de la inferida; las lecturas y escrituras del ORM usan ese nombre efectivo.
+Los modelos pueden organizarse recursivamente en espacios de nombres bajo `src/Model/`. En OFW 10 en desarrollo, utiliza preferentemente `#[OTable(name: 'physical_table')]` para declarar el nombre físico. Se mantiene la compatibilidad con `protected static function getTableName(): string`; si ambos especifican un nombre, deben coincidir exactamente. Las lecturas y escrituras del ORM usan ese nombre efectivo.
 
 ### Campos Obligatorios
 
@@ -532,6 +532,25 @@ public ?string $managed_at = null;
 - Los componentes JSON de modelo/lista generados usan el pipe `scalar` para estos campos, conservando null, booleanos, números y strings exactos sin formatear ni reinterpretar marcadores de plantilla. El formateo de los campos ordinarios no cambia.
 
 Consulta la [aceptación S03](../../validation/ofw10-s03-orm-database-managed-fields.md) para el alcance y las limitaciones.
+
+---
+
+### Metadatos de tabla, comentarios y collations (S06, OFW 10 en desarrollo)
+
+`Osumi\OsumiFramework\ORM\OTable` es un atributo de clase opcional. No se hereda de clases padre y solo puede declararse una vez por modelo. Los parámetros `name`, `comment` y `collation` son opcionales; su ausencia conserva la inferencia de nombre, un comentario vacío y el valor DDL histórico respectivamente. Por ejemplo, sobre un modelo:
+
+```php
+#[OTable(name: 'catalog_items', comment: 'Catalog items', collation: 'utf8mb4_bin')]
+```
+
+- Los nombres físicos explícitos conservan mayúsculas y guiones bajos; la sintaxis soportada admite letras ASCII o guion bajo inicial, seguidos de letras ASCII, dígitos o guiones bajos. Se mantienen los overrides de `getTableName()`; se rechazan nombres contradictorios. La introspección conserva el nombre físico original aunque difiera del nombre de clase PHP y rechaza colisiones de nombres de clases.
+- `comment` se admite en `OTable`, `OPK`, `OField` y los atributos de timestamps automáticos. Los metadatos ORM y la generación de PHP conservan los comentarios de forma independiente de la serialización DDL. `toSQL()` solo serializa el subconjunto seguro de MariaDB: UTF-8 válido, como máximo 2048 puntos de código Unicode para tablas y 1024 para columnas, sin caracteres Unicode suplementarios, barras inversas ni caracteres de control no soportados (se permiten TAB, LF y CR). Las comillas simples se duplican. Los comentarios incompatibles con el DDL se rechazan explícitamente, sin truncarlos ni modificarlos; utiliza DDL externo cuando sea necesario.
+- Las collations de tabla y columna son declaraciones anulables. En tipos textuales soportados, el DDL utiliza la collation explícita de columna, después la de tabla y finalmente `utf8mb4_unicode_ci`. El DDL de tabla utiliza `utf8mb4`. Los nombres deben ajustarse a la sintaxis de identificadores en minúsculas `utf8mb4_...` soportada; no se comprueba su disponibilidad en un servidor MariaDB concreto.
+- `OField` y `OPK` admiten collation explícita para CHAR, VARCHAR, TINYTEXT, MEDIUMTEXT y LONGTEXT canónicos y TEXT legacy (VARCHAR), respetando las restricciones de tipos existentes para claves primarias y foráneas. Los campos no textuales, los timestamps automáticos y JSON no admiten una collation de columna no nula. JSON conserva su contrato independiente de comparación binaria. No se añade normalización ni comparación en PHP; las comparaciones SQL ordinarias dependen de la base de datos.
+- Las definiciones JSON de modelos admiten `table: { "name": "...", "comment": "...", "collation": "utf8mb4_bin" }` opcional y metadatos `comment`/`collation` de los campos en los atributos correspondientes. Los generadores conservan estas declaraciones. `generateModelFromDB` recupera los nombres físicos de tabla, los comentarios de tabla y columna y las collations físicas de **columnas** soportadas; rechaza metadatos de charset/collation ausentes o incompatibles en columnas textuales. Las collations físicas de columna se declaran explícitamente incluso cuando coinciden con la de tabla, porque no se puede recuperar la herencia original. La collation de tabla **todavía no se recupera mediante introspección** en este checkpoint.
+- No se garantiza la reconstrucción general de esquemas. S03 sigue rechazando la generación DDL para campos gestionados. Las claves foráneas explícitas por nombre y compuestas, los metadatos de índices, CHECK arbitrarios y otras características de esquema quedan fuera de este checkpoint.
+
+Consulta el [checkpoint de desarrollo C1.7b.3a](../../validation/ofw10-development-checkpoint-c17b3a.md) para conocer las pruebas, el trabajo pendiente y las limitaciones.
 
 ---
 

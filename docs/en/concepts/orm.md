@@ -10,7 +10,7 @@ The Osumi Framework includes a lightweight ORM that maps PHP classes to database
 
 Models are stored in `src/Model/`. The framework automatically infers the table name from the class name using snake_case (e.g., `ProductCategory` class maps to `product_category` table).
 
-Models may be organized recursively in namespaces below `src/Model/`. Override `protected static function getTableName(): string` when the physical table differs from the inferred name; ORM reads and writes use this effective name.
+Models may be organized recursively in namespaces below `src/Model/`. In OFW 10 development, prefer `#[OTable(name: 'physical_table')]` for an explicit physical name. The existing `protected static function getTableName(): string` override remains supported; if both specify a name, they must agree exactly. ORM reads and writes use this effective name.
 
 ### Mandatory Fields
 
@@ -528,6 +528,25 @@ public ?string $managed_at = null;
 - Generated model/list JSON components use the `scalar` pipe for managed fields, preserving null, booleans, numbers and exact strings without formatting or reinterpreting template markers. Normal components retain their existing formatting rules.
 
 See the [S03 acceptance](../../validation/ofw10-s03-orm-database-managed-fields.md) for the full scope and limitations.
+
+---
+
+### Table metadata, comments and collations (S06, OFW 10 development)
+
+`Osumi\OsumiFramework\ORM\OTable` is an optional class attribute. It is not inherited by subclasses and may be declared only once per model. The attributes `name`, `comment` and `collation` are optional; omitting them retains inferred naming, an empty table comment and the historic DDL default respectively. For example, on a model:
+
+```php
+#[OTable(name: 'catalog_items', comment: 'Catalog items', collation: 'utf8mb4_bin')]
+```
+
+- Explicit physical names preserve case and underscores; the supported identifier syntax is ASCII letters/underscore followed by ASCII letters, digits or underscores. Existing `getTableName()` overrides remain valid; conflicting names fail. Introspection preserves the original physical name even when PHP class naming differs, and rejects class-name collisions.
+- `comment` is supported on `OTable`, `OPK`, `OField` and the automatic timestamp attributes. ORM metadata and PHP model generation preserve comments separately from DDL serialization. `toSQL()` only serializes the safe MariaDB subset: valid UTF-8, at most 2048 Unicode code points for table comments and 1024 for column comments; no supplementary Unicode, backslashes or unsupported control characters (TAB, LF and CR are allowed). Single quotes are doubled. Unsupported DDL comments fail explicitly rather than being truncated or changed; use external DDL where necessary.
+- Table and column collations are nullable declarations. For supported text types, DDL uses the explicit column collation, then the table collation, then `utf8mb4_unicode_ci`. Table DDL uses `utf8mb4`. Names must match the supported lowercase `utf8mb4_...` identifier syntax; this does not verify availability on a specific MariaDB server.
+- `OField` and `OPK` support an explicit collation for canonical CHAR, VARCHAR, TINYTEXT, MEDIUMTEXT and LONGTEXT and legacy TEXT (VARCHAR), subject to existing primary/foreign-key type restrictions. Non-text fields, automatic timestamp attributes and JSON do not support a non-null column collation. JSON retains its independent binary document comparison contract. No PHP normalization or comparison implementation is added; ordinary SQL comparisons follow the database.
+- JSON model definitions accept optional `table: { "name": "...", "comment": "...", "collation": "utf8mb4_bin" }` and field-level `comment`/`collation` metadata for the corresponding attributes. The generators preserve these declarations. `generateModelFromDB` now recovers physical table names, table/column comments and supported physical **column** collations; it rejects unsupported or missing character-set/collation metadata for textual columns. Physical column collations are declared explicitly in generated models, even when equal to the table default, because original inheritance cannot be recovered. The table collation is **not yet introspected** at this checkpoint.
+- This is not a general schema reconstruction contract. S03 still forbids DDL generation for managed fields. Explicit named/composite foreign keys, index metadata, arbitrary CHECK constraints and other schema features are not covered by this checkpoint.
+
+See the [C1.7b.3a development checkpoint](../../validation/ofw10-development-checkpoint-c17b3a.md) for evidence, remaining work and limitations.
 
 ---
 
