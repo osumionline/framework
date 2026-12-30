@@ -63,13 +63,8 @@ class GenerateModelFromDBTask extends OTask {
 		$class_names = [];
 
 		while ($res = $db->next()) {
-			if (
-				!is_string($res['table_name'] ?? null) ||
-				!is_string($res['table_comment'] ?? null)
-			) {
-				throw new \RuntimeException(
-					'Invalid database table metadata.'
-				);
+			if (!is_string($res['table_name'] ?? null) || !is_string($res['table_comment'] ?? null)) {
+				throw new \RuntimeException('Invalid database table metadata.');
 			}
 
 			$table_name = $res['table_name'];
@@ -82,21 +77,15 @@ class GenerateModelFromDBTask extends OTask {
 				]);
 			} catch (\InvalidArgumentException $exception) {
 				throw new \RuntimeException(
-					"Table '{$table_name}' cannot be represented by the ORM: " .
-						$exception->getMessage(),
+					"Table '{$table_name}' cannot be represented by the ORM: " . $exception->getMessage(),
 					0,
 					$exception
 				);
 			}
 
-			$class_name = OTools::underscoresToCamelCase(
-				$table_name,
-				true
-			);
+			$class_name = OTools::underscoresToCamelCase($table_name, true);
 
-			if (
-				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $class_name) !== 1
-			) {
+			if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $class_name) !== 1) {
 				throw new \RuntimeException(
 					"Table '{$table_name}' cannot produce a valid PHP class identifier."
 				);
@@ -107,7 +96,7 @@ class GenerateModelFromDBTask extends OTask {
 			if (isset($class_names[$class_key])) {
 				throw new \RuntimeException(
 					"Tables '{$class_names[$class_key]}' and '{$table_name}' " .
-						"produce conflicting PHP model class names."
+						'produce conflicting PHP model class names.'
 				);
 			}
 
@@ -294,8 +283,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -1472,7 +1461,6 @@ class GenerateModelFromDBTask extends OTask {
 			)
 			AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
 		ORDER BY kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION";
-
 
 		$db = new ODB();
 		$db->query($sql, [
