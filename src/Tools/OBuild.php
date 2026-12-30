@@ -995,9 +995,7 @@ class OBuild {
 	 */
 	public static function validateTableMetadata(mixed $table): void {
 		if (!is_array($table)) {
-			throw new \InvalidArgumentException(
-				'Model table metadata must be an array.'
-			);
+			throw new \InvalidArgumentException('Model table metadata must be an array.');
 		}
 
 		foreach (array_keys($table) as $key) {
@@ -1011,23 +1009,16 @@ class OBuild {
 		if (
 			array_key_exists('name', $table) &&
 			$table['name'] !== null &&
-			(
-				!is_string($table['name']) ||
-				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $table['name']) !== 1
-			)
+			(!is_string($table['name']) ||
+				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $table['name']) !== 1)
 		) {
 			throw new \InvalidArgumentException(
 				"Model table property 'name' must be a valid identifier or null."
 			);
 		}
 
-		if (
-			array_key_exists('comment', $table) &&
-			!is_string($table['comment'])
-		) {
-			throw new \InvalidArgumentException(
-				"Model table property 'comment' must be a string."
-			);
+		if (array_key_exists('comment', $table) && !is_string($table['comment'])) {
+			throw new \InvalidArgumentException("Model table property 'comment' must be a string.");
 		}
 	}
 
@@ -1132,10 +1123,7 @@ class OBuild {
 			self::validateTextFieldDefinition($field);
 			self::validateJsonFieldDefinition($field);
 
-			if (
-				array_key_exists('comment', $field) &&
-				!is_string($field['comment'])
-			) {
+			if (array_key_exists('comment', $field) && !is_string($field['comment'])) {
 				throw new \InvalidArgumentException(
 					"Field '{$field['name']}' property 'comment' must be a string."
 				);
@@ -1183,7 +1171,7 @@ class OBuild {
 					'OField::MEDIUMINT',
 					'OField::INT',
 					'OField::NUMBER'
-					=> 'int',
+						=> 'int',
 
 					'OField::BIGINT' => $field['unsigned'] ?? false ? 'string' : 'int',
 
@@ -1196,7 +1184,7 @@ class OBuild {
 					'OField::TEXT',
 					'OField::DATE',
 					'OField::DATETIME'
-					=> 'string',
+						=> 'string',
 
 					default => throw new \InvalidArgumentException(
 						"Unsupported primary key field type '{$field_type}'."
@@ -1291,8 +1279,7 @@ class OBuild {
 		}
 
 		if (($table['comment'] ?? '') !== '') {
-			$table_properties[] =
-				'comment: ' . self::quoteModelComment($table['comment']);
+			$table_properties[] = 'comment: ' . self::quoteModelComment($table['comment']);
 		}
 
 		$table_import = '';
@@ -1301,27 +1288,19 @@ class OBuild {
 		if ($table_properties !== []) {
 			$table_import = "use Osumi\\OsumiFramework\\ORM\\OTable;\n";
 
-			$table_attribute =
-				"#[OTable(\n\t" .
-				implode(",\n\t", $table_properties) .
-				"\n)]\n";
+			$table_attribute = "#[OTable(\n\t" . implode(",\n\t", $table_properties) . "\n)]\n";
 		}
 
-		$template_path =
-			$core->config->getDir('ofw_template') . 'generateModelFrom/modelTemplate.tpl';
+		$template_path = $core->config->getDir('ofw_template') . 'generateModelFrom/modelTemplate.tpl';
 
 		$template = OTools::getTemplate($template_path, '', []);
 
 		if (
 			$table_attribute !== '' &&
-			(
-				stripos($template, '{{table_import}}') === false ||
-				stripos($template, '{{table_attribute}}') === false
-			)
+			(stripos($template, '{{table_import}}') === false ||
+				stripos($template, '{{table_attribute}}') === false)
 		) {
-			throw new \RuntimeException(
-				'The model template does not support table metadata.'
-			);
+			throw new \RuntimeException('The model template does not support table metadata.');
 		}
 
 		$replacements = [
@@ -1335,8 +1314,7 @@ class OBuild {
 		// comments and field values cannot be interpreted as placeholders.
 		$str_component = preg_replace_callback(
 			'/\{\{(table_name|table_import|table_attribute|fields)\}\}/i',
-			static fn(array $matches): string =>
-			$replacements[strtolower($matches[1])],
+			static fn(array $matches): string => $replacements[strtolower($matches[1])],
 			$template
 		);
 

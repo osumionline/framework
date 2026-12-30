@@ -341,7 +341,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::MEDIUMINT',
 				'OField::INT',
 				'OField::NUMBER'
-				=> 'int',
+					=> 'int',
 
 				'OField::BIGINT' => $unsigned ? 'string' : 'int',
 
@@ -359,7 +359,7 @@ class GenerateModelFromTask extends OTask {
 				'OField::DATE',
 				'OField::DATETIME',
 				'OField::DECIMAL'
-				=> 'string'
+					=> 'string'
 			};
 
 			if ($field['attribute_type'] !== $expected_attribute_type) {
@@ -575,10 +575,7 @@ class GenerateModelFromTask extends OTask {
 	 */
 	private function validateTable(array $table): void {
 		foreach (array_keys($table) as $key) {
-			if (
-				!is_string($key) ||
-				!in_array($key, ['name', 'table', 'fields', 'refs'], true)
-			) {
+			if (!is_string($key) || !in_array($key, ['name', 'table', 'fields', 'refs'], true)) {
 				throw new \InvalidArgumentException("Unsupported model property '{$key}'.");
 			}
 		}
