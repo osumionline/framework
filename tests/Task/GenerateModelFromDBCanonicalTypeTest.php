@@ -298,8 +298,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 
 		$key_sql_type =
 			$expected_type === OField::VARCHAR
-			? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
-			: $expected_type;
+				? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
+				: $expected_type;
 
 		$sql = $model->toSQL();
 

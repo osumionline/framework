@@ -255,20 +255,11 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		self::assertSame(4, $by_name['id']['max']);
 
-		self::assertSame(
-			'utf8mb4_bin',
-			$by_name['id']['collation']
-		);
+		self::assertSame('utf8mb4_bin', $by_name['id']['collation']);
 
-		self::assertSame(
-			'utf8mb4_general_ci',
-			$by_name['long_text']['collation']
-		);
+		self::assertSame('utf8mb4_general_ci', $by_name['long_text']['collation']);
 
-		self::assertSame(
-			'utf8mb4_unicode_ci',
-			$by_name['variable_text']['collation']
-		);
+		self::assertSame('utf8mb4_unicode_ci', $by_name['variable_text']['collation']);
 
 		foreach (
 			[
@@ -323,15 +314,9 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		self::assertSame('utf8mb4_bin', $schema['id']['collation']);
 
-		self::assertSame(
-			'utf8mb4_general_ci',
-			$schema['long_text']['collation']
-		);
+		self::assertSame('utf8mb4_general_ci', $schema['long_text']['collation']);
 
-		self::assertSame(
-			'utf8mb4_unicode_ci',
-			$schema['variable_text']['collation']
-		);
+		self::assertSame('utf8mb4_unicode_ci', $schema['variable_text']['collation']);
 
 		self::assertNull($schema['created_at']['collation']);
 
@@ -640,13 +625,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 	 */
 	public function testCharForeignKeyIsPreserved(): void {
 		$fields = $this->readColumns([
-			$this->column(
-				'parent_id',
-				'char',
-				'char(4)',
-				maximum_length: 4,
-				collation: 'utf8mb4_bin'
-			)
+			$this->column('parent_id', 'char', 'char(4)', maximum_length: 4, collation: 'utf8mb4_bin')
 		]);
 
 		$models = $this->applyReferences(
@@ -868,14 +847,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				['COLLATION_NAME' => 'latin1_swedish_ci'],
 				'Invalid utf8mb4 collation'
 			],
-			'empty collation' => [
-				['COLLATION_NAME' => ''],
-				'Invalid utf8mb4 collation'
-			],
-			'unsafe collation' => [
-				['COLLATION_NAME' => 'utf8mb4_bin;'],
-				'Invalid utf8mb4 collation'
-			],
+			'empty collation' => [['COLLATION_NAME' => ''], 'Invalid utf8mb4 collation'],
+			'unsafe collation' => [['COLLATION_NAME' => 'utf8mb4_bin;'], 'Invalid utf8mb4 collation'],
 			'collation with trailing newline' => [
 				['COLLATION_NAME' => "utf8mb4_bin\n"],
 				'Invalid utf8mb4 collation'
@@ -896,12 +869,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		string $message
 	): void {
 		$column = array_replace(
-			$this->column(
-				'value',
-				'varchar',
-				'varchar(64)',
-				maximum_length: 64
-			),
+			$this->column('value', 'varchar', 'varchar(64)', maximum_length: 64),
 			$overrides
 		);
 

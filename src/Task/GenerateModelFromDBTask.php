@@ -284,8 +284,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-			? substr($field_type, strlen('OField::'))
-			: null;
+				? substr($field_type, strlen('OField::'))
+				: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -1038,8 +1038,7 @@ class GenerateModelFromDBTask extends OTask {
 			OSqlCollation::assertValid($collation);
 		} catch (\InvalidArgumentException $exception) {
 			throw new \RuntimeException(
-				"Column '{$context}' cannot be represented by the ORM: " .
-					$exception->getMessage(),
+				"Column '{$context}' cannot be represented by the ORM: " . $exception->getMessage(),
 				0,
 				$exception
 			);
@@ -1221,11 +1220,7 @@ class GenerateModelFromDBTask extends OTask {
 			$orm_type = substr($field['type'], strlen('OField::'));
 
 			if (OSqlCollation::supportsFieldType($orm_type)) {
-				$field['collation'] = $this->readColumnCollation(
-					$table_name,
-					$field_name,
-					$res
-				);
+				$field['collation'] = $this->readColumnCollation($table_name, $field_name, $res);
 			}
 
 			if ($generated !== null) {

@@ -203,10 +203,7 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 
 		self::assertSame('OField::LONGTEXT', $fields[0]['type']);
 
-		self::assertSame(
-			'utf8mb4_bin',
-			$fields[0]['collation']
-		);
+		self::assertSame('utf8mb4_bin', $fields[0]['collation']);
 	}
 
 	/**
@@ -540,17 +537,11 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 	 * must not be silently represented as utf8mb4 LONGTEXT.
 	 */
 	public function testUnsupportedJsonCharacterSetIsRejected(): void {
-		$column = $this->column(
-			'payload',
-			charset: 'utf8mb3',
-			collation: 'utf8mb3_bin'
-		);
+		$column = $this->column('payload', charset: 'utf8mb3', collation: 'utf8mb3_bin');
 
 		$this->expectException(RuntimeException::class);
 
-		$this->expectExceptionMessage(
-			"Unsupported character set 'utf8mb3'"
-		);
+		$this->expectExceptionMessage("Unsupported character set 'utf8mb3'");
 
 		$this->readColumns([$column]);
 	}
@@ -562,16 +553,11 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 	public function testMissingPhysicalJsonMetadataIsRejected(): void {
 		$column = $this->column('payload');
 
-		unset(
-			$column['CHARACTER_SET_NAME'],
-			$column['COLLATION_NAME']
-		);
+		unset($column['CHARACTER_SET_NAME'], $column['COLLATION_NAME']);
 
 		$this->expectException(RuntimeException::class);
 
-		$this->expectExceptionMessage(
-			'Missing or invalid character set or collation metadata'
-		);
+		$this->expectExceptionMessage('Missing or invalid character set or collation metadata');
 
 		$this->readColumns([$column]);
 	}

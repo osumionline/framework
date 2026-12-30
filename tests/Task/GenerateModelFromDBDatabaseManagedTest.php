@@ -184,7 +184,7 @@ final class GenerateModelFromDBDatabaseManagedTest extends TestCase {
 					'CHARACTER_MAXIMUM_LENGTH' => 100,
 					'COLUMN_DEFAULT_HEX' => bin2hex("'?'"),
 					'CHARACTER_SET_NAME' => 'utf8mb4',
-					'COLLATION_NAME' => 'utf8mb4_general_ci',
+					'COLLATION_NAME' => 'utf8mb4_general_ci'
 				]
 			),
 			$this->generatedColumn('calculated_at', 'STORED GENERATED', [
@@ -250,15 +250,9 @@ final class GenerateModelFromDBDatabaseManagedTest extends TestCase {
 		self::assertSame(4, $by_name['virtual_amount']['scale']);
 		self::assertTrue($by_name['stored_identifier']['unsigned']);
 		self::assertSame(100, $by_name['calculated_text']['max']);
-		self::assertSame(
-			'utf8mb4_general_ci',
-			$by_name['calculated_text']['collation']
-		);
+		self::assertSame('utf8mb4_general_ci', $by_name['calculated_text']['collation']);
 
-		self::assertArrayNotHasKey(
-			'collation',
-			$by_name['calculated_json']
-		);
+		self::assertArrayNotHasKey('collation', $by_name['calculated_json']);
 		self::assertSame(6, $by_name['calculated_at']['timestamp_precision']);
 		self::assertSame('OField::JSON', $by_name['calculated_json']['type']);
 		self::assertSame(2, $by_name['quantity']['default']);
@@ -325,14 +319,9 @@ final class GenerateModelFromDBDatabaseManagedTest extends TestCase {
 
 		$schema = $model->getModel();
 
-		self::assertSame(
-			'utf8mb4_general_ci',
-			$schema['fields']['calculated_text']['collation']
-		);
+		self::assertSame('utf8mb4_general_ci', $schema['fields']['calculated_text']['collation']);
 
-		self::assertNull(
-			$schema['fields']['calculated_json']['collation']
-		);
+		self::assertNull($schema['fields']['calculated_json']['collation']);
 
 		self::assertSame($managed_fields, $schema['database_managed_fields']);
 

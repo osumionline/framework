@@ -3105,7 +3105,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -3331,10 +3331,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(128, $fields['virtual_label']['max']);
 
-			self::assertSame(
-				'utf8mb4_bin',
-				$fields['virtual_label']['collation']
-			);
+			self::assertSame('utf8mb4_bin', $fields['virtual_label']['collation']);
 
 			foreach (['managed_revision', 'managed_at'] as $name) {
 				self::assertArrayNotHasKey('database_managed', $fields[$name]);
@@ -5681,9 +5678,9 @@ final class OModelMariaDbContractTest extends TestCase {
 			];
 
 			/*
- * Recover the actual physical collations independently
- * of the ORM introspection implementation.
- */
+			 * Recover the actual physical collations independently
+			 * of the ORM introspection implementation.
+			 */
 			$physical_collations = $pdo
 				->query(
 					'SELECT COLUMN_NAME, COLLATION_NAME ' .
@@ -5695,18 +5692,12 @@ final class OModelMariaDbContractTest extends TestCase {
 				)
 				->fetchAll(PDO::FETCH_KEY_PAIR);
 
-			self::assertSame(
-				array_keys($expected_types),
-				array_keys($physical_collations)
-			);
+			self::assertSame(array_keys($expected_types), array_keys($physical_collations));
 
 			foreach ($physical_collations as $field => $collation) {
 				self::assertIsString($collation);
 
-				self::assertSame(
-					$collation,
-					$metadata[$field]['collation']
-				);
+				self::assertSame($collation, $metadata[$field]['collation']);
 			}
 
 			$expected_defaults = [
@@ -5761,15 +5752,9 @@ final class OModelMariaDbContractTest extends TestCase {
 			foreach ($expected_types as $field => $type) {
 				self::assertSame($type, $schema['fields'][$field]['type']);
 
-				self::assertSame(
-					$field === 'long_value',
-					$schema['fields'][$field]['nullable']
-				);
+				self::assertSame($field === 'long_value', $schema['fields'][$field]['nullable']);
 
-				self::assertSame(
-					$physical_collations[$field],
-					$schema['fields'][$field]['collation']
-				);
+				self::assertSame($physical_collations[$field], $schema['fields'][$field]['collation']);
 			}
 
 			foreach ($expected_defaults as $field => $default) {
@@ -6314,15 +6299,9 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			foreach ($expected_types as $field => $type) {
 				if ($type === 'OField::JSON') {
-					self::assertArrayNotHasKey(
-						'collation',
-						$metadata[$field]
-					);
+					self::assertArrayNotHasKey('collation', $metadata[$field]);
 				} else {
-					self::assertSame(
-						$expected_collations[$field],
-						$metadata[$field]['collation']
-					);
+					self::assertSame($expected_collations[$field], $metadata[$field]['collation']);
 				}
 			}
 
@@ -6524,7 +6503,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
