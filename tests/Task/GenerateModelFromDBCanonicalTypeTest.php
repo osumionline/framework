@@ -73,6 +73,11 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 		?int $numeric_precision = null,
 		?int $numeric_scale = null
 	): array {
+		$is_textual = in_array(
+			strtolower($data_type),
+			['char', 'varchar', 'text', 'tinytext', 'mediumtext', 'longtext'],
+			true
+		);
 		return [
 			'COLUMN_NAME' => $name,
 			'COLUMN_COMMENT' => '',
@@ -82,6 +87,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 			'DATA_TYPE' => $data_type,
 			'COLUMN_TYPE' => $column_type,
 			'CHARACTER_MAXIMUM_LENGTH' => $maximum_length,
+			'CHARACTER_SET_NAME' => $is_textual ? 'utf8mb4' : null,
+			'COLLATION_NAME' => $is_textual ? 'utf8mb4_unicode_ci' : null,
 			'NUMERIC_PRECISION' => $numeric_precision,
 			'NUMERIC_SCALE' => $numeric_scale,
 			'DATETIME_PRECISION' => $datetime_precision,
@@ -291,8 +298,8 @@ final class GenerateModelFromDBCanonicalTypeTest extends TestCase {
 
 		$key_sql_type =
 			$expected_type === OField::VARCHAR
-				? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
-				: $expected_type;
+			? "VARCHAR({$maximum_length}) COLLATE utf8mb4_unicode_ci"
+			: $expected_type;
 
 		$sql = $model->toSQL();
 

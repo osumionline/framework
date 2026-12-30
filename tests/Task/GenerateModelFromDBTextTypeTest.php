@@ -72,8 +72,15 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		int|string|null $maximum_length = null,
 		?string $default = null,
 		bool $nullable = true,
-		?int $datetime_precision = null
+		?int $datetime_precision = null,
+		string $collation = 'utf8mb4_unicode_ci'
 	): array {
+		$is_textual = in_array(
+			strtolower($data_type),
+			['char', 'varchar', 'text', 'tinytext', 'mediumtext', 'longtext'],
+			true
+		);
+
 		return [
 			'COLUMN_NAME' => $name,
 			'COLUMN_COMMENT' => '',
@@ -83,6 +90,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			'DATA_TYPE' => $data_type,
 			'COLUMN_TYPE' => $column_type,
 			'CHARACTER_MAXIMUM_LENGTH' => $maximum_length,
+			'CHARACTER_SET_NAME' => $is_textual ? 'utf8mb4' : null,
+			'COLLATION_NAME' => $is_textual ? $collation : null,
 			'NUMERIC_PRECISION' => null,
 			'NUMERIC_SCALE' => null,
 			'DATETIME_PRECISION' => $datetime_precision,
@@ -169,7 +178,14 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		$medium_default = str_repeat('á', 256);
 
 		$fields = $this->readColumns([
-			$this->column('id', 'CHAR', 'CHAR(4)', maximum_length: '4', nullable: false),
+			$this->column(
+				'id',
+				'CHAR',
+				'CHAR(4)',
+				maximum_length: '4',
+				nullable: false,
+				collation: 'utf8mb4_bin'
+			),
 			$this->column('fixed_text', 'char', 'char(255)', maximum_length: 255, default: "'á🚀'"),
 			$this->column(
 				'variable_text',
@@ -197,7 +213,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 				'longtext',
 				'longtext',
 				maximum_length: '4294967295',
-				default: "'O''Reilly 🚀'"
+				default: "'O''Reilly 🚀'",
+				collation: 'utf8mb4_general_ci'
 			),
 			$this->column(
 				'escaped_text',
@@ -237,6 +254,21 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		self::assertFalse($by_name['id']['incr']);
 
 		self::assertSame(4, $by_name['id']['max']);
+
+		self::assertSame(
+			'utf8mb4_bin',
+			$by_name['id']['collation']
+		);
+
+		self::assertSame(
+			'utf8mb4_general_ci',
+			$by_name['long_text']['collation']
+		);
+
+		self::assertSame(
+			'utf8mb4_unicode_ci',
+			$by_name['variable_text']['collation']
+		);
 
 		foreach (
 			[
@@ -289,6 +321,22 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		$schema = $model->getModel()['fields'];
 
+		self::assertSame('utf8mb4_bin', $schema['id']['collation']);
+
+		self::assertSame(
+			'utf8mb4_general_ci',
+			$schema['long_text']['collation']
+		);
+
+		self::assertSame(
+			'utf8mb4_unicode_ci',
+			$schema['variable_text']['collation']
+		);
+
+		self::assertNull($schema['created_at']['collation']);
+
+		self::assertNull($schema['updated_at']['collation']);
+
 		$expected_types = [
 			'id' => OField::CHAR,
 			'fixed_text' => OField::CHAR,
@@ -333,12 +381,12 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		$sql = $model->toSQL();
 
 		$expected_sql = [
-			'`id` CHAR(4) COLLATE utf8mb4_unicode_ci NOT NULL',
+			'`id` CHAR(4) COLLATE utf8mb4_bin NOT NULL',
 			'`fixed_text` CHAR(255)',
 			'`variable_text` VARCHAR(4)',
 			'`tiny_text` TINYTEXT COLLATE utf8mb4_unicode_ci',
 			'`medium_text` MEDIUMTEXT COLLATE utf8mb4_unicode_ci',
-			"`long_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'O''Reilly 🚀'",
+			"`long_text` LONGTEXT COLLATE utf8mb4_general_ci DEFAULT 'O''Reilly 🚀'",
 			"`empty_text` TINYTEXT COLLATE utf8mb4_unicode_ci DEFAULT ''",
 			"`literal_null_text` LONGTEXT COLLATE utf8mb4_unicode_ci DEFAULT 'NULL'",
 			'`legacy_sql_text` LONGTEXT',
@@ -592,7 +640,13 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 	 */
 	public function testCharForeignKeyIsPreserved(): void {
 		$fields = $this->readColumns([
-			$this->column('parent_id', 'char', 'char(4)', maximum_length: 4)
+			$this->column(
+				'parent_id',
+				'char',
+				'char(4)',
+				maximum_length: 4,
+				collation: 'utf8mb4_bin'
+			)
 		]);
 
 		$models = $this->applyReferences(
@@ -619,6 +673,8 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		self::assertSame(4, $field['max']);
 
 		self::assertSame('parent_records.id', $field['ref']);
+
+		self::assertSame('utf8mb4_bin', $field['collation']);
 	}
 
 	/**
@@ -775,5 +831,84 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 		self::assertSame('A?\\B', $fields[0]['default']);
 
 		self::assertCount(1, $this->pdo->queries);
+	}
+
+	/**
+	 * @return array<string, array{array<string, mixed>, string}>
+	 */
+	public static function invalidColumnCollationProvider(): array {
+		return [
+			'missing character set' => [
+				['CHARACTER_SET_NAME' => null],
+				'Missing or invalid character set or collation metadata'
+			],
+			'missing collation' => [
+				['COLLATION_NAME' => null],
+				'Missing or invalid character set or collation metadata'
+			],
+			'invalid collation type' => [
+				['COLLATION_NAME' => 42],
+				'Missing or invalid character set or collation metadata'
+			],
+			'unsupported latin1 charset' => [
+				[
+					'CHARACTER_SET_NAME' => 'latin1',
+					'COLLATION_NAME' => 'latin1_swedish_ci'
+				],
+				"Unsupported character set 'latin1'"
+			],
+			'unsupported utf8mb3 charset' => [
+				[
+					'CHARACTER_SET_NAME' => 'utf8mb3',
+					'COLLATION_NAME' => 'utf8mb3_general_ci'
+				],
+				"Unsupported character set 'utf8mb3'"
+			],
+			'inconsistent charset and collation' => [
+				['COLLATION_NAME' => 'latin1_swedish_ci'],
+				'Invalid utf8mb4 collation'
+			],
+			'empty collation' => [
+				['COLLATION_NAME' => ''],
+				'Invalid utf8mb4 collation'
+			],
+			'unsafe collation' => [
+				['COLLATION_NAME' => 'utf8mb4_bin;'],
+				'Invalid utf8mb4 collation'
+			],
+			'collation with trailing newline' => [
+				['COLLATION_NAME' => "utf8mb4_bin\n"],
+				'Invalid utf8mb4 collation'
+			]
+		];
+	}
+
+	/**
+	 * Verify that unsupported physical collation metadata
+	 * is never silently replaced with the historical default.
+	 *
+	 * @param array<string, mixed> $overrides Invalid column metadata.
+	 * @param string $message Expected error message.
+	 */
+	#[DataProvider('invalidColumnCollationProvider')]
+	public function testInvalidColumnCollationMetadataIsRejected(
+		array $overrides,
+		string $message
+	): void {
+		$column = array_replace(
+			$this->column(
+				'value',
+				'varchar',
+				'varchar(64)',
+				maximum_length: 64
+			),
+			$overrides
+		);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage($message);
+
+		$this->readColumns([$column]);
 	}
 }

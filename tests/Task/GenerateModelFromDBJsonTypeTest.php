@@ -144,7 +144,6 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 			'binary LONGTEXT without check' => ['utf8mb4', 'utf8mb4_bin', '0', 'OField::LONGTEXT'],
 			'compound check' => ['utf8mb4', 'utf8mb4_bin', 0, 'OField::LONGTEXT'],
 			'nonbinary JSON check' => ['utf8mb4', 'utf8mb4_unicode_ci', 1, 'OField::LONGTEXT'],
-			'different character set' => ['utf8mb3', 'utf8mb3_bin', 1, 'OField::LONGTEXT'],
 			'unavailable check metadata' => ['utf8mb4', 'utf8mb4_bin', null, 'OField::LONGTEXT']
 		];
 	}
@@ -170,6 +169,12 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 		self::assertSame('string', $fields[0]['attribute_type']);
 		self::assertArrayNotHasKey('max', $fields[0]);
 
+		if ($expected_type === 'OField::JSON') {
+			self::assertArrayNotHasKey('collation', $fields[0]);
+		} else {
+			self::assertSame($collation, $fields[0]['collation']);
+		}
+
 		self::assertCount(1, $this->pdo->queries);
 
 		$sql = $this->pdo->lastSql();
@@ -186,21 +191,22 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 	}
 
 	/**
-	 * Verify compatibility with metadata that does not contain
-	 * JSON detection information.
+	 * Missing JSON check metadata prevents JSON recognition,
+	 * but the physical textual collation must still be preserved.
 	 */
-	public function testMissingJsonMetadataPreservesLongtext(): void {
+	public function testMissingJsonCheckMetadataPreservesLongtext(): void {
 		$column = $this->column('payload');
 
-		unset(
-			$column['CHARACTER_SET_NAME'],
-			$column['COLLATION_NAME'],
-			$column['HAS_JSON_VALID_CHECK']
-		);
+		unset($column['HAS_JSON_VALID_CHECK']);
 
 		$fields = $this->readColumns([$column]);
 
 		self::assertSame('OField::LONGTEXT', $fields[0]['type']);
+
+		self::assertSame(
+			'utf8mb4_bin',
+			$fields[0]['collation']
+		);
 	}
 
 	/**
@@ -527,5 +533,46 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 		self::assertSame($default, $fields[0]['default']);
 
 		self::assertCount(1, $this->pdo->queries);
+	}
+
+	/**
+	 * A JSON-like column with an unsupported character set
+	 * must not be silently represented as utf8mb4 LONGTEXT.
+	 */
+	public function testUnsupportedJsonCharacterSetIsRejected(): void {
+		$column = $this->column(
+			'payload',
+			charset: 'utf8mb3',
+			collation: 'utf8mb3_bin'
+		);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			"Unsupported character set 'utf8mb3'"
+		);
+
+		$this->readColumns([$column]);
+	}
+
+	/**
+	 * Physical charset and collation metadata is required even
+	 * when JSON recognition is not possible.
+	 */
+	public function testMissingPhysicalJsonMetadataIsRejected(): void {
+		$column = $this->column('payload');
+
+		unset(
+			$column['CHARACTER_SET_NAME'],
+			$column['COLLATION_NAME']
+		);
+
+		$this->expectException(RuntimeException::class);
+
+		$this->expectExceptionMessage(
+			'Missing or invalid character set or collation metadata'
+		);
+
+		$this->readColumns([$column]);
 	}
 }

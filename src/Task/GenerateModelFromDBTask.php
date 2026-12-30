@@ -13,6 +13,7 @@ use Osumi\OsumiFramework\ORM\OIntegerType;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 use Osumi\OsumiFramework\ORM\OFloatType;
 use Osumi\OsumiFramework\ORM\OTextType;
+use Osumi\OsumiFramework\ORM\OSqlCollation;
 
 /**
  * Generates all model files from a database connection
@@ -283,8 +284,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-				? substr($field_type, strlen('OField::'))
-				: null;
+			? substr($field_type, strlen('OField::'))
+			: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -741,6 +742,7 @@ class GenerateModelFromDBTask extends OTask {
 	private function validateFieldDefinition(array $field): void {
 		try {
 			OBuild::validateDatabaseManagedFieldDefinition($field);
+			OBuild::validateCollationFieldDefinition($field);
 			OBuild::validateTextFieldDefinition($field);
 			OBuild::validateJsonFieldDefinition($field);
 		} catch (\InvalidArgumentException $exception) {
@@ -996,6 +998,57 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Recover the physical collation of a textual database column.
+	 *
+	 * The ORM currently supports utf8mb4 textual columns only.
+	 * Missing or unsupported metadata must not be replaced with
+	 * the framework's default collation.
+	 *
+	 * @param string $table_name Physical table name.
+	 * @param string $field_name Physical column name.
+	 * @param array<string, mixed> $column Column metadata.
+	 *
+	 * @return string Physical column collation.
+	 *
+	 * @throws \RuntimeException If the metadata cannot be represented.
+	 */
+	private function readColumnCollation(
+		string $table_name,
+		string $field_name,
+		array $column
+	): string {
+		$charset = $column['CHARACTER_SET_NAME'] ?? null;
+		$collation = $column['COLLATION_NAME'] ?? null;
+
+		$context = "{$table_name}.{$field_name}";
+
+		if (!is_string($charset) || !is_string($collation)) {
+			throw new \RuntimeException(
+				"Missing or invalid character set or collation metadata for column '{$context}'."
+			);
+		}
+
+		if ($charset !== 'utf8mb4') {
+			throw new \RuntimeException(
+				"Unsupported character set '{$charset}' for column '{$context}': expected utf8mb4."
+			);
+		}
+
+		try {
+			OSqlCollation::assertValid($collation);
+		} catch (\InvalidArgumentException $exception) {
+			throw new \RuntimeException(
+				"Column '{$context}' cannot be represented by the ORM: " .
+					$exception->getMessage(),
+				0,
+				$exception
+			);
+		}
+
+		return $collation;
+	}
+
+	/**
 	 * Get the column definitions for a database table.
 	 *
 	 * @param string $table_name Table name.
@@ -1004,6 +1057,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *     name: string,
 	 *     decorator: string,
 	 *     comment: string,
+	 *         collation?: string,
 	 *     attribute_type?: string,
 	 *     type?: string,
 	 *     unsigned?: bool,
@@ -1164,6 +1218,16 @@ class GenerateModelFromDBTask extends OTask {
 
 			$field = [...$field, ...$type_definition];
 
+			$orm_type = substr($field['type'], strlen('OField::'));
+
+			if (OSqlCollation::supportsFieldType($orm_type)) {
+				$field['collation'] = $this->readColumnCollation(
+					$table_name,
+					$field_name,
+					$res
+				);
+			}
+
 			if ($generated !== null) {
 				$field['database_managed'] = true;
 				$field['generated'] = $generated;
@@ -1187,8 +1251,6 @@ class GenerateModelFromDBTask extends OTask {
 				$field['precision'] ?? null,
 				$field['scale'] ?? null
 			);
-
-			$orm_type = substr($field['type'], strlen('OField::'));
 
 			if (
 				is_string($default) &&
@@ -1229,6 +1291,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         name: string,
 	 *         decorator: string,
 	 *         comment: string,
+	 *         collation?: string,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
@@ -1393,6 +1456,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         name: string,
 	 *         decorator: string,
 	 *         comment: string,
+	 *         collation?: string,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
@@ -1417,6 +1481,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         name: string,
 	 *         decorator: string,
 	 *         comment: string,
+	 *         collation?: string,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
@@ -1526,6 +1591,7 @@ class GenerateModelFromDBTask extends OTask {
 	 *         name: string,
 	 *         decorator: string,
 	 *         comment: string,
+	 *         collation?: string,
 	 *         attribute_type?: string,
 	 *         type?: string,
 	 *         unsigned?: bool,
