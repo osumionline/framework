@@ -35,6 +35,7 @@ abstract class OModel {
 	/**
 	 * @var array<class-string, array{
 	 *     table_name: string,
+	 *     table_comment: string,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -884,9 +885,11 @@ abstract class OModel {
 		if (!isset(self::$schema_cache[$class_name])) {
 			$reflection = new ReflectionClass($this);
 			$properties = $reflection->getProperties(ReflectionProperty::IS_PUBLIC);
+			$table = self::readTableAttribute($reflection);
 
 			$schema = [
-				'table_name' => self::validateSqlIdentifier($this->getTableName(), 'table'),
+				'table_name' => self::resolveTableName($reflection, $table),
+				'table_comment' => $table->comment,
 				'fields' => [],
 				'primary_key' => [],
 				'database_managed_fields' => [],
@@ -1155,17 +1158,97 @@ abstract class OModel {
 	}
 
 	/**
-	 * Get name of the table
+	 * Read the optional table attribute declared on the model class.
 	 *
-	 * @return string Name of the table
+	 * Table attributes are not inherited from parent model classes.
+	 *
+	 * @param ReflectionClass<object> $reflection Model class reflection.
+	 *
+	 * @return OTable Table metadata.
+	 *
+	 * @throws \LogicException If multiple table attributes are declared.
+	 */
+	private static function readTableAttribute(ReflectionClass $reflection): OTable {
+		$attributes = $reflection->getAttributes(OTable::class);
+
+		if (count($attributes) > 1) {
+			throw new \LogicException(
+				"Model '{$reflection->getName()}' cannot define more than one OTable attribute."
+			);
+		}
+
+		return $attributes === [] ? new OTable() : $attributes[0]->newInstance();
+	}
+
+	/**
+	 * Infer the historical physical table name from a model class name.
+	 *
+	 * @param string $short_class_name Unqualified model class name.
+	 *
+	 * @return string Inferred table name.
+	 */
+	private static function inferTableName(string $short_class_name): string {
+		return strtolower(preg_replace('/([a-z])([A-Z])/', '$1_$2', lcfirst($short_class_name)));
+	}
+
+	/**
+	 * Resolve the effective physical table name for the model schema.
+	 *
+	 * Explicit table attributes and legacy method overrides may coexist
+	 * provided that they describe the same physical table.
+	 *
+	 * @param ReflectionClass<object> $reflection Model class reflection.
+	 * @param OTable $table Declared table metadata.
+	 *
+	 * @return string Validated physical table name.
+	 *
+	 * @throws \LogicException If the declared table names conflict.
+	 */
+	private static function resolveTableName(ReflectionClass $reflection, OTable $table): string {
+		$has_override =
+			$reflection->getMethod('getTableName')->getDeclaringClass()->getName() !== self::class;
+
+		if ($has_override) {
+			$table_name = static::getTableName();
+
+			if ($table->name !== null && $table->name !== $table_name) {
+				throw new \LogicException(
+					"Model '{$reflection->getName()}' defines conflicting table names " .
+						'in OTable and getTableName().'
+				);
+			}
+		} else {
+			$table_name = $table->name ?? self::inferTableName($reflection->getShortName());
+		}
+
+		return self::validateSqlIdentifier($table_name, 'table');
+	}
+
+	/**
+	 * Get the physical table name using the default naming implementation.
+	 *
+	 * Preserve the historical inference when a legacy override delegates
+	 * to parent::getTableName().
+	 *
+	 * @return string Physical table name.
 	 */
 	protected static function getTableName(): string {
-		$class_name = static::class;
-		$parts = explode('\\', $class_name);
-		$short_class_name = end($parts);
+		$reflection = new ReflectionClass(static::class);
 
-		// Convert CamelCase to snake_case
-		return strtolower(preg_replace('/([a-z])([A-Z])/', '$1_$2', lcfirst($short_class_name)));
+		if ($reflection->getMethod('getTableName')->getDeclaringClass()->getName() !== self::class) {
+			return self::inferTableName($reflection->getShortName());
+		}
+
+		if (isset(self::$schema_cache[static::class])) {
+			return self::$schema_cache[static::class]['table_name'];
+		}
+
+		$table = self::readTableAttribute($reflection);
+
+		return self::validateSqlIdentifier(
+			$table->name ?? self::inferTableName($reflection->getShortName()),
+			'table'
+		);
 	}
 
 	/**
@@ -1694,7 +1777,7 @@ abstract class OModel {
 		string $identifier,
 		string $context = 'identifier'
 	): string {
-		if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $identifier)) {
+		if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $identifier)) {
 			throw new Exception("Invalid SQL {$context} '{$identifier}'.");
 		}
 
@@ -3144,6 +3227,7 @@ abstract class OModel {
 	 *
 	 * @return array{
 	 *     table_name: string,
+	 *     table_comment: string,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -3269,8 +3353,8 @@ abstract class OModel {
 	 *
 	 * @return string SQL representation of the model class
 	 *
-	 * @throws \LogicException If a database-managed field prevents faithful
-	 *                         SQL schema generation.
+	 * @throws \LogicException If a database-managed field or an unsupported
+	 *                         comment prevents faithful SQL schema generation.
 	 */
 	public function toSQL(): string {
 		$class_name = static::class;
@@ -3420,8 +3504,14 @@ abstract class OModel {
 			}
 
 			// Field comment
-			if (!empty($field['comment'])) {
-				$sql_field .= ' COMMENT ' . self::quoteSqlValue($field['comment']);
+			if ($field['comment'] !== '') {
+				$sql_field .=
+					' COMMENT ' .
+					OSqlComment::quote(
+						$field['comment'],
+						OSqlComment::COLUMN_MAX_LENGTH,
+						"column '{$table_name}.{$field_name}'"
+					);
 			}
 
 			// Primary key
@@ -3461,7 +3551,19 @@ abstract class OModel {
 			$sql .= ",\n  PRIMARY KEY (" . implode(', ', $primary_key) . ')';
 		}
 
-		$sql .= "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;";
+		$sql .= "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+
+		if ($schema['table_comment'] !== '') {
+			$sql .=
+				' COMMENT=' .
+				OSqlComment::quote(
+					$schema['table_comment'],
+					OSqlComment::TABLE_MAX_LENGTH,
+					"table '{$table_name}'"
+				);
+		}
+
+		$sql .= ';';
 
 		// Add foreign keys
 		if (!empty($foreign_keys) || !empty($keys)) {
