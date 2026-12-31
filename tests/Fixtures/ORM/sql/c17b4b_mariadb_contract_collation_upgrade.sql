@@ -57,6 +57,12 @@ BEGIN NOT ATOMIC
             SET MESSAGE_TEXT = 'An administrative autocommit session is required.';
     END IF;
 
+    IF @@SESSION.lock_wait_timeout > 5
+    OR @@SESSION.innodb_lock_wait_timeout > 5 THEN
+    SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Bounded lock wait timeouts are required.';
+END IF;
+
     IF @@SESSION.check_constraint_checks <> 1
         OR @@SESSION.foreign_key_checks <> 1 THEN
         SIGNAL SQLSTATE '45000'
@@ -250,8 +256,8 @@ BEGIN NOT ATOMIC
 
             IF BINARY v_table_collation = 'utf8mb4_unicode_ci' THEN
                 -- Change only the default; do not CONVERT TO CHARACTER SET.
-                ALTER TABLE `ofw10_orm_contract_test`.`orm_contract_schema__Records` WAIT 5
-                    DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_bin;
+                ALTER TABLE `ofw10_orm_contract_test`.`orm_contract_schema__Records`
+    DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_bin;
 
                 SELECT 'TABLE DEFAULT COLLATION CHANGED.' AS RESULT;
             ELSE
