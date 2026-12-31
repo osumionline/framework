@@ -3000,9 +3000,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			$expected_comments[] = [
 				'COLUMN_NAME' => $field_name,
 				'CHARACTER_SET_NAME' => $field_name === 'label' ? 'utf8mb4' : null,
-				'COLLATION_NAME' => $field_name === 'label'
-					? self::SCHEMA_METADATA_LABEL_COLLATION
-					: null,
+				'COLLATION_NAME' => $field_name === 'label' ? self::SCHEMA_METADATA_LABEL_COLLATION : null,
 				'COMMENT_HEX' => strtoupper(bin2hex($comment))
 			];
 		}
@@ -7501,10 +7499,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				$schema['fields']['label']['collation']
 			);
 
-			self::assertNotSame(
-				$schema['table_collation'],
-				$schema['fields']['label']['collation']
-			);
+			self::assertNotSame($schema['table_collation'], $schema['fields']['label']['collation']);
 
 			self::assertSame(
 				self::SCHEMA_METADATA_COLUMN_COMMENTS,
