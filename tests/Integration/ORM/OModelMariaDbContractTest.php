@@ -49,6 +49,10 @@ final class OModelMariaDbContractTest extends TestCase {
 
 	private const string SCHEMA_METADATA_TABLE = 'orm_contract_schema__Records';
 
+	private const string SCHEMA_METADATA_TABLE_COLLATION = 'utf8mb4_bin';
+
+	private const string SCHEMA_METADATA_LABEL_COLLATION = 'utf8mb4_unicode_ci';
+
 	private const string SCHEMA_METADATA_COMMENT = "Iñigo's table — 雪 {{fields}} ?";
 
 	private const array SCHEMA_METADATA_COLUMN_COMMENTS = [
@@ -2968,7 +2972,7 @@ final class OModelMariaDbContractTest extends TestCase {
 			[
 				[
 					'TABLE_NAME' => self::SCHEMA_METADATA_TABLE,
-					'TABLE_COLLATION' => 'utf8mb4_unicode_ci',
+					'TABLE_COLLATION' => self::SCHEMA_METADATA_TABLE_COLLATION,
 					'COMMENT_HEX' => strtoupper(bin2hex(self::SCHEMA_METADATA_COMMENT))
 				]
 			],
@@ -2976,7 +2980,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		);
 
 		$column_statement = $pdo->prepare(
-			'SELECT COLUMN_NAME, ' .
+			'SELECT COLUMN_NAME, CHARACTER_SET_NAME, COLLATION_NAME, ' .
 				'HEX(CONVERT(COLUMN_COMMENT USING utf8mb4)) AS COMMENT_HEX ' .
 				'FROM information_schema.COLUMNS ' .
 				'WHERE BINARY TABLE_SCHEMA = DATABASE() ' .
@@ -2995,6 +2999,10 @@ final class OModelMariaDbContractTest extends TestCase {
 		foreach (self::SCHEMA_METADATA_COLUMN_COMMENTS as $field_name => $comment) {
 			$expected_comments[] = [
 				'COLUMN_NAME' => $field_name,
+				'CHARACTER_SET_NAME' => $field_name === 'label' ? 'utf8mb4' : null,
+				'COLLATION_NAME' => $field_name === 'label'
+					? self::SCHEMA_METADATA_LABEL_COLLATION
+					: null,
 				'COMMENT_HEX' => strtoupper(bin2hex($comment))
 			];
 		}
@@ -7335,7 +7343,10 @@ final class OModelMariaDbContractTest extends TestCase {
 
 						self::assertArrayHasKey($table_name, $tables_by_name);
 
-						self::assertSame('utf8mb4_unicode_ci', $tables_by_name[$table_name]['table_collation']);
+						self::assertSame(
+							self::SCHEMA_METADATA_TABLE_COLLATION,
+							$tables_by_name[$table_name]['table_collation']
+						);
 
 						self::assertArrayHasKey('orm_contract_generated_records', $tables_by_name);
 
@@ -7364,6 +7375,11 @@ final class OModelMariaDbContractTest extends TestCase {
 							array_column($columns, 'comment', 'name')
 						);
 
+						self::assertSame(
+							['label' => self::SCHEMA_METADATA_LABEL_COLLATION],
+							array_column($columns, 'collation', 'name')
+						);
+
 						$model = $get_pk->invoke($task, [
 							'name' => $table_name,
 							'comment' => $table['table_comment'],
@@ -7377,7 +7393,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 						self::assertIsArray($models);
 						self::assertCount(1, $models);
-						self::assertSame('utf8mb4_unicode_ci', $models[0]['collation']);
+						self::assertSame(self::SCHEMA_METADATA_TABLE_COLLATION, $models[0]['collation']);
 
 						if ($definition === null) {
 							$definition = $models[0];
@@ -7450,6 +7466,8 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertStringContainsString("name: '{$table_name}'", $source);
 
+			self::assertStringContainsString("collation: 'utf8mb4_bin'", $source);
+
 			self::assertStringContainsString("collation: 'utf8mb4_unicode_ci'", $source);
 
 			self::assertStringContainsString('{{fields}}', $source);
@@ -7476,9 +7494,17 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame(self::SCHEMA_METADATA_COMMENT, $schema['table_comment']);
 
-			self::assertSame('utf8mb4_unicode_ci', $schema['table_collation']);
+			self::assertSame(self::SCHEMA_METADATA_TABLE_COLLATION, $schema['table_collation']);
 
-			self::assertSame('utf8mb4_unicode_ci', $schema['fields']['label']['collation']);
+			self::assertSame(
+				self::SCHEMA_METADATA_LABEL_COLLATION,
+				$schema['fields']['label']['collation']
+			);
+
+			self::assertNotSame(
+				$schema['table_collation'],
+				$schema['fields']['label']['collation']
+			);
 
 			self::assertSame(
 				self::SCHEMA_METADATA_COLUMN_COMMENTS,
@@ -7508,7 +7534,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"  `deleted_at` DATETIME(3),\n" .
 				"  PRIMARY KEY (`id`)\n" .
 				') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
-				'COLLATE=utf8mb4_unicode_ci ' .
+				'COLLATE=utf8mb4_bin ' .
 				"COMMENT='Iñigo''s table — 雪 {{fields}} ?';";
 
 			self::assertSame($expected_sql, $prototype->toSQL());
@@ -7541,6 +7567,27 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertInstanceOf($class_name, $fresh);
 
 			self::assertSame('Answer 42', $fresh->label);
+
+			/*
+			 * The explicitly declared column collation, rather than
+			 * the binary table default, governs label comparisons.
+			 */
+			$case_insensitive = $class_name::findOneFresh([
+				'label' => 'answer 42'
+			]);
+
+			self::assertInstanceOf($class_name, $case_insensitive);
+
+			self::assertSame($id, $case_insensitive->id);
+
+			self::assertSame('Answer 42', $case_insensitive->label);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'label' => 'ANSWER 42'
+				])
+			);
 
 			$fresh->label = 'Life, the Universe and Everything';
 
