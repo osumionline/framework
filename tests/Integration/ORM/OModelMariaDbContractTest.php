@@ -3105,7 +3105,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -6503,7 +6503,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT',
@@ -7224,6 +7224,21 @@ final class OModelMariaDbContractTest extends TestCase {
 
 						self::assertArrayHasKey($table_name, $tables_by_name);
 
+						self::assertSame(
+							'utf8mb4_unicode_ci',
+							$tables_by_name[$table_name]['table_collation']
+						);
+
+						self::assertArrayHasKey(
+							'orm_contract_generated_records',
+							$tables_by_name
+						);
+
+						self::assertSame(
+							'utf8mb4_bin',
+							$tables_by_name['orm_contract_generated_records']['table_collation']
+						);
+
 						$table = $tables_by_name[$table_name];
 
 						self::assertSame($table_name, $table['table_name']);
@@ -7247,6 +7262,7 @@ final class OModelMariaDbContractTest extends TestCase {
 						$model = $get_pk->invoke($task, [
 							'name' => $table_name,
 							'comment' => $table['table_comment'],
+							'collation' => $table['table_collation'],
 							'fields' => $columns
 						]);
 
@@ -7256,6 +7272,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 						self::assertIsArray($models);
 						self::assertCount(1, $models);
+						self::assertSame('utf8mb4_unicode_ci', $models[0]['collation']);
 
 						if ($definition === null) {
 							$definition = $models[0];
@@ -7328,6 +7345,11 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertStringContainsString("name: '{$table_name}'", $source);
 
+			self::assertStringContainsString(
+				"collation: 'utf8mb4_unicode_ci'",
+				$source
+			);
+
 			self::assertStringContainsString('{{fields}}', $source);
 
 			self::assertStringContainsString('{{table_attribute}}', $source);
@@ -7351,6 +7373,10 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame($table_name, $schema['table_name']);
 
 			self::assertSame(self::SCHEMA_METADATA_COMMENT, $schema['table_comment']);
+
+			self::assertSame('utf8mb4_unicode_ci', $schema['table_collation']);
+
+			self::assertSame('utf8mb4_unicode_ci', $schema['fields']['label']['collation']);
 
 			self::assertSame(
 				self::SCHEMA_METADATA_COLUMN_COMMENTS,

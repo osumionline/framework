@@ -30,12 +30,13 @@ class GenerateModelFromDBTask extends OTask {
 	/**
 	 * Get the list of tables from the configured database.
 	 *
-	 * Validate physical table names and detect collisions between the
+	 * Validate physical table metadata and detect collisions between the
 	 * generated PHP class names before generating any model files.
 	 *
 	 * @return list<array{
 	 *     table_name: string,
-	 *     table_comment: string
+	 *     table_comment: string,
+	 *     table_collation: string
 	 * }> Database tables.
 	 *
 	 * @throws \RuntimeException If table metadata cannot be represented
@@ -43,15 +44,16 @@ class GenerateModelFromDBTask extends OTask {
 	 */
 	private function getTables(): array {
 		$sql = "SELECT
-	t.`TABLE_NAME` AS `table_name`,
-	CAST(CONVERT(t.`TABLE_COMMENT` USING utf8mb4) AS BINARY) AS `table_comment`
-	FROM INFORMATION_SCHEMA.`TABLES` t
-	WHERE t.`TABLE_SCHEMA` = :db_name
-		AND (
-			@@lower_case_table_names <> 0
-			OR CAST(t.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
-		)
-	ORDER BY t.`TABLE_NAME`";
+		t.`TABLE_NAME` AS `table_name`,
+		CAST(CONVERT(t.`TABLE_COMMENT` USING utf8mb4) AS BINARY) AS `table_comment`,
+		t.`TABLE_COLLATION` AS `table_collation`
+		FROM INFORMATION_SCHEMA.`TABLES` t
+		WHERE t.`TABLE_SCHEMA` = :db_name
+			AND (
+				@@lower_case_table_names <> 0
+				OR CAST(t.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
+			)
+		ORDER BY t.`TABLE_NAME`";
 
 		$db = new ODB();
 
@@ -70,11 +72,19 @@ class GenerateModelFromDBTask extends OTask {
 
 			$table_name = $res['table_name'];
 			$table_comment = $res['table_comment'];
+			$table_collation = $res['table_collation'] ?? null;
+
+			if (!is_string($table_collation)) {
+				throw new \RuntimeException(
+					"Missing or invalid collation metadata for table '{$table_name}'."
+				);
+			}
 
 			try {
 				OBuild::validateTableMetadata([
 					'name' => $table_name,
-					'comment' => $table_comment
+					'comment' => $table_comment,
+					'collation' => $table_collation
 				]);
 			} catch (\InvalidArgumentException $exception) {
 				throw new \RuntimeException(
@@ -105,7 +115,8 @@ class GenerateModelFromDBTask extends OTask {
 
 			$ret[] = [
 				'table_name' => $table_name,
-				'table_comment' => $table_comment
+				'table_comment' => $table_comment,
+				'table_collation' => $table_collation
 			];
 		}
 
@@ -284,8 +295,8 @@ class GenerateModelFromDBTask extends OTask {
 
 		$orm_type =
 			$field_type !== null && str_starts_with($field_type, 'OField::')
-				? substr($field_type, strlen('OField::'))
-				: null;
+			? substr($field_type, strlen('OField::'))
+			: null;
 
 		if ($unsigned) {
 			if ($orm_type === null || !OField::supportsUnsigned($orm_type)) {
@@ -1282,6 +1293,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param array{
 	 *     name: string,
 	 *     comment?: string,
+	 *     collation?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1447,6 +1459,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param list<array{
 	 *     name: string,
 	 *     comment?: string,
+	 *     collation?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1472,6 +1485,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @return list<array{
 	 *     name: string,
 	 *     comment?: string,
+	 *     collation?: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1582,6 +1596,7 @@ class GenerateModelFromDBTask extends OTask {
 	 * @param array{
 	 *     name: string,
 	 *     comment: string,
+	 *     collation: string,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1616,7 +1631,8 @@ class GenerateModelFromDBTask extends OTask {
 			'table_name' => $table_name,
 			'table' => [
 				'name' => $table['name'],
-				'comment' => $table['comment']
+				'comment' => $table['comment'],
+				'collation' => $table['collation']
 			],
 			'class_file' => $this->getConfig()->getDir('app_model') . $table_name . '.php',
 			'fields' => $table['fields'],
@@ -1679,6 +1695,7 @@ class GenerateModelFromDBTask extends OTask {
 			$model = [
 				'name' => $table['table_name'],
 				'comment' => $table['table_comment'],
+				'collation' => $table['table_collation'],
 				'fields' => $this->getColumns($table['table_name'])
 			];
 

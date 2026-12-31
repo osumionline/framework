@@ -119,12 +119,14 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 	private function configureTable(
 		string $table_name,
 		string $table_comment,
-		string $column_comment
+		string $column_comment,
+		string $table_collation = 'utf8mb4_bin'
 	): void {
 		$this->pdo->setResponseForQuery(0, [
 			[
 				'table_name' => $table_name,
-				'table_comment' => $table_comment
+				'table_comment' => $table_comment,
+				'table_collation' => $table_collation
 			]
 		]);
 
@@ -273,6 +275,8 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 
 		self::assertStringContainsString("name: '{$table_name}'", $source);
 
+		self::assertStringContainsString("collation: 'utf8mb4_bin'", $source);
+
 		$model = $this->loadGeneratedModel($class_name);
 
 		$schema = $model->getModel();
@@ -280,6 +284,10 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 		self::assertSame($table_name, $schema['table_name']);
 
 		self::assertSame($table_comment, $schema['table_comment']);
+
+		self::assertSame('utf8mb4_bin', $schema['table_collation']);
+
+		self::assertSame('utf8mb4_unicode_ci', $schema['fields']['label']['collation']);
 
 		self::assertSame(['id'], $schema['primary_key']);
 
@@ -315,6 +323,16 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 
 		self::assertStringContainsString("CREATE TABLE `{$table_name}`", $sql);
 
+		self::assertStringContainsString(
+			'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin',
+			$sql
+		);
+
+		self::assertStringContainsString(
+			'`label` VARCHAR(100) COLLATE utf8mb4_unicode_ci',
+			$sql
+		);
+
 		self::assertStringContainsString("COMMENT '0'", $sql);
 
 		if ($column_comment !== '') {
@@ -325,7 +343,7 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 		}
 
 		if ($table_comment === '') {
-			self::assertStringEndsWith('COLLATE=utf8mb4_unicode_ci;', $sql);
+			self::assertStringEndsWith('COLLATE=utf8mb4_bin;', $sql);
 		} else {
 			self::assertStringEndsWith("COMMENT='" . str_replace("'", "''", $table_comment) . "';", $sql);
 		}
@@ -340,6 +358,11 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 
 		self::assertStringContainsString(
 			'CAST(CONVERT(t.`TABLE_COMMENT` USING utf8mb4) AS BINARY) AS `table_comment`',
+			$this->pdo->queries[0]
+		);
+
+		self::assertStringContainsString(
+			't.`TABLE_COLLATION` AS `table_collation`',
 			$this->pdo->queries[0]
 		);
 
@@ -379,11 +402,13 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 		$this->pdo->setResponseForQuery(0, [
 			[
 				'table_name' => $first_table,
-				'table_comment' => ''
+				'table_comment' => '',
+				'table_collation' => 'utf8mb4_unicode_ci'
 			],
 			[
 				'table_name' => $second_table,
-				'table_comment' => ''
+				'table_comment' => '',
+				'table_collation' => 'utf8mb4_unicode_ci'
 			]
 		]);
 
@@ -408,29 +433,88 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 			'unsupported physical name' => [
 				[
 					'table_name' => 'invalid-table',
-					'table_comment' => ''
+					'table_comment' => '',
+					'table_collation' => 'utf8mb4_unicode_ci'
 				],
 				'cannot be represented by the ORM'
 			],
 			'invalid generated class identifier' => [
 				[
 					'table_name' => '_42records',
-					'table_comment' => ''
+					'table_comment' => '',
+					'table_collation' => 'utf8mb4_unicode_ci'
 				],
 				'cannot produce a valid PHP class identifier'
 			],
 			'missing table comment' => [
 				[
-					'table_name' => 'db_metadata_records'
+					'table_name' => 'db_metadata_records',
+					'table_collation' => 'utf8mb4_unicode_ci'
 				],
 				'Invalid database table metadata'
 			],
 			'invalid table comment' => [
 				[
 					'table_name' => 'db_metadata_records',
-					'table_comment' => null
+					'table_comment' => null,
+					'table_collation' => 'utf8mb4_unicode_ci'
 				],
 				'Invalid database table metadata'
+			],
+			'missing table collation' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => ''
+				],
+				'Missing or invalid collation metadata'
+			],
+			'null table collation' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => null
+				],
+				'Missing or invalid collation metadata'
+			],
+			'invalid table collation type' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => 42
+				],
+				'Missing or invalid collation metadata'
+			],
+			'empty table collation' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => ''
+				],
+				'Invalid utf8mb4 collation'
+			],
+			'unsupported table character set' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => 'latin1_swedish_ci'
+				],
+				'Invalid utf8mb4 collation'
+			],
+			'unsafe table collation' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => 'utf8mb4_bin;'
+				],
+				'Invalid utf8mb4 collation'
+			],
+			'uppercase table collation' => [
+				[
+					'table_name' => 'db_metadata_records',
+					'table_comment' => '',
+					'table_collation' => 'UTF8MB4_BIN'
+				],
+				'Invalid utf8mb4 collation'
 			]
 		];
 	}
@@ -446,7 +530,8 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 		$this->pdo->setResponseForQuery(0, [
 			[
 				'table_name' => 'db_metadata_valid_first_record',
-				'table_comment' => ''
+				'table_comment' => '',
+				'table_collation' => 'utf8mb4_unicode_ci'
 			],
 			$metadata
 		]);
@@ -487,5 +572,29 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 		self::assertStringContainsString('Model already exists:', $output);
 
 		self::assertSame($original, file_get_contents($path));
+	}
+
+	public function testPhysicalDefaultTableCollationRemainsExplicit(): void {
+		$this->configureTable(
+			'db_metadata_default_collation_records',
+			'',
+			'',
+			'utf8mb4_unicode_ci'
+		);
+
+		$this->runGenerator();
+
+		$model = $this->loadGeneratedModel('DbMetadataDefaultCollationRecords');
+
+		$schema = $model->getModel();
+
+		self::assertSame('utf8mb4_unicode_ci', $schema['table_collation']);
+
+		self::assertSame('utf8mb4_unicode_ci', $schema['fields']['label']['collation']);
+
+		self::assertStringEndsWith(
+			'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;',
+			$model->toSQL()
+		);
 	}
 }
