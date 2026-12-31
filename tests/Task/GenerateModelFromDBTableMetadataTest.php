@@ -328,10 +328,7 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 			$sql
 		);
 
-		self::assertStringContainsString(
-			'`label` VARCHAR(100) COLLATE utf8mb4_unicode_ci',
-			$sql
-		);
+		self::assertStringContainsString('`label` VARCHAR(100) COLLATE utf8mb4_unicode_ci', $sql);
 
 		self::assertStringContainsString("COMMENT '0'", $sql);
 
@@ -575,12 +572,7 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 	}
 
 	public function testPhysicalDefaultTableCollationRemainsExplicit(): void {
-		$this->configureTable(
-			'db_metadata_default_collation_records',
-			'',
-			'',
-			'utf8mb4_unicode_ci'
-		);
+		$this->configureTable('db_metadata_default_collation_records', '', '', 'utf8mb4_unicode_ci');
 
 		$this->runGenerator();
 
