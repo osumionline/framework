@@ -3105,7 +3105,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -6354,14 +6354,6 @@ final class OModelMariaDbContractTest extends TestCase {
 		});
 	}
 
-	/**
-	 * Generate and load a model from the native JSON fixture metadata.
-	 *
-	 * The generated PHP class can be reused by subsequent tests
-	 * within the same PHPUnit process.
-	 *
-	 * @return class-string<OModel>
-	 */
 	private static function loadNativeJsonModel(): string {
 		$table_name = 'orm_contract_json_records';
 
@@ -6370,6 +6362,20 @@ final class OModelMariaDbContractTest extends TestCase {
 		$db_name = new ReflectionProperty($task, 'db_name');
 
 		$db_name->setValue($task, self::DATABASE);
+
+		$get_tables = new ReflectionMethod($task, 'getTables');
+
+		$tables = $get_tables->invoke($task);
+
+		self::assertIsArray($tables);
+
+		self::assertCount(9, $tables);
+
+		$tables_by_name = array_column($tables, null, 'table_name');
+
+		self::assertArrayHasKey($table_name, $tables_by_name);
+
+		$table = $tables_by_name[$table_name];
 
 		$get_columns = new ReflectionMethod($task, 'getColumns');
 
@@ -6381,7 +6387,9 @@ final class OModelMariaDbContractTest extends TestCase {
 		$get_pk = new ReflectionMethod($task, 'getPK');
 
 		$definition = $get_pk->invoke($task, [
-			'name' => $table_name,
+			'name' => $table['table_name'],
+			'comment' => $table['table_comment'],
+			'collation' => $table['table_collation'],
 			'fields' => $columns
 		]);
 
@@ -6401,6 +6409,11 @@ final class OModelMariaDbContractTest extends TestCase {
 			'ok',
 			OBuild::addModelClass([
 				'table_name' => $short_class_name,
+				'table' => [
+					'name' => $definition['name'],
+					'comment' => $definition['comment'],
+					'collation' => $definition['collation']
+				],
 				'class_file' => $path,
 				'fields' => $definition['fields'],
 				'refs' => []
@@ -6441,6 +6454,22 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame('orm_contract_json_records', $schema['table_name']);
 
+			$physical_table_collation = $pdo
+				->query(
+					'SELECT TABLE_COLLATION ' .
+						'FROM information_schema.TABLES ' .
+						'WHERE BINARY TABLE_SCHEMA = DATABASE() ' .
+						"AND BINARY TABLE_NAME = 'orm_contract_json_records'"
+				)
+				->fetchColumn();
+
+			self::assertIsString($physical_table_collation);
+
+			self::assertSame(
+				$physical_table_collation,
+				$schema['table_collation']
+			);
+
 			self::assertSame(['id'], $schema['primary_key']);
 
 			self::assertTrue($schema['fields']['id']['auto_increment']);
@@ -6462,12 +6491,25 @@ final class OModelMariaDbContractTest extends TestCase {
 				'nonbinary_checked_value' => OField::LONGTEXT
 			];
 
+			$expected_collations = [
+				'plain_value' => 'utf8mb4_unicode_ci',
+				'binary_value' => 'utf8mb4_bin',
+				'compound_value' => 'utf8mb4_bin',
+				'nonbinary_checked_value' => 'utf8mb4_unicode_ci'
+			];
+
 			foreach ($expected_types as $field => $type) {
 				self::assertSame($type, $schema['fields'][$field]['type']);
 
 				self::assertSame(
 					OTextType::getMaximumByteLength(OField::LONGTEXT),
 					$schema['fields'][$field]['max']
+				);
+
+				self::assertSame(
+					$expected_collations[$field] ?? null,
+					$schema['fields'][$field]['collation'],
+					"Unexpected generated collation for '{$field}'."
 				);
 			}
 
@@ -6503,19 +6545,30 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
-				'`plain_value` LONGTEXT',
-				'`binary_value` LONGTEXT',
-				'`compound_value` LONGTEXT',
-				'`nonbinary_checked_value` LONGTEXT',
+				'`plain_value` LONGTEXT COLLATE utf8mb4_unicode_ci',
+				'`binary_value` LONGTEXT COLLATE utf8mb4_bin',
+				'`compound_value` LONGTEXT COLLATE utf8mb4_bin',
+				'`nonbinary_checked_value` LONGTEXT COLLATE utf8mb4_unicode_ci',
 				'PRIMARY KEY (`id`)'
 			];
 
-			foreach ($expected_sql as $sql_definition) {
-				self::assertStringContainsString($sql_definition, $sql);
+			foreach ($expected_types as $field => $type) {
+				if ($type === OField::JSON) {
+					self::assertStringNotContainsString(
+						"`{$field}` JSON COLLATE",
+						$sql
+					);
+				}
 			}
+
+			self::assertStringContainsString(
+				'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
+					"COLLATE={$physical_table_collation}",
+				$sql
+			);
 
 			/*
 			 * Documents must retain their exact encoded representation.
@@ -6684,6 +6737,77 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame('{"valid":true}', $found->compound_value);
 
 			self::assertSame('true', $found->nonbinary_checked_value);
+
+			/*
+ * Ordinary textual comparisons must follow their physical MariaDB
+ * column collations without applying JSON binary equality.
+ */
+			self::assertSame(
+				1,
+				$class_name::count([
+					'plain_value' => 'Not a JSON document'
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'plain_value' => 'not a json document'
+				])
+			);
+
+			self::assertSame(
+				1,
+				$class_name::count([
+					'binary_value' => 'Not a JSON document'
+				])
+			);
+
+			self::assertSame(
+				0,
+				$class_name::count([
+					'binary_value' => 'not a json document'
+				])
+			);
+
+			$plain_matches = $class_name::where([
+				'plain_value' => 'not a json document'
+			]);
+
+			self::assertCount(1, $plain_matches);
+
+			self::assertSame($record->id, $plain_matches[0]->id);
+
+			self::assertSame(
+				'Not a JSON document',
+				$plain_matches[0]->plain_value
+			);
+
+			self::assertCount(
+				0,
+				$class_name::where([
+					'binary_value' => 'not a json document'
+				])
+			);
+
+			$plain_match = $class_name::findOneFresh([
+				'plain_value' => 'not a json document'
+			]);
+
+			self::assertInstanceOf(OModel::class, $plain_match);
+
+			self::assertSame($record->id, $plain_match->id);
+
+			self::assertSame(
+				'Not a JSON document',
+				$plain_match->plain_value
+			);
+
+			self::assertNull(
+				$class_name::findOneFresh([
+					'binary_value' => 'not a json document'
+				])
+			);
 
 			self::assertSame(
 				1,
