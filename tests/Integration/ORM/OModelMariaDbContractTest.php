@@ -3105,7 +3105,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				'ck_contract_json_object' =>
-				"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
+					"json_valid(`compound_value`) and json_type(`compound_value`) = 'OBJECT'",
 
 				'ck_contract_json_table' => 'json_valid(`table_checked_value`)',
 
@@ -6465,10 +6465,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertIsString($physical_table_collation);
 
-			self::assertSame(
-				$physical_table_collation,
-				$schema['table_collation']
-			);
+			self::assertSame($physical_table_collation, $schema['table_collation']);
 
 			self::assertSame(['id'], $schema['primary_key']);
 
@@ -6545,7 +6542,7 @@ final class OModelMariaDbContractTest extends TestCase {
 				"`json_null_value` JSON NOT NULL DEFAULT 'null'",
 				"`unicode_value` JSON NOT NULL DEFAULT '{$unicode_default}'",
 				'`escaped_value` JSON NOT NULL DEFAULT ' .
-					"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
+				"(CONVERT(UNHEX('{$escaped_hex}') USING utf8mb4))",
 				'`column_checked_value` JSON',
 				'`table_checked_value` JSON',
 				'`plain_value` LONGTEXT COLLATE utf8mb4_unicode_ci',
@@ -6557,16 +6554,12 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			foreach ($expected_types as $field => $type) {
 				if ($type === OField::JSON) {
-					self::assertStringNotContainsString(
-						"`{$field}` JSON COLLATE",
-						$sql
-					);
+					self::assertStringNotContainsString("`{$field}` JSON COLLATE", $sql);
 				}
 			}
 
 			self::assertStringContainsString(
-				'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
-					"COLLATE={$physical_table_collation}",
+				'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' . "COLLATE={$physical_table_collation}",
 				$sql
 			);
 
@@ -6739,9 +6732,9 @@ final class OModelMariaDbContractTest extends TestCase {
 			self::assertSame('true', $found->nonbinary_checked_value);
 
 			/*
- * Ordinary textual comparisons must follow their physical MariaDB
- * column collations without applying JSON binary equality.
- */
+			 * Ordinary textual comparisons must follow their physical MariaDB
+			 * column collations without applying JSON binary equality.
+			 */
 			self::assertSame(
 				1,
 				$class_name::count([
@@ -6778,10 +6771,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame($record->id, $plain_matches[0]->id);
 
-			self::assertSame(
-				'Not a JSON document',
-				$plain_matches[0]->plain_value
-			);
+			self::assertSame('Not a JSON document', $plain_matches[0]->plain_value);
 
 			self::assertCount(
 				0,
@@ -6798,10 +6788,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			self::assertSame($record->id, $plain_match->id);
 
-			self::assertSame(
-				'Not a JSON document',
-				$plain_match->plain_value
-			);
+			self::assertSame('Not a JSON document', $plain_match->plain_value);
 
 			self::assertNull(
 				$class_name::findOneFresh([
