@@ -8,6 +8,7 @@ use RuntimeException;
 use Exception;
 use PDO;
 use PDOException;
+use WeakReference;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer;
@@ -287,6 +288,11 @@ final class ODBTest extends TestCase {
 		self::assertInstanceOf(SqlContractPDO::class, $pdo);
 		self::assertSame($pdo, $odb->link);
 
+		$pdo->next_rows = [['value' => 41]];
+
+		self::assertTrue($odb->query('SELECT 41'));
+		self::assertSame([['value' => 41]], $odb->all());
+
 		$secondary_container = new SqlContractFactoryConnectionContainer();
 
 		$replacement = null;
@@ -347,7 +353,11 @@ final class ODBTest extends TestCase {
 			try {
 				$odb->query('SELECT 42');
 			} finally {
-				self::assertSame([], $pdo->queries);
+				self::assertSame(['SELECT 41'], $pdo->queries);
+
+				self::assertSame([], $odb->all());
+				self::assertSame(0, $odb->count());
+				self::assertNull($odb->next());
 
 				if ($replacement !== null) {
 					self::assertSame([], $replacement->queries);
@@ -449,13 +459,15 @@ final class ODBTest extends TestCase {
 			'connection lost during prepare' => ['prepare', 'HY000', 2006],
 			'connection lost during execute' => ['execute', 'HY000', 2013],
 			'connection lost during fetch' => ['fetch', 'HY000', 2013],
-			'duplicate key during execute' => ['execute', '23000', 1062]
+			'duplicate key during execute' => ['execute', '23000', 1062],
+			'connection lost during cursor release' => ['close', 'HY000', 2013]
 		];
 	}
 
 	/**
 	 * Verify that PDO exceptions from all query stages retain
-	 * their original identity and diagnostic information.
+	 * their original identity and diagnostic information,
+	 * discard previous results and release available cursors.
 	 */
 	#[DataProvider('queryPdoFailures')]
 	public function testQueryFailurePreservesPdoException(
@@ -468,9 +480,16 @@ final class ODBTest extends TestCase {
 
 		self::assertInstanceOf(SqlContractPDO::class, $pdo);
 
+		$pdo->next_rows = [['value' => 41]];
+
+		self::assertTrue($odb->query('SELECT 41'));
+		self::assertSame([['value' => 41]], $odb->all());
+
 		$original = new PDOException('Synthetic query failure.');
 
 		$original->errorInfo = [$sql_state, $driver_code, 'Synthetic query failure.'];
+
+		$pdo->next_rows = [['value' => 42]];
 
 		switch ($stage) {
 			case 'prepare':
@@ -483,6 +502,10 @@ final class ODBTest extends TestCase {
 
 			case 'fetch':
 				$pdo->next_fetch_all_exception = $original;
+				break;
+
+			case 'close':
+				$pdo->next_close_cursor_result = $original;
 				break;
 
 			default:
@@ -512,7 +535,17 @@ final class ODBTest extends TestCase {
 			);
 		}
 
-		self::assertSame(['SELECT 42'], $pdo->queries);
+		self::assertSame(['SELECT 41', 'SELECT 42'], $pdo->queries);
+
+		self::assertSame([], $odb->all());
+		self::assertSame(0, $odb->count());
+		self::assertNull($odb->next());
+
+		self::assertSame($stage === 'prepare' ? 1 : 2, count($pdo->statements));
+
+		foreach ($pdo->statements as $statement) {
+			self::assertSame(1, $statement->close_cursor_calls);
+		}
 
 		self::assertSame($pdo, $odb->link);
 
@@ -554,6 +587,173 @@ final class ODBTest extends TestCase {
 		self::assertSame(1, $pdo->rollback_calls);
 
 		self::assertFalse($pdo->inTransaction());
+
+		self::assertSame(['SELECT 42'], $pdo->queries);
+
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that completed statements are not retained by ODB
+	 * and that results can be explicitly discarded.
+	 */
+	public function testQueryReleasesStatementAndResults(): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$pdo->next_rows = [['value' => 42], ['value' => 43]];
+
+		self::assertTrue($odb->query('SELECT value FROM test_records'));
+
+		self::assertSame(2, $odb->count());
+		self::assertSame(['value' => 42], $odb->next());
+
+		self::assertCount(1, $pdo->statements);
+
+		self::assertSame(1, $pdo->statements[0]->close_cursor_calls);
+
+		$statement_reference = WeakReference::create($pdo->statements[0]);
+
+		$pdo->statements = [];
+
+		self::assertNull($statement_reference->get());
+
+		self::assertSame(['value' => 43], $odb->next());
+		self::assertNull($odb->next());
+
+		$odb->clearResults();
+
+		self::assertSame([], $odb->all());
+		self::assertSame(0, $odb->count());
+		self::assertNull($odb->next());
+
+		$odb->clearResults();
+
+		$pdo->next_rows = [['value' => 44]];
+
+		self::assertTrue($odb->query('SELECT 44'));
+
+		self::assertSame(1, $odb->count());
+		self::assertSame(['value' => 44], $odb->next());
+
+		self::assertSame($pdo, $odb->link);
+
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Provide unsuccessful PDO operations without exceptions.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function unsuccessfulQueryStages(): array {
+		return [
+			'prepare returns false' => ['prepare', 'Query error: Statement preparation failed.'],
+			'execute returns false' => ['execute', 'Query error: Statement execution failed.'],
+			'closeCursor returns false' => ['close', 'Query error: Cursor release failed.']
+		];
+	}
+
+	/**
+	 * Verify that unsuccessful PDO return values cannot be
+	 * reported as successful queries or publish result rows.
+	 */
+	#[DataProvider('unsuccessfulQueryStages')]
+	public function testUnsuccessfulQueryIsRejected(string $stage, string $expected_message): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$pdo->next_rows = [['value' => 41]];
+
+		self::assertTrue($odb->query('SELECT 41'));
+
+		$pdo->next_rows = [['value' => 42]];
+
+		switch ($stage) {
+			case 'prepare':
+				$pdo->next_prepare_result = false;
+				break;
+
+			case 'execute':
+				$pdo->next_execute_result = false;
+				break;
+
+			case 'close':
+				$pdo->next_close_cursor_result = false;
+				break;
+
+			default:
+				self::fail('Unknown query failure stage.');
+		}
+
+		try {
+			$odb->query('SELECT 42');
+
+			self::fail('Expected unsuccessful query to be rejected.');
+		} catch (Exception $failure) {
+			self::assertSame($expected_message, $failure->getMessage());
+		}
+
+		self::assertSame([], $odb->all());
+		self::assertSame(0, $odb->count());
+		self::assertNull($odb->next());
+
+		self::assertSame(['SELECT 41', 'SELECT 42'], $pdo->queries);
+
+		if ($stage === 'prepare') {
+			self::assertCount(1, $pdo->statements);
+		} else {
+			self::assertCount(2, $pdo->statements);
+
+			$statement = $pdo->statements[1];
+
+			self::assertSame(1, $statement->execute_calls);
+			self::assertSame(1, $statement->close_cursor_calls);
+
+			self::assertSame($stage === 'execute' ? 0 : 1, $statement->fetch_all_calls);
+		}
+
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that a secondary cursor release failure does not
+	 * replace the original query failure.
+	 */
+	public function testCursorReleaseFailurePreservesOriginalError(): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$original = new PDOException('Original execution failure.');
+
+		$cleanup_failure = new PDOException('Cursor release failure.');
+
+		$pdo->next_execute_result = $original;
+		$pdo->next_close_cursor_result = $cleanup_failure;
+
+		try {
+			$odb->query('SELECT 42');
+
+			self::fail('Expected database query failure.');
+		} catch (Exception $failure) {
+			self::assertSame('Query error: Original execution failure.', $failure->getMessage());
+
+			self::assertSame($original, $failure->getPrevious());
+		}
+
+		self::assertSame([], $odb->all());
+		self::assertSame(0, $odb->count());
+		self::assertNull($odb->next());
+
+		self::assertCount(1, $pdo->statements);
+
+		self::assertSame(1, $pdo->statements[0]->close_cursor_calls);
 
 		self::assertSame(['SELECT 42'], $pdo->queries);
 

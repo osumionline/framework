@@ -17,17 +17,23 @@ final class SqlContractStatement extends PDOStatement {
 	/** @var array<string, int> */
 	public array $bound_types = [];
 
+	public int $execute_calls = 0;
+	public int $fetch_all_calls = 0;
+	public int $close_cursor_calls = 0;
+
 	/**
 	 * Construct a detached PDO statement for SQL inspection.
 	 *
 	 * @param bool|\PDOException $execute_result Simulated execution result.
 	 * @param list<array<string, mixed>> $rows Simulated database rows.
 	 * @param \PDOException|null $fetch_all_exception Simulated fetch failure.
+	 * @param bool|\PDOException $close_cursor_result Simulated cursor release result.
 	 */
 	public function __construct(
 		private bool|\PDOException $execute_result = true,
 		private array $rows = [],
-		private ?\PDOException $fetch_all_exception = null
+		private ?\PDOException $fetch_all_exception = null,
+		private bool|\PDOException $close_cursor_result = true
 	) {}
 
 	/**
@@ -55,6 +61,8 @@ final class SqlContractStatement extends PDOStatement {
 	 * @throws \PDOException If an execution failure is configured.
 	 */
 	public function execute(?array $params = null): bool {
+		$this->execute_calls++;
+
 		if ($this->execute_result instanceof \PDOException) {
 			throw $this->execute_result;
 		}
@@ -73,6 +81,8 @@ final class SqlContractStatement extends PDOStatement {
 	 * @throws \PDOException If a fetch failure is configured.
 	 */
 	public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
+		$this->fetch_all_calls++;
+
 		if ($this->fetch_all_exception !== null) {
 			throw $this->fetch_all_exception;
 		}
@@ -95,5 +105,22 @@ final class SqlContractStatement extends PDOStatement {
 		int $offset = 0
 	): mixed {
 		return ['num' => 0];
+	}
+
+	/**
+	 * Simulate releasing the statement cursor.
+	 *
+	 * @return bool Configured cursor release result.
+	 *
+	 * @throws \PDOException If a cursor release failure is configured.
+	 */
+	public function closeCursor(): bool {
+		$this->close_cursor_calls++;
+
+		if ($this->close_cursor_result instanceof \PDOException) {
+			throw $this->close_cursor_result;
+		}
+
+		return $this->close_cursor_result;
 	}
 }

@@ -7,7 +7,6 @@ namespace Osumi\OsumiFramework\ORM;
 use PDO;
 use PDOException;
 use Exception;
-use PDOStatement;
 use Osumi\OsumiFramework\Exceptions\OTransactionException;
 
 class ODB {
@@ -19,7 +18,6 @@ class ODB {
 	private ?string $charset = 'UTF8';
 	private ?string $connection_index = null;
 	public ?PDO $link = null;
-	private ?PDOStatement $stmt = null;
 	/**
 	 * @var array<int, array<string, mixed>>
 	 */
@@ -246,25 +244,68 @@ class ODB {
 	}
 
 	/**
+	 * Discard previously retrieved query results.
+	 *
+	 * This does not close the database connection, modify any
+	 * transaction or invalidate the ORM result cache.
+	 *
+	 * @return void
+	 */
+	public function clearResults(): void {
+		$this->result = [];
+		$this->result_index = 0;
+	}
+
+	/**
 	 * Run a SQL command against the database.
+	 *
+	 * Previous results are discarded before starting the operation.
+	 * New results are published only after successful execution,
+	 * retrieval and cursor release.
 	 *
 	 * @param string $sql SQL command to execute.
 	 * @param array<array-key, mixed> $params Parameters bound to the SQL command.
 	 *
-	 * @return bool Result of the operation.
+	 * @return bool True when the operation completes successfully.
 	 *
-	 * @throws \Exception If the query cannot be executed.
+	 * @throws Exception If the query cannot be completed.
 	 */
 	public function query(string $sql, array $params = []): bool {
+		$this->clearResults();
+
 		OTransaction::assertConnection($this->link, $this->connection_index);
 
 		$this->assertRegisteredConnection(self::getActiveContainer());
 
 		try {
-			$this->stmt = $this->link->prepare($sql);
-			$this->stmt->execute($params);
-			$this->result = $this->stmt->fetchAll(PDO::FETCH_ASSOC);
-			$this->result_index = 0;
+			$stmt = $this->link->prepare($sql);
+
+			if ($stmt === false) {
+				throw new Exception('Query error: Statement preparation failed.');
+			}
+
+			try {
+				if (!$stmt->execute($params)) {
+					throw new Exception('Query error: Statement execution failed.');
+				}
+
+				$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+			} catch (\Throwable $failure) {
+				try {
+					$stmt->closeCursor();
+				} catch (\Throwable) {
+					// Preserve the original query failure.
+				}
+
+				throw $failure;
+			}
+
+			if (!$stmt->closeCursor()) {
+				throw new Exception('Query error: Cursor release failed.');
+			}
+
+			$this->result = $rows;
+
 			return true;
 		} catch (PDOException $e) {
 			throw new Exception('Query error: ' . $e->getMessage(), 0, $e);
