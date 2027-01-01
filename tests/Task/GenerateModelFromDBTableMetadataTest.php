@@ -161,7 +161,29 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 			]
 		]);
 
-		$this->pdo->setResponseForQuery(3, []);
+		$this->pdo->setResponseForQuery(3, [$this->indexRow('PRIMARY', 'id', true)]);
+		$this->pdo->setResponseForQuery(4, []);
+	}
+
+	/**
+	 * Build synthetic MariaDB index metadata.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function indexRow(string $name, string $column, bool $unique): array {
+		return [
+			'INDEX_NAME' => $name,
+			'COLUMN_NAME' => $column,
+			'NON_UNIQUE' => $unique ? 0 : 1,
+			'SEQ_IN_INDEX' => 1,
+			'INDEX_TYPE' => 'BTREE',
+			'COLLATION' => 'A',
+			'SUB_PART' => null,
+			'PACKED' => null,
+			'IGNORED' => 'NO',
+			'COMMENT' => '',
+			'INDEX_COMMENT' => ''
+		];
 	}
 
 	/**
@@ -309,7 +331,7 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 
 		self::assertSame(3, $schema['fields']['deleted_at']['timestamp_precision']);
 
-		self::assertCount(4, $this->pdo->queries);
+		self::assertCount(5, $this->pdo->queries);
 
 		if (!$supports_ddl) {
 			$this->expectException(LogicException::class);
@@ -351,7 +373,7 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 
 		$this->runGenerator();
 
-		self::assertCount(4, $this->pdo->queries);
+		self::assertCount(5, $this->pdo->queries);
 
 		self::assertStringContainsString(
 			'CAST(CONVERT(t.`TABLE_COMMENT` USING utf8mb4) AS BINARY) AS `table_comment`',
@@ -378,7 +400,161 @@ final class GenerateModelFromDBTableMetadataTest extends TestCase {
 			$this->pdo->queries[2]
 		);
 
-		self::assertStringContainsString('rc.TABLE_NAME = kcu.TABLE_NAME', $this->pdo->queries[3]);
+		self::assertStringContainsString('INFORMATION_SCHEMA.`STATISTICS`', $this->pdo->queries[3]);
+
+		self::assertStringContainsString(
+			'CAST(s.`TABLE_NAME` AS BINARY) = CAST(:table_name_exact AS BINARY)',
+			$this->pdo->queries[3]
+		);
+
+		self::assertStringContainsString('kcu.`TABLE_NAME` = rc.`TABLE_NAME`', $this->pdo->queries[4]);
+	}
+
+	/**
+	 * Exercise the full metadata-to-PHP path, including a named foreign key.
+	 */
+	public function testRunPreservesExplicitConstraintsAndSimpleInverseHelper(): void {
+		$parent = 'db_metadata_inverse_parent';
+		$child = 'db_metadata_inverse_child';
+		$database = 'ofw_schema_metadata_spy';
+
+		$this->pdo->setResponseForQuery(0, [
+			[
+				'table_name' => $parent,
+				'table_comment' => '',
+				'table_collation' => 'utf8mb4_bin'
+			],
+			[
+				'table_name' => $child,
+				'table_comment' => '',
+				'table_collation' => 'utf8mb4_bin'
+			]
+		]);
+
+		$this->pdo->setResponseForQuery(1, [
+			$this->column('id', [
+				'IS_NULLABLE' => 'NO',
+				'EXTRA' => 'auto_increment'
+			]),
+			$this->timestampColumn('created_at', '', 3),
+			$this->timestampColumn('updated_at', '', 3)
+		]);
+
+		$this->pdo->setResponseForQuery(2, [
+			[
+				'TABLE_SCHEMA' => $database,
+				'TABLE_NAME' => $parent,
+				'COLUMN_NAME' => 'id',
+				'ORDINAL_POSITION' => 1,
+				'EXTRA' => 'auto_increment'
+			]
+		]);
+
+		$this->pdo->setResponseForQuery(3, [$this->indexRow('PRIMARY', 'id', true)]);
+
+		$this->pdo->setResponseForQuery(4, [
+			$this->column('id', [
+				'IS_NULLABLE' => 'NO',
+				'EXTRA' => 'auto_increment'
+			]),
+			$this->column('parent_id'),
+			$this->timestampColumn('created_at', '', 3),
+			$this->timestampColumn('updated_at', '', 3)
+		]);
+
+		$this->pdo->setResponseForQuery(5, [
+			[
+				'TABLE_SCHEMA' => $database,
+				'TABLE_NAME' => $child,
+				'COLUMN_NAME' => 'id',
+				'ORDINAL_POSITION' => 1,
+				'EXTRA' => 'auto_increment'
+			]
+		]);
+
+		$this->pdo->setResponseForQuery(6, [
+			$this->indexRow('PRIMARY', 'id', true),
+			$this->indexRow('idx_parent', 'parent_id', false)
+		]);
+
+		$this->pdo->setResponseForQuery(7, [
+			[
+				'CONSTRAINT_SCHEMA' => $database,
+				'TABLE_NAME' => $child,
+				'CONSTRAINT_NAME' => 'fk_parent',
+				'COLUMN_NAME' => 'parent_id',
+				'CONSTRAINT_REFERENCED_TABLE_NAME' => $parent,
+				'REFERENCED_TABLE_SCHEMA' => $database,
+				'REFERENCED_TABLE_NAME' => $parent,
+				'REFERENCED_COLUMN_NAME' => 'id',
+				'ORDINAL_POSITION' => 1,
+				'MATCH_OPTION' => 'NONE',
+				'DELETE_RULE' => 'SET NULL',
+				'UPDATE_RULE' => 'CASCADE'
+			]
+		]);
+
+		$output = $this->runGenerator();
+
+		self::assertStringContainsString('Generated DbMetadataInverseParent', $output);
+		self::assertStringContainsString('Generated DbMetadataInverseChild', $output);
+
+		$parent_model = $this->loadGeneratedModel('DbMetadataInverseParent');
+		$child_model = $this->loadGeneratedModel('DbMetadataInverseChild');
+		$schema = $child_model->getModel();
+
+		self::assertSame(
+			[
+				[
+					'name' => 'idx_parent',
+					'columns' => ['parent_id'],
+					'unique' => false
+				]
+			],
+			$schema['table_indexes']
+		);
+
+		self::assertSame(
+			[
+				[
+					'name' => 'fk_parent',
+					'columns' => ['parent_id'],
+					'referenced_table' => $parent,
+					'referenced_columns' => ['id'],
+					'on_delete' => 'SET NULL',
+					'on_update' => 'CASCADE'
+				]
+			],
+			$schema['table_foreign_keys']
+		);
+
+		self::assertEmpty($schema['fields']['parent_id']['ref']);
+
+		$sql = $child_model->toSQL();
+
+		self::assertStringContainsString('KEY `idx_parent` USING BTREE (`parent_id`)', $sql);
+
+		self::assertStringContainsString(
+			"ADD CONSTRAINT `fk_parent` FOREIGN KEY (`parent_id`) REFERENCES `{$parent}` (`id`) " .
+				'ON DELETE SET NULL ON UPDATE CASCADE',
+			$sql
+		);
+
+		self::assertStringNotContainsString('ADD KEY', $sql);
+
+		self::assertTrue(method_exists($parent_model, 'getDbMetadataInverseChilds'));
+
+		$parent_model->id = null;
+
+		self::assertSame([], $parent_model->getDbMetadataInverseChilds());
+
+		self::assertCount(8, $this->pdo->queries);
+
+		$parent_model->setDbMetadataInverseChilds([$child_model]);
+
+		self::assertSame([$child_model], $parent_model->getDbMetadataInverseChilds());
+
+		self::assertCount(8, $this->pdo->queries);
 	}
 
 	/**

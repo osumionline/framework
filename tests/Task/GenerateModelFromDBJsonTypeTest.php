@@ -392,25 +392,43 @@ final class GenerateModelFromDBJsonTypeTest extends TestCase {
 
 		$this->pdo->next_rows = [
 			[
+				'CONSTRAINT_SCHEMA' => 'test_db',
 				'TABLE_NAME' => 'json_records',
+				'CONSTRAINT_NAME' => 'fk_payload',
 				'COLUMN_NAME' => 'payload',
+				'CONSTRAINT_REFERENCED_TABLE_NAME' => 'parent_records',
+				'REFERENCED_TABLE_SCHEMA' => 'test_db',
 				'REFERENCED_TABLE_NAME' => 'parent_records',
-				'REFERENCED_COLUMN_NAME' => 'id'
+				'REFERENCED_COLUMN_NAME' => 'id',
+				'ORDINAL_POSITION' => 1,
+				'MATCH_OPTION' => 'NONE',
+				'DELETE_RULE' => 'RESTRICT',
+				'UPDATE_RULE' => 'RESTRICT'
 			]
 		];
 
 		$task = $this->createTask();
 
-		$method = new ReflectionMethod($task, 'getRefs');
+		$method = new ReflectionMethod($task, 'getForeignKeys');
 
 		$this->expectException(RuntimeException::class);
 
-		$this->expectExceptionMessage("Foreign key field 'payload' cannot use OField::JSON");
+		$this->expectExceptionMessage("cannot use column 'payload' of type 'JSON'");
 
 		$method->invoke($task, [
 			[
 				'name' => 'json_records',
 				'fields' => $fields
+			],
+			[
+				'name' => 'parent_records',
+				'fields' => [
+					[
+						'name' => 'id',
+						'decorator' => 'OPK',
+						'type' => 'OField::INT'
+					]
+				]
 			]
 		]);
 	}

@@ -7379,7 +7379,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			$get_pk = new ReflectionMethod($task, 'getPK');
 
-			$get_refs = new ReflectionMethod($task, 'getRefs');
+			$get_indexes = new ReflectionMethod($task, 'getIndexes');
 
 			$set_mode = $pdo->prepare('SET SESSION sql_mode = :sql_mode');
 
@@ -7462,16 +7462,15 @@ final class OModelMariaDbContractTest extends TestCase {
 
 						self::assertIsArray($model);
 
-						$models = $get_refs->invoke($task, [$model]);
+						$model = $get_indexes->invoke($task, $model);
 
-						self::assertIsArray($models);
-						self::assertCount(1, $models);
-						self::assertSame(self::SCHEMA_METADATA_TABLE_COLLATION, $models[0]['collation']);
+						self::assertIsArray($model);
+						self::assertSame(self::SCHEMA_METADATA_TABLE_COLLATION, $model['collation']);
 
 						if ($definition === null) {
-							$definition = $models[0];
+							$definition = $model;
 						} else {
-							self::assertSame($definition, $models[0]);
+							self::assertSame($definition, $model);
 						}
 					}
 				}

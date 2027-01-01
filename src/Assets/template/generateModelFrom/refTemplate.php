@@ -18,6 +18,9 @@
 	 */
 	public function get{{to}}s(): array {
 		if (is_null($this->{{to_name}}s)) {
+			if (($this->{{from_field}} ?? null) === null) {
+				return [];
+			}
 			$this->load{{to}}s();
 		}
 		return $this->{{to_name}}s;

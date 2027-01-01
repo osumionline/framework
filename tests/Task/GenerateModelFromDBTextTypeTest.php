@@ -160,7 +160,7 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		$task = new GenerateModelFromDBTask();
 
-		$method = new ReflectionMethod($task, 'getRefs');
+		$method = new ReflectionMethod($task, 'getForeignKeys');
 
 		$result = $method->invoke($task, $models);
 
@@ -600,28 +600,53 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		$this->expectException(RuntimeException::class);
 
-		$this->expectExceptionMessage("Foreign key field 'parent_id'");
+		$this->expectExceptionMessage("cannot use column 'parent_id'");
 
 		$this->applyReferences(
 			[
 				[
 					'name' => 'child_records',
 					'fields' => $fields
+				],
+				[
+					'name' => 'parent_records',
+					'fields' => [
+						[
+							'name' => 'id',
+							'decorator' => 'OPK',
+							'type' => 'OField::CHAR'
+						]
+					]
 				]
 			],
-			[
-				[
-					'TABLE_NAME' => 'child_records',
-					'COLUMN_NAME' => 'parent_id',
-					'REFERENCED_TABLE_NAME' => 'parent_records',
-					'REFERENCED_COLUMN_NAME' => 'id'
-				]
-			]
+			[$this->foreignKeyRow()]
 		);
 	}
 
 	/**
-	 * Verify that canonical CHAR fields retain valid references.
+	 * Build physical foreign key metadata for a child-to-parent relationship.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function foreignKeyRow(): array {
+		return [
+			'CONSTRAINT_SCHEMA' => 'test_db',
+			'TABLE_NAME' => 'child_records',
+			'CONSTRAINT_NAME' => 'fk_parent',
+			'COLUMN_NAME' => 'parent_id',
+			'CONSTRAINT_REFERENCED_TABLE_NAME' => 'parent_records',
+			'REFERENCED_TABLE_SCHEMA' => 'test_db',
+			'REFERENCED_TABLE_NAME' => 'parent_records',
+			'REFERENCED_COLUMN_NAME' => 'id',
+			'ORDINAL_POSITION' => 1,
+			'MATCH_OPTION' => 'NONE',
+			'DELETE_RULE' => 'RESTRICT',
+			'UPDATE_RULE' => 'CASCADE'
+		];
+	}
+
+	/**
+	 * Verify that canonical CHAR fields retain valid table-level references.
 	 */
 	public function testCharForeignKeyIsPreserved(): void {
 		$fields = $this->readColumns([
@@ -632,17 +657,29 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 			[
 				[
 					'name' => 'child_records',
-					'fields' => $fields
+					'fields' => $fields,
+					'indexes' => [
+						[
+							'name' => 'idx_parent',
+							'columns' => ['parent_id'],
+							'unique' => false
+						]
+					]
+				],
+				[
+					'name' => 'parent_records',
+					'fields' => [
+						[
+							'name' => 'id',
+							'decorator' => 'OPK',
+							'type' => 'OField::CHAR',
+							'max' => 4,
+							'collation' => 'utf8mb4_bin'
+						]
+					]
 				]
 			],
-			[
-				[
-					'TABLE_NAME' => 'child_records',
-					'COLUMN_NAME' => 'parent_id',
-					'REFERENCED_TABLE_NAME' => 'parent_records',
-					'REFERENCED_COLUMN_NAME' => 'id'
-				]
-			]
+			[$this->foreignKeyRow()]
 		);
 
 		$field = $models[0]['fields'][0];
@@ -651,9 +688,23 @@ final class GenerateModelFromDBTextTypeTest extends TestCase {
 
 		self::assertSame(4, $field['max']);
 
-		self::assertSame('parent_records.id', $field['ref']);
+		self::assertEmpty($field['ref'] ?? '');
 
 		self::assertSame('utf8mb4_bin', $field['collation']);
+
+		self::assertSame(
+			[
+				[
+					'name' => 'fk_parent',
+					'columns' => ['parent_id'],
+					'referenced_table' => 'parent_records',
+					'referenced_columns' => ['id'],
+					'on_delete' => 'RESTRICT',
+					'on_update' => 'CASCADE'
+				]
+			],
+			$models[0]['foreign_keys']
+		);
 	}
 
 	/**

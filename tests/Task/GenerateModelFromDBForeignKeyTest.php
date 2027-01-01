@@ -301,6 +301,84 @@ final class GenerateModelFromDBForeignKeyTest extends TestCase {
 		self::assertStringContainsString('kcu.`ORDINAL_POSITION`', $sql);
 	}
 
+	/**
+	 * Derive inverse helpers without performing any additional metadata queries.
+	 *
+	 * @param list<array<string, mixed>> $models Model definitions.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function deriveInverseRefs(array $models): array {
+		$task = $this->createTask();
+
+		$method = new ReflectionMethod($task, 'getInverseRefs');
+
+		$result = $method->invoke($task, $models);
+
+		self::assertIsArray($result);
+
+		return $result;
+	}
+
+	public function testOnlySingleColumnRelationshipsGenerateInverseHelpers(): void {
+		$models = $this->introspectForeignKeys(self::foreignKeyRows());
+
+		$result = $this->deriveInverseRefs($models);
+
+		self::assertSame([], $result[0]['refs']);
+		self::assertSame([], $result[1]['refs']);
+		self::assertSame(
+			[
+				[
+					'to' => 'db_fk_orders',
+					'field_from' => 'id',
+					'field_to' => 'region_id'
+				]
+			],
+			$result[2]['refs']
+		);
+
+		foreach ($models as $position => $model) {
+			self::assertSame($model['foreign_keys'], $result[$position]['foreign_keys']);
+			self::assertSame($model['fields'], $result[$position]['fields']);
+		}
+
+		self::assertCount(1, $this->pdo->queries);
+	}
+
+	public function testMultipleRelationshipsToTheSameTableDoNotGenerateInverseHelpers(): void {
+		$rows = self::foreignKeyRows();
+
+		$rows[] = self::foreignKeyRow('fk_region_backup', 'tenant_id', 'db_fk_regions', 'id');
+
+		$models = $this->introspectForeignKeys($rows);
+
+		$result = $this->deriveInverseRefs($models);
+
+		foreach ($result as $model) {
+			self::assertSame([], $model['refs']);
+		}
+
+		self::assertCount(3, $result[1]['foreign_keys']);
+		self::assertSame($models[1]['foreign_keys'], $result[1]['foreign_keys']);
+		self::assertCount(1, $this->pdo->queries);
+	}
+
+	public function testInverseHelperDoesNotOverwritePhysicalField(): void {
+		$models = self::models();
+
+		$models[2]['fields'][] = self::integerField('db_fk_orderss');
+
+		$models = $this->introspectForeignKeys(self::foreignKeyRows(), $models);
+
+		$result = $this->deriveInverseRefs($models);
+
+		self::assertSame([], $result[2]['refs']);
+		self::assertSame($models[2]['fields'], $result[2]['fields']);
+		self::assertSame(self::expectedForeignKeys(), $result[1]['foreign_keys']);
+		self::assertCount(1, $this->pdo->queries);
+	}
+
 	public function testTablesWithoutForeignKeys(): void {
 		$models = $this->introspectForeignKeys([]);
 

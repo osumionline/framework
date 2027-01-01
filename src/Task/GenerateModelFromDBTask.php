@@ -8,6 +8,7 @@ use Osumi\OsumiFramework\Core\OTask;
 use Osumi\OsumiFramework\Tools\OTools;
 use Osumi\OsumiFramework\Tools\OBuild;
 use Osumi\OsumiFramework\ORM\ODB;
+use Osumi\OsumiFramework\ORM\OModel;
 use Osumi\OsumiFramework\ORM\OField;
 use Osumi\OsumiFramework\ORM\OIntegerType;
 use Osumi\OsumiFramework\ORM\OTimestampPrecision;
@@ -1872,136 +1873,59 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
-	 * Apply foreign key relationship information to model definitions.
+	 * Derive optional legacy inverse relationship helpers from physical foreign keys.
 	 *
-	 * @param list<array{
-	 *     name: string,
-	 *     comment?: string,
-	 *     collation?: string,
-	 *     fields: list<array{
-	 *         name: string,
-	 *         decorator: string,
-	 *         comment: string,
-	 *         collation?: string,
-	 *         attribute_type?: string,
-	 *         type?: string,
-	 *         unsigned?: bool,
-	 *         database_managed?: bool,
-	 *         generated?: string|null,
-	 *         nullable?: bool,
-	 *         default?: string|int|float|bool|null,
-	 *         max?: int,
-	 *         ref?: string
-	 *     }>,
-	 *     refs?: list<array{
-	 *         to: string,
-	 *         field_from: string,
-	 *         field_to: string
-	 *     }>
-	 * }> $models Model definitions.
+	 * Only unambiguous single-column relationships can use the existing
+	 * helper naming and query convention. Constraints are preserved regardless
+	 * of whether an inverse helper can be generated.
 	 *
-	 * @return list<array{
-	 *     name: string,
-	 *     comment?: string,
-	 *     collation?: string,
-	 *     fields: list<array{
-	 *         name: string,
-	 *         decorator: string,
-	 *         comment: string,
-	 *         collation?: string,
-	 *         attribute_type?: string,
-	 *         type?: string,
-	 *         unsigned?: bool,
-	 *         database_managed?: bool,
-	 *         generated?: string|null,
-	 *         nullable?: bool,
-	 *         default?: string|int|float|bool|null,
-	 *         max?: int,
-	 *     	   precision?: int,
-	 *         scale?: int,
-	 *         timestamp_precision?: int,
-	 *         ref?: string
-	 *     }>,
-	 *     refs?: list<array{
-	 *         to: string,
-	 *         field_from: string,
-	 *         field_to: string
-	 *     }>
-	 * }> Updated model definitions.
+	 * @param list<array<string, mixed>> $models Validated model definitions.
+	 *
+	 * @return list<array<string, mixed>> Model definitions with inverse helpers.
 	 */
-	private function getRefs(array $models): array {
-		$sql = "SELECT
-			kcu.TABLE_NAME,
-			kcu.COLUMN_NAME,
-			kcu.REFERENCED_TABLE_NAME,
-			kcu.REFERENCED_COLUMN_NAME
-		FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
-		JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
-			ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
-			AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
-			AND rc.TABLE_NAME = kcu.TABLE_NAME
-			AND CAST(rc.CONSTRAINT_SCHEMA AS BINARY) =
-				CAST(kcu.CONSTRAINT_SCHEMA AS BINARY)
-			AND CAST(rc.CONSTRAINT_NAME AS BINARY) =
-				CAST(kcu.CONSTRAINT_NAME AS BINARY)
-			AND CAST(rc.TABLE_NAME AS BINARY) =
-				CAST(kcu.TABLE_NAME AS BINARY)
-		WHERE kcu.TABLE_SCHEMA = :db_name
-			AND (
-				@@lower_case_table_names <> 0
-				OR CAST(kcu.TABLE_SCHEMA AS BINARY) = CAST(:db_name_exact AS BINARY)
-			)
-			AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
-		ORDER BY kcu.TABLE_NAME, kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION";
+	private function getInverseRefs(array $models): array {
+		$positions = [];
+		$field_names = [];
 
-		$db = new ODB();
-		$db->query($sql, [
-			'db_name' => $this->db_name,
-			'db_name_exact' => $this->db_name
-		]);
-
-		$refs = [];
-
-		while ($res = $db->next()) {
-			$refs[] = $res;
+		foreach ($models as $position => $model) {
+			$positions[$model['name']] = $position;
+			$field_names[$model['name']] = array_column($model['fields'], 'name');
+			$models[$position]['refs'] = [];
 		}
 
-		foreach ($refs as $ref) {
-			for ($i = 0; $i < count($models); $i++) {
-				if ($models[$i]['name'] === $ref['TABLE_NAME']) {
-					for ($j = 0; $j < count($models[$i]['fields']); $j++) {
-						if ($models[$i]['fields'][$j]['name'] === $ref['COLUMN_NAME']) {
-							$models[$i]['fields'][$j]['ref'] =
-								$ref['REFERENCED_TABLE_NAME'] . '.' . $ref['REFERENCED_COLUMN_NAME'];
+		$base_model = new \ReflectionClass(OModel::class);
 
-							$this->validateFieldDefinition($models[$i]['fields'][$j]);
-						}
-					}
+		foreach ($models as $model) {
+			$source = $model['name'];
+			$targets = [];
+
+			foreach ($model['foreign_keys'] as $foreign_key) {
+				$targets[$foreign_key['referenced_table']][] = $foreign_key;
+			}
+
+			foreach ($targets as $target => $keys) {
+				if (count($keys) !== 1 || count($keys[0]['columns']) !== 1) {
+					continue;
 				}
 
-				if ($models[$i]['name'] === $ref['REFERENCED_TABLE_NAME']) {
-					foreach ($models[$i]['fields'] as $field) {
-						if (
-							$field['name'] === $ref['REFERENCED_COLUMN_NAME'] &&
-							($field['generated'] ?? null) !== null
-						) {
-							throw new \RuntimeException(
-								"Generated database column '{$field['name']}' " .
-									'cannot be referenced by a foreign key.'
-							);
-						}
-					}
+				$property = $source . 's';
+				$method_suffix = OTools::underscoresToCamelCase($source, true) . 's';
 
-					if (!isset($models[$i]['refs'])) {
-						$models[$i]['refs'] = [];
-					}
-
-					$models[$i]['refs'][] = [
-						'to' => $ref['TABLE_NAME'],
-						'field_from' => $ref['REFERENCED_COLUMN_NAME'],
-						'field_to' => $ref['COLUMN_NAME']
-					];
+				if (
+					in_array($property, $field_names[$target], true) ||
+					$base_model->hasProperty($property) ||
+					$base_model->hasMethod('get' . $method_suffix) ||
+					$base_model->hasMethod('set' . $method_suffix) ||
+					$base_model->hasMethod('load' . $method_suffix)
+				) {
+					continue;
 				}
+
+				$models[$positions[$target]]['refs'][] = [
+					'to' => $source,
+					'field_from' => $keys[0]['referenced_columns'][0],
+					'field_to' => $keys[0]['columns'][0]
+				];
 			}
 		}
 
@@ -2133,10 +2057,12 @@ class GenerateModelFromDBTask extends OTask {
 			];
 
 			$model = $this->getPK($model);
+			$model = $this->getIndexes($model);
 
 			$models[] = $model;
 		}
-		$models = $this->getRefs($models);
+		$models = $this->getForeignKeys($models);
+		$models = $this->getInverseRefs($models);
 
 		$model_path = $this->getConfig()->getDir('app_model');
 		if (!is_dir($model_path) && !mkdir($model_path, 0755, true)) {

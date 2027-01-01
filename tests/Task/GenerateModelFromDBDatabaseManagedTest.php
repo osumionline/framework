@@ -531,7 +531,7 @@ final class GenerateModelFromDBDatabaseManagedTest extends TestCase {
 	 */
 	public static function generatedReferenceProvider(): array {
 		return [
-			'generated source' => [true, 'A generated field cannot define a foreign key reference'],
+			'generated source' => [true, 'cannot use generated column'],
 			'generated target' => [false, 'cannot be referenced by a foreign key']
 		];
 	}
@@ -573,6 +573,17 @@ final class GenerateModelFromDBDatabaseManagedTest extends TestCase {
 
 		$this->expectExceptionMessage($message);
 
-		$this->queryMetadata('getRefs', [$ref], $models);
+		$ref = array_merge($ref, [
+			'CONSTRAINT_SCHEMA' => 'test_db',
+			'REFERENCED_TABLE_SCHEMA' => 'test_db',
+			'CONSTRAINT_NAME' => 'fk_generated',
+			'CONSTRAINT_REFERENCED_TABLE_NAME' => $ref['REFERENCED_TABLE_NAME'],
+			'ORDINAL_POSITION' => 1,
+			'MATCH_OPTION' => 'NONE',
+			'DELETE_RULE' => 'RESTRICT',
+			'UPDATE_RULE' => 'RESTRICT'
+		]);
+
+		$this->queryMetadata('getForeignKeys', [$ref], $models);
 	}
 }
