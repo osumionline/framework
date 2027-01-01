@@ -37,6 +37,11 @@ abstract class OModel {
 	 *     table_name: string,
 	 *     table_comment: string,
 	 *     table_collation: string|null,
+	 *     table_indexes: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         unique: bool
+	 *     }>,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -899,6 +904,7 @@ abstract class OModel {
 				'table_name' => self::resolveTableName($reflection, $table),
 				'table_comment' => $table->comment,
 				'table_collation' => $table->collation,
+				'table_indexes' => $table->indexes,
 				'fields' => [],
 				'primary_key' => [],
 				'database_managed_fields' => [],
@@ -1066,6 +1072,8 @@ abstract class OModel {
 					$schema['fields'][$pk_field]['auto_increment'] = false;
 				}
 			}
+
+			OSqlIndex::assertModelColumns($schema['table_indexes'], $schema['fields']);
 
 			self::$schema_cache[$class_name] = $schema;
 			unset(self::$select_projection_cache[$class_name]);
@@ -3241,6 +3249,11 @@ abstract class OModel {
 	 *     table_name: string,
 	 *     table_comment: string,
 	 *     table_collation: string|null,
+	 *     table_indexes: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         unique: bool
+	 *     }>,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -3392,6 +3405,7 @@ abstract class OModel {
 		$primary_key = [];
 		$foreign_keys = [];
 		$keys = [];
+		$explicit_index_names = array_map('strtolower', array_column($schema['table_indexes'], 'name'));
 
 		foreach ($fields as $field_name => $field) {
 			$sql_field = "`{$field_name}`";
@@ -3553,8 +3567,17 @@ abstract class OModel {
 				$ref_column = self::validateSqlIdentifier($ref_column, 'reference column');
 				$constraint_name = "fk_{$table_name}_{$field_name}_{$ref_table}";
 
+				$legacy_index_name = "{$constraint_name}_idx";
+
+				if (in_array(strtolower($legacy_index_name), $explicit_index_names, true)) {
+					throw new \LogicException(
+						"Explicit index '{$legacy_index_name}' conflicts " .
+							"with a legacy foreign key index in table '{$table_name}'."
+					);
+				}
+
 				$foreign_keys[] = "ADD CONSTRAINT `{$constraint_name}` FOREIGN KEY (`{$field_name}`) REFERENCES `{$ref_table}` (`{$ref_column}`) ON DELETE NO ACTION ON UPDATE NO ACTION";
-				$keys[] = "ADD KEY `{$constraint_name}_idx` (`{$field_name}`)";
+				$keys[] = "ADD KEY `{$legacy_index_name}` (`{$field_name}`)";
 			}
 
 			// Add field to SQL array
@@ -3568,6 +3591,14 @@ abstract class OModel {
 		// Add primary key
 		if (!empty($primary_key)) {
 			$sql .= ",\n  PRIMARY KEY (" . implode(', ', $primary_key) . ')';
+		}
+
+		// Add explicit indexes
+		foreach ($schema['table_indexes'] as $index) {
+			$type = $index['unique'] ? 'UNIQUE KEY' : 'KEY';
+			$columns = implode('`, `', $index['columns']);
+
+			$sql .= ",\n  {$type} `{$index['name']}` USING BTREE (`{$columns}`)";
 		}
 
 		$sql .= "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE={$table_collation}";
