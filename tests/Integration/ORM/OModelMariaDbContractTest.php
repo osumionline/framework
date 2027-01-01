@@ -46,6 +46,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class OModelMariaDbContractTest extends TestCase {
 	private const string DATABASE = 'ofw10_orm_contract_test';
 	private const string LOCK_NAME = 'ofw10_orm_s05_contract';
+	private const int EXPECTED_TABLE_COUNT = 12;
 
 	private const string SCHEMA_METADATA_TABLE = 'orm_contract_schema__Records';
 
@@ -2636,6 +2637,18 @@ final class OModelMariaDbContractTest extends TestCase {
 		self::assertSame(
 			[
 				[
+					'TABLE_NAME' => 'orm_contract_constraint_customers',
+					'ENGINE' => 'InnoDB'
+				],
+				[
+					'TABLE_NAME' => 'orm_contract_constraint_orders',
+					'ENGINE' => 'InnoDB'
+				],
+				[
+					'TABLE_NAME' => 'orm_contract_constraint_regions',
+					'ENGINE' => 'InnoDB'
+				],
+				[
 					'TABLE_NAME' => 'orm_contract_generated_records',
 					'ENGINE' => 'InnoDB'
 				],
@@ -2690,6 +2703,22 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame(
 			[
+				'orm_contract_constraint_customers.tenant_id:int:NO:-1',
+				'orm_contract_constraint_customers.code:varchar:NO:30',
+				'orm_contract_constraint_customers.created_at:datetime:NO:3',
+				'orm_contract_constraint_customers.updated_at:datetime:NO:3',
+
+				'orm_contract_constraint_orders.id:int:NO:-1',
+				'orm_contract_constraint_orders.tenant_id:int:NO:-1',
+				'orm_contract_constraint_orders.customer_code:varchar:YES:30',
+				'orm_contract_constraint_orders.region_id:int:YES:-1',
+				'orm_contract_constraint_orders.order_code:varchar:NO:32',
+				'orm_contract_constraint_orders.created_at:datetime:NO:3',
+				'orm_contract_constraint_orders.updated_at:datetime:NO:3',
+
+				'orm_contract_constraint_regions.id:int:NO:-1',
+				'orm_contract_constraint_regions.created_at:datetime:NO:3',
+				'orm_contract_constraint_regions.updated_at:datetime:NO:3',
 				'orm_contract_generated_records.id:int:NO:-1',
 				'orm_contract_generated_records.quantity:int:NO:-1',
 				'orm_contract_generated_records.unit_price:decimal:NO:-1',
@@ -2874,6 +2903,7 @@ final class OModelMariaDbContractTest extends TestCase {
 		$this->assertJsonFixtureSchema($pdo);
 		$this->assertGeneratedFixtureSchema($pdo);
 		$this->assertSchemaMetadataFixtureSchema($pdo);
+		$this->assertConstraintFixtureSchema($pdo);
 
 		$keys = $pdo
 			->query(
@@ -2886,6 +2916,10 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertSame(
 			[
+				'orm_contract_constraint_customers.tenant_id',
+				'orm_contract_constraint_customers.code',
+				'orm_contract_constraint_orders.id',
+				'orm_contract_constraint_regions.id',
 				'orm_contract_generated_records.id',
 				'orm_contract_json_records.id',
 				'orm_contract_memberships.tenant_id',
@@ -2944,6 +2978,144 @@ final class OModelMariaDbContractTest extends TestCase {
 			0,
 			(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_schema__Records`')->fetchColumn()
 		);
+	}
+
+	/**
+	 * Verify the native index and foreign key fixtures.
+	 *
+	 * @param PDO $pdo Active connection to the authorized test database.
+	 *
+	 * @return void
+	 */
+	private function assertConstraintFixtureSchema(PDO $pdo): void {
+		self::assertSame(1, (int) $pdo->query('SELECT @@SESSION.foreign_key_checks')->fetchColumn());
+
+		$indexes = $pdo
+			->query(
+				"SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME, ':', " .
+					"COLUMN_NAME, ':', NON_UNIQUE, ':', SEQ_IN_INDEX) AS signature, " .
+					'INDEX_TYPE, COLLATION, SUB_PART, PACKED, IGNORED, ' .
+					'COMMENT, INDEX_COMMENT ' .
+					'FROM information_schema.STATISTICS ' .
+					'WHERE BINARY TABLE_SCHEMA = DATABASE() ' .
+					'AND BINARY TABLE_NAME IN (' .
+					"'orm_contract_constraint_customers', " .
+					"'orm_contract_constraint_orders', " .
+					"'orm_contract_constraint_regions') " .
+					'ORDER BY BINARY TABLE_NAME, BINARY INDEX_NAME, SEQ_IN_INDEX'
+			)
+			->fetchAll(PDO::FETCH_ASSOC);
+
+		self::assertSame(
+			[
+				'orm_contract_constraint_customers.PRIMARY:tenant_id:0:1',
+				'orm_contract_constraint_customers.PRIMARY:code:0:2',
+
+				'orm_contract_constraint_orders.PRIMARY:id:0:1',
+				'orm_contract_constraint_orders.idx_c17_customer:tenant_id:1:1',
+				'orm_contract_constraint_orders.idx_c17_customer:customer_code:1:2',
+				'orm_contract_constraint_orders.idx_c17_customer:created_at:1:3',
+				'orm_contract_constraint_orders.idx_c17_region:region_id:1:1',
+				'orm_contract_constraint_orders.uq_c17_order_code:tenant_id:0:1',
+				'orm_contract_constraint_orders.uq_c17_order_code:order_code:0:2',
+
+				'orm_contract_constraint_regions.PRIMARY:id:0:1'
+			],
+			array_column($indexes, 'signature')
+		);
+
+		foreach ($indexes as $index) {
+			self::assertSame('BTREE', $index['INDEX_TYPE']);
+			self::assertSame('A', $index['COLLATION']);
+			self::assertNull($index['SUB_PART']);
+			self::assertNull($index['PACKED']);
+			self::assertSame('NO', $index['IGNORED']);
+			self::assertSame('', $index['COMMENT']);
+			self::assertSame('', $index['INDEX_COMMENT']);
+		}
+
+		$foreign_keys = $pdo
+			->query(
+				"SELECT CONCAT(rc.TABLE_NAME, '.', rc.CONSTRAINT_NAME, ':', " .
+					"kcu.ORDINAL_POSITION, ':', kcu.COLUMN_NAME, '->', " .
+					"kcu.REFERENCED_TABLE_SCHEMA, '.', " .
+					"kcu.REFERENCED_TABLE_NAME, '.', kcu.REFERENCED_COLUMN_NAME, ':', " .
+					"rc.DELETE_RULE, ':', rc.UPDATE_RULE, ':', rc.MATCH_OPTION) " .
+					'FROM information_schema.REFERENTIAL_CONSTRAINTS rc ' .
+					'LEFT JOIN information_schema.KEY_COLUMN_USAGE kcu ' .
+					'ON BINARY kcu.CONSTRAINT_SCHEMA = BINARY rc.CONSTRAINT_SCHEMA ' .
+					'AND BINARY kcu.TABLE_SCHEMA = BINARY rc.CONSTRAINT_SCHEMA ' .
+					'AND BINARY kcu.TABLE_NAME = BINARY rc.TABLE_NAME ' .
+					'AND BINARY kcu.CONSTRAINT_NAME = BINARY rc.CONSTRAINT_NAME ' .
+					'AND BINARY kcu.REFERENCED_TABLE_NAME = BINARY rc.REFERENCED_TABLE_NAME ' .
+					'WHERE BINARY rc.CONSTRAINT_SCHEMA = DATABASE() ' .
+					'ORDER BY BINARY rc.TABLE_NAME, ' .
+					'BINARY rc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION'
+			)
+			->fetchAll(PDO::FETCH_COLUMN);
+
+		self::assertSame(
+			[
+				'orm_contract_constraint_orders.fk_c17_customer:1:tenant_id->' .
+				'ofw10_orm_contract_test.orm_contract_constraint_customers.tenant_id:' .
+				'RESTRICT:CASCADE:NONE',
+
+				'orm_contract_constraint_orders.fk_c17_customer:2:customer_code->' .
+				'ofw10_orm_contract_test.orm_contract_constraint_customers.code:' .
+				'RESTRICT:CASCADE:NONE',
+
+				'orm_contract_constraint_orders.fk_c17_region:1:region_id->' .
+				'ofw10_orm_contract_test.orm_contract_constraint_regions.id:' .
+				'SET NULL:RESTRICT:NONE'
+			],
+			$foreign_keys
+		);
+
+		$constraints = $pdo
+			->query(
+				"SELECT CONCAT(TABLE_NAME, '.', CONSTRAINT_NAME, ':', CONSTRAINT_TYPE) " .
+					'FROM information_schema.TABLE_CONSTRAINTS ' .
+					'WHERE BINARY TABLE_SCHEMA = DATABASE() ' .
+					'AND BINARY TABLE_NAME IN (' .
+					"'orm_contract_constraint_customers', " .
+					"'orm_contract_constraint_orders', " .
+					"'orm_contract_constraint_regions') " .
+					'ORDER BY BINARY TABLE_NAME, BINARY CONSTRAINT_NAME'
+			)
+			->fetchAll(PDO::FETCH_COLUMN);
+
+		self::assertSame(
+			[
+				'orm_contract_constraint_customers.PRIMARY:PRIMARY KEY',
+				'orm_contract_constraint_orders.PRIMARY:PRIMARY KEY',
+				'orm_contract_constraint_orders.fk_c17_customer:FOREIGN KEY',
+				'orm_contract_constraint_orders.fk_c17_region:FOREIGN KEY',
+				'orm_contract_constraint_orders.uq_c17_order_code:UNIQUE',
+				'orm_contract_constraint_regions.PRIMARY:PRIMARY KEY'
+			],
+			$constraints
+		);
+
+		self::assertSame(
+			0,
+			(int) $pdo
+				->query(
+					'SELECT COUNT(*) FROM information_schema.TRIGGERS ' .
+						'WHERE BINARY TRIGGER_SCHEMA = DATABASE()'
+				)
+				->fetchColumn()
+		);
+
+		foreach (
+			[
+				'orm_contract_constraint_customers',
+				'orm_contract_constraint_orders',
+				'orm_contract_constraint_regions'
+			]
+			as $table_name
+		) {
+			self::assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM `{$table_name}`")->fetchColumn());
+		}
 	}
 
 	/**
@@ -6375,7 +6547,7 @@ final class OModelMariaDbContractTest extends TestCase {
 
 		self::assertIsArray($tables);
 
-		self::assertCount(9, $tables);
+		self::assertCount(self::EXPECTED_TABLE_COUNT, $tables);
 
 		$tables_by_name = array_column($tables, null, 'table_name');
 
@@ -7270,18 +7442,13 @@ final class OModelMariaDbContractTest extends TestCase {
 			$db_name->setValue($task, self::DATABASE);
 
 			$get_columns = new ReflectionMethod($task, 'getColumns');
-
 			$get_pk = new ReflectionMethod($task, 'getPK');
-
 			$get_indexes = new ReflectionMethod($task, 'getIndexes');
-
-			$get_foreign_keys = new ReflectionMethod($task, 'getForeignKeys');
 
 			$tables = [
 				'orm_contract_records' => ['id'],
 				'orm_contract_memberships' => ['tenant_id', 'code']
 			];
-			$models = [];
 
 			foreach ($tables as $table_name => $expected_primary) {
 				$fields = $get_columns->invoke($task, $table_name);
@@ -7308,26 +7475,9 @@ final class OModelMariaDbContractTest extends TestCase {
 				$with_indexes = $get_indexes->invoke($task, $definition);
 
 				self::assertIsArray($with_indexes);
-
 				self::assertSame([], $with_indexes['indexes']);
 
 				self::assertSame($definition['fields'], $with_indexes['fields']);
-
-				$models[] = $with_indexes;
-			}
-
-			$with_foreign_keys = $get_foreign_keys->invoke($task, $models);
-
-			self::assertIsArray($with_foreign_keys);
-
-			self::assertCount(count($models), $with_foreign_keys);
-
-			foreach ($with_foreign_keys as $position => $definition) {
-				self::assertSame([], $definition['foreign_keys']);
-
-				self::assertSame($models[$position]['indexes'], $definition['indexes']);
-
-				self::assertSame($models[$position]['fields'], $definition['fields']);
 			}
 
 			self::assertTrue($pdo->inTransaction());
@@ -7410,7 +7560,7 @@ final class OModelMariaDbContractTest extends TestCase {
 						$tables = $get_tables->invoke($task);
 
 						self::assertIsArray($tables);
-						self::assertCount(9, $tables);
+						self::assertCount(self::EXPECTED_TABLE_COUNT, $tables);
 
 						$tables_by_name = array_column($tables, null, 'table_name');
 
