@@ -133,6 +133,56 @@ class ODB {
 	}
 
 	/**
+	 * Retrieve the active database connection container.
+	 *
+	 * @return ODBContainer Active connection container.
+	 *
+	 * @throws \RuntimeException If the connection container is unavailable.
+	 */
+	private static function getActiveContainer(): ODBContainer {
+		global $core;
+
+		$container = $core->db_container ?? null;
+
+		if (!($container instanceof ODBContainer)) {
+			throw new \RuntimeException('Database connection container is unavailable.');
+		}
+
+		return $container;
+	}
+
+	/**
+	 * Verify that the originally acquired PDO remains registered
+	 * in the supplied database connection container.
+	 *
+	 * This method never creates or replaces a connection.
+	 *
+	 * @param ODBContainer $container Active connection container.
+	 *
+	 * @return void
+	 *
+	 * @throws \RuntimeException If the connection is unavailable,
+	 *                           unregistered or replaced.
+	 */
+	private function assertRegisteredConnection(ODBContainer $container): void {
+		if ($this->connection_index === null) {
+			throw new \RuntimeException('No database connection has been acquired.');
+		}
+
+		$connection = $container->getConnectionByIndex($this->connection_index);
+
+		if ($connection === null) {
+			throw new \RuntimeException(
+				'The existing database connection is no longer registered in the active container.'
+			);
+		}
+
+		if ($connection['link'] !== $this->link) {
+			throw new \RuntimeException('The existing database connection has been replaced.');
+		}
+	}
+
+	/**
 	 * Acquire the configured database connection or retrieve the
 	 * previously acquired connection from the active container.
 	 *
@@ -146,8 +196,6 @@ class ODB {
 	 * @throws Exception If a new connection cannot be established.
 	 */
 	public function connect(): bool {
-		global $core;
-
 		$managed = OTransaction::getManagedConnection([
 			$this->driver,
 			$this->host,
@@ -170,24 +218,10 @@ class ODB {
 			return true;
 		}
 
-		$container = $core->db_container ?? null;
-
-		if (!($container instanceof ODBContainer)) {
-			throw new \RuntimeException('Database connection container is unavailable.');
-		}
+		$container = self::getActiveContainer();
 
 		if ($this->connection_index !== null) {
-			$connection = $container->getConnectionByIndex($this->connection_index);
-
-			if ($connection === null) {
-				throw new \RuntimeException(
-					'The existing database connection is no longer registered in the active container.'
-				);
-			}
-
-			if ($connection['link'] !== $this->link) {
-				throw new \RuntimeException('The existing database connection has been replaced.');
-			}
+			$this->assertRegisteredConnection($container);
 
 			return true;
 		}
@@ -223,6 +257,8 @@ class ODB {
 	 */
 	public function query(string $sql, array $params = []): bool {
 		OTransaction::assertConnection($this->link, $this->connection_index);
+
+		$this->assertRegisteredConnection(self::getActiveContainer());
 
 		try {
 			$this->stmt = $this->link->prepare($sql);

@@ -10,6 +10,8 @@ use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use PHPUnit\Framework\TestCase;
+use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class ODBTest extends TestCase {
 	private TemporaryProject $project;
@@ -244,5 +246,155 @@ final class ODBTest extends TestCase {
 		$this->expectExceptionMessage('Database connection container is unavailable.');
 
 		ODB::getInstance();
+	}
+
+	/**
+	 * Provide invalid connection contexts for existing ODB instances.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function invalidQueryContexts(): array {
+		return [
+			'removed connection' => [
+				'removed',
+				'The existing database connection is no longer registered'
+			],
+			'replaced connection' => ['replaced', 'The existing database connection has been replaced.'],
+			'changed container' => ['container', 'The existing database connection has been replaced.'],
+			'missing container' => ['missing', 'Database connection container is unavailable.'],
+			'changed public link' => ['link', 'The existing database connection has been replaced.']
+		];
+	}
+
+	/**
+	 * Verify that invalid connection contexts are rejected
+	 * before preparing SQL or creating another connection.
+	 */
+	#[DataProvider('invalidQueryContexts')]
+	public function testQueryRejectsInvalidConnectionContext(
+		string $change,
+		string $expected_message
+	): void {
+		$odb = new ODB();
+
+		$connection = $this->getConfiguredConnection($this->container);
+
+		$pdo = $connection['link'];
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+		self::assertSame($pdo, $odb->link);
+
+		$secondary_container = new SqlContractFactoryConnectionContainer();
+
+		$replacement = null;
+
+		try {
+			switch ($change) {
+				case 'removed':
+					self::assertTrue($this->container->closeConnection($connection['index']));
+					break;
+
+				case 'replaced':
+					self::assertTrue($this->container->closeConnection($connection['index']));
+
+					$replacement_connection = $this->getConfiguredConnection($this->container);
+
+					self::assertSame($connection['index'], $replacement_connection['index']);
+
+					$replacement = $replacement_connection['link'];
+					break;
+
+				case 'container':
+					$replacement_connection = $this->getConfiguredConnection($secondary_container);
+
+					$replacement = $replacement_connection['link'];
+
+					$GLOBALS['core']->db_container = $secondary_container;
+					break;
+
+				case 'missing':
+					$GLOBALS['core']->db_container = null;
+					break;
+
+				case 'link':
+					$replacement_connection = $this->getConfiguredConnection($secondary_container);
+
+					$replacement = $replacement_connection['link'];
+
+					$odb->link = $replacement;
+					break;
+
+				default:
+					self::fail('Unknown connection context change.');
+			}
+
+			if ($replacement !== null) {
+				self::assertInstanceOf(SqlContractPDO::class, $replacement);
+
+				self::assertNotSame($pdo, $replacement);
+			}
+
+			$primary_creations = $this->container->connection_creations;
+
+			$secondary_creations = $secondary_container->connection_creations;
+
+			$this->expectException(RuntimeException::class);
+			$this->expectExceptionMessage($expected_message);
+
+			try {
+				$odb->query('SELECT 42');
+			} finally {
+				self::assertSame([], $pdo->queries);
+
+				if ($replacement !== null) {
+					self::assertSame([], $replacement->queries);
+				}
+
+				self::assertSame($primary_creations, $this->container->connection_creations);
+
+				self::assertSame($secondary_creations, $secondary_container->connection_creations);
+			}
+		} finally {
+			$GLOBALS['core']->db_container = $this->container;
+
+			$secondary_container->closeAllConnections();
+		}
+	}
+
+	/**
+	 * Verify that repeated queries reuse the registered PDO,
+	 * including during an externally owned transaction.
+	 */
+	public function testRepeatedQueriesPreserveRegisteredConnection(): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+		self::assertSame($pdo, $odb->link);
+
+		$pdo->next_rows = [['value' => 42]];
+
+		self::assertTrue($odb->query('SELECT 42 AS value'));
+		self::assertSame([['value' => 42]], $odb->all());
+
+		self::assertTrue($pdo->beginTransaction());
+
+		try {
+			$pdo->next_rows = [['value' => 43]];
+
+			self::assertTrue($odb->query('SELECT 43 AS value'));
+			self::assertSame([['value' => 43]], $odb->all());
+
+			self::assertSame($pdo, $odb->link);
+			self::assertTrue($pdo->inTransaction());
+
+			self::assertSame(['SELECT 42 AS value', 'SELECT 43 AS value'], $pdo->queries);
+
+			self::assertSame(1, $this->container->connection_creations);
+		} finally {
+			if ($pdo->inTransaction()) {
+				$pdo->rollBack();
+			}
+		}
 	}
 }
