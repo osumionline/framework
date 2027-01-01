@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\ORM;
 
 use PDO;
+use PDOException;
 
 /**
  * ODBContainer - Class to store all the opened connections to the databases and methods to create new connections or close existing ones
@@ -176,6 +177,50 @@ class ODBContainer {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Determine whether a PDO operation reports the loss
+	 * of an existing database connection.
+	 *
+	 * Only explicitly recognized SQLSTATE and driver-specific
+	 * error codes are considered connection loss.
+	 *
+	 * A negative result does not guarantee that the connection
+	 * is still operational.
+	 *
+	 * This method does not inspect exception messages, modify
+	 * connections, recover transactions or retry operations.
+	 *
+	 * @internal
+	 *
+	 * @param string $driver PDO driver name.
+	 * @param PDOException $failure Original database exception.
+	 *
+	 * @return bool Whether a recognized connection loss occurred.
+	 */
+	public static function isConnectionLost(string $driver, PDOException $failure): bool {
+		$sqlstate = $failure->errorInfo[0] ?? $failure->getCode();
+
+		if (in_array($sqlstate, ['08003', '08006'], true)) {
+			return true;
+		}
+
+		if ($driver !== 'mysql') {
+			return false;
+		}
+
+		$native_code = $failure->errorInfo[1] ?? null;
+
+		if (!is_int($native_code) && !is_string($native_code)) {
+			return false;
+		}
+
+		return match ($sqlstate) {
+			'HY000', '08S01' => in_array((string) $native_code, ['2006', '2013', '2055'], true),
+			'70100' => (string) $native_code === '1927',
+			default => false
+		};
 	}
 
 	/**
