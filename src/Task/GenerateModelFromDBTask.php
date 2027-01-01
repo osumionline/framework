@@ -16,6 +16,7 @@ use Osumi\OsumiFramework\ORM\OTextType;
 use Osumi\OsumiFramework\ORM\OSqlCollation;
 use Osumi\OsumiFramework\ORM\OSqlIdentifier;
 use Osumi\OsumiFramework\ORM\OSqlIndex;
+use Osumi\OsumiFramework\ORM\OSqlForeignKey;
 
 /**
  * Generates all model files from a database connection
@@ -1639,6 +1640,238 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Recover physical foreign key definitions for database models.
+	 *
+	 * Foreign key columns are grouped by their physical table
+	 * and constraint name, preserving their declared order.
+	 *
+	 * This method does not generate legacy field references
+	 * or inverse relationship methods.
+	 *
+	 * @param list<array<string, mixed>> $models Model definitions,
+	 *     including primary key and explicit index metadata.
+	 *
+	 * @return list<array<string, mixed>> Updated model definitions.
+	 *
+	 * @throws \RuntimeException If foreign key metadata cannot
+	 *                           be represented by the ORM.
+	 */
+	private function getForeignKeys(array $models): array {
+		$sql = "SELECT
+		CAST(CONVERT(rc.`CONSTRAINT_SCHEMA` USING utf8mb4) AS BINARY) AS `CONSTRAINT_SCHEMA`,
+		CAST(CONVERT(rc.`TABLE_NAME` USING utf8mb4) AS BINARY) AS `TABLE_NAME`,
+		CAST(CONVERT(rc.`CONSTRAINT_NAME` USING utf8mb4) AS BINARY) AS `CONSTRAINT_NAME`,
+		CAST(CONVERT(rc.`REFERENCED_TABLE_NAME` USING utf8mb4) AS BINARY) AS `CONSTRAINT_REFERENCED_TABLE_NAME`,
+		CAST(CONVERT(kcu.`COLUMN_NAME` USING utf8mb4) AS BINARY) AS `COLUMN_NAME`,
+		CAST(CONVERT(kcu.`REFERENCED_TABLE_SCHEMA` USING utf8mb4) AS BINARY) AS `REFERENCED_TABLE_SCHEMA`,
+		CAST(CONVERT(kcu.`REFERENCED_TABLE_NAME` USING utf8mb4) AS BINARY) AS `REFERENCED_TABLE_NAME`,
+		CAST(CONVERT(kcu.`REFERENCED_COLUMN_NAME` USING utf8mb4) AS BINARY) AS `REFERENCED_COLUMN_NAME`,
+		kcu.`ORDINAL_POSITION`,
+		rc.`MATCH_OPTION`,
+		rc.`DELETE_RULE`,
+		rc.`UPDATE_RULE`
+		FROM INFORMATION_SCHEMA.`REFERENTIAL_CONSTRAINTS` rc
+		LEFT JOIN INFORMATION_SCHEMA.`KEY_COLUMN_USAGE` kcu
+			ON kcu.`CONSTRAINT_SCHEMA` = rc.`CONSTRAINT_SCHEMA`
+			AND kcu.`TABLE_SCHEMA` = rc.`CONSTRAINT_SCHEMA`
+			AND kcu.`TABLE_NAME` = rc.`TABLE_NAME`
+			AND kcu.`CONSTRAINT_NAME` = rc.`CONSTRAINT_NAME`
+			AND CAST(kcu.`CONSTRAINT_SCHEMA` AS BINARY) =
+				CAST(rc.`CONSTRAINT_SCHEMA` AS BINARY)
+			AND CAST(kcu.`TABLE_SCHEMA` AS BINARY) =
+				CAST(rc.`CONSTRAINT_SCHEMA` AS BINARY)
+			AND CAST(kcu.`TABLE_NAME` AS BINARY) =
+				CAST(rc.`TABLE_NAME` AS BINARY)
+			AND CAST(kcu.`CONSTRAINT_NAME` AS BINARY) =
+				CAST(rc.`CONSTRAINT_NAME` AS BINARY)
+			AND kcu.`REFERENCED_TABLE_NAME` IS NOT NULL
+		WHERE rc.`CONSTRAINT_SCHEMA` = :db_name
+			AND (
+				@@lower_case_table_names <> 0
+				OR CAST(rc.`CONSTRAINT_SCHEMA` AS BINARY) =
+					CAST(:db_name_exact AS BINARY)
+			)
+		ORDER BY
+			CAST(rc.`TABLE_NAME` AS BINARY),
+			CAST(rc.`CONSTRAINT_NAME` AS BINARY),
+			kcu.`ORDINAL_POSITION`";
+
+		$db = new ODB();
+
+		$db->query($sql, [
+			'db_name' => $this->db_name,
+			'db_name_exact' => $this->db_name
+		]);
+
+		$fields_by_table = [];
+
+		foreach ($models as $model) {
+			$fields_by_table[$model['name']] = array_column($model['fields'], null, 'name');
+		}
+
+		$foreign_keys = [];
+
+		while ($row = $db->next()) {
+			$table_name = $row['TABLE_NAME'] ?? null;
+			$name = $row['CONSTRAINT_NAME'] ?? null;
+
+			if (!OSqlIdentifier::isValid($table_name) || !OSqlIdentifier::isValid($name)) {
+				throw new \RuntimeException('Invalid foreign key identity metadata.');
+			}
+
+			$source_schema = $row['CONSTRAINT_SCHEMA'] ?? null;
+			$referenced_schema = $row['REFERENCED_TABLE_SCHEMA'] ?? null;
+
+			if (
+				!is_string($source_schema) ||
+				$source_schema === '' ||
+				!is_string($referenced_schema) ||
+				$referenced_schema === ''
+			) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains invalid schema metadata."
+				);
+			}
+
+			if ($source_schema !== $referenced_schema) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' references " . 'a different database.'
+				);
+			}
+
+			$referenced_table = $row['REFERENCED_TABLE_NAME'] ?? null;
+
+			if (
+				!OSqlIdentifier::isValid($referenced_table) ||
+				$referenced_table !== ($row['CONSTRAINT_REFERENCED_TABLE_NAME'] ?? null)
+			) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains invalid " .
+						'or inconsistent referenced table metadata.'
+				);
+			}
+
+			$column = $row['COLUMN_NAME'] ?? null;
+			$referenced_column = $row['REFERENCED_COLUMN_NAME'] ?? null;
+
+			if (!OSqlIdentifier::isValid($column) || !OSqlIdentifier::isValid($referenced_column)) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains invalid column metadata."
+				);
+			}
+
+			if (($row['MATCH_OPTION'] ?? null) !== 'NONE') {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains " . 'unsupported MATCH metadata.'
+				);
+			}
+
+			if (!isset($fields_by_table[$table_name])) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' belongs to an unknown model table."
+				);
+			}
+
+			if (!isset($fields_by_table[$referenced_table])) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' references unknown " .
+						"model table '{$referenced_table}'."
+				);
+			}
+
+			if (!isset($fields_by_table[$referenced_table][$referenced_column])) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' references unknown " .
+						"column '{$referenced_table}.{$referenced_column}'."
+				);
+			}
+
+			$referenced_field = $fields_by_table[$referenced_table][$referenced_column];
+
+			if (($referenced_field['generated'] ?? null) !== null) {
+				throw new \RuntimeException(
+					"Generated database column '{$referenced_table}.{$referenced_column}' " .
+						'cannot be referenced by a foreign key.'
+				);
+			}
+
+			$on_delete = $row['DELETE_RULE'] ?? null;
+			$on_update = $row['UPDATE_RULE'] ?? null;
+
+			$key = strtolower($name);
+
+			if (!isset($foreign_keys[$table_name][$key])) {
+				$foreign_keys[$table_name][$key] = [
+					'name' => $name,
+					'columns' => [],
+					'referenced_table' => $referenced_table,
+					'referenced_columns' => [],
+					'on_delete' => $on_delete,
+					'on_update' => $on_update
+				];
+			}
+
+			$definition = &$foreign_keys[$table_name][$key];
+
+			if (
+				$definition['name'] !== $name ||
+				$definition['referenced_table'] !== $referenced_table ||
+				$definition['on_delete'] !== $on_delete ||
+				$definition['on_update'] !== $on_update
+			) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains inconsistent metadata."
+				);
+			}
+
+			$expected_position = count($definition['columns']) + 1;
+
+			$position = $row['ORDINAL_POSITION'] ?? null;
+
+			if ($position !== $expected_position && $position !== (string) $expected_position) {
+				throw new \RuntimeException(
+					"Foreign key '{$table_name}.{$name}' contains invalid " . 'column sequence metadata.'
+				);
+			}
+
+			$definition['columns'][] = $column;
+			$definition['referenced_columns'][] = $referenced_column;
+
+			unset($definition);
+		}
+
+		foreach ($models as &$model) {
+			$table_name = $model['name'];
+
+			try {
+				$model['foreign_keys'] = OSqlForeignKey::normalize(
+					array_values($foreign_keys[$table_name] ?? [])
+				);
+
+				OBuild::validateTableMetadata(
+					[
+						'indexes' => $model['indexes'] ?? [],
+						'foreign_keys' => $model['foreign_keys']
+					],
+					$model['fields']
+				);
+			} catch (\InvalidArgumentException $exception) {
+				throw new \RuntimeException(
+					"Foreign keys in table '{$table_name}' cannot be represented " .
+						'by the ORM: ' .
+						$exception->getMessage(),
+					0,
+					$exception
+				);
+			}
+		}
+
+		unset($model);
+
+		return $models;
+	}
+
+	/**
 	 * Apply foreign key relationship information to model definitions.
 	 *
 	 * @param list<array{
@@ -1787,6 +2020,14 @@ class GenerateModelFromDBTask extends OTask {
 	 *         columns: list<string>,
 	 *         unique: bool
 	 *     }>,
+	 *     foreign_keys?: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         referenced_table: string,
+	 *         referenced_columns: list<string>,
+	 *         on_delete: string,
+	 *         on_update: string
+	 *     }>,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1823,7 +2064,8 @@ class GenerateModelFromDBTask extends OTask {
 				'name' => $table['name'],
 				'comment' => $table['comment'],
 				'collation' => $table['collation'],
-				'indexes' => $table['indexes'] ?? []
+				'indexes' => $table['indexes'] ?? [],
+				'foreign_keys' => $table['foreign_keys'] ?? []
 			],
 			'class_file' => $this->getConfig()->getDir('app_model') . $table_name . '.php',
 			'fields' => $table['fields'],

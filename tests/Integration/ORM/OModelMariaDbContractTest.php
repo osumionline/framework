@@ -7275,10 +7275,13 @@ final class OModelMariaDbContractTest extends TestCase {
 
 			$get_indexes = new ReflectionMethod($task, 'getIndexes');
 
+			$get_foreign_keys = new ReflectionMethod($task, 'getForeignKeys');
+
 			$tables = [
 				'orm_contract_records' => ['id'],
 				'orm_contract_memberships' => ['tenant_id', 'code']
 			];
+			$models = [];
 
 			foreach ($tables as $table_name => $expected_primary) {
 				$fields = $get_columns->invoke($task, $table_name);
@@ -7309,6 +7312,22 @@ final class OModelMariaDbContractTest extends TestCase {
 				self::assertSame([], $with_indexes['indexes']);
 
 				self::assertSame($definition['fields'], $with_indexes['fields']);
+
+				$models[] = $with_indexes;
+			}
+
+			$with_foreign_keys = $get_foreign_keys->invoke($task, $models);
+
+			self::assertIsArray($with_foreign_keys);
+
+			self::assertCount(count($models), $with_foreign_keys);
+
+			foreach ($with_foreign_keys as $position => $definition) {
+				self::assertSame([], $definition['foreign_keys']);
+
+				self::assertSame($models[$position]['indexes'], $definition['indexes']);
+
+				self::assertSame($models[$position]['fields'], $definition['fields']);
 			}
 
 			self::assertTrue($pdo->inTransaction());
