@@ -17,7 +17,7 @@ final class SqlContractPDO extends PDO {
 	/** @var list<SqlContractStatement> */
 	public array $statements = [];
 
-	public bool $next_execute_result = true;
+	public bool|\PDOException $next_execute_result = true;
 
 	/** @var list<array<string, mixed>> */
 	public array $next_rows = [];
@@ -32,7 +32,9 @@ final class SqlContractPDO extends PDO {
 	public bool|\Throwable $commit_result = true;
 	public bool|\Throwable $rollback_result = true;
 
-	public bool $next_prepare_result = true;
+	public bool|\PDOException $next_prepare_result = true;
+
+	public ?\PDOException $next_fetch_all_exception = null;
 
 	public string|false $last_insert_id_result = '7';
 
@@ -98,6 +100,7 @@ final class SqlContractPDO extends PDO {
 	 * @param array<mixed> $options Driver-specific statement options.
 	 *
 	 * @return PDOStatement|false Detached spy statement or failure.
+	 * @throws \PDOException If a preparation failure is configured.
 	 */
 	public function prepare(string $query, array $options = []): PDOStatement|false {
 		$query_index = count($this->queries);
@@ -114,18 +117,25 @@ final class SqlContractPDO extends PDO {
 			$this->next_execute_result = $response['execute_result'];
 		}
 
-		if (!$this->next_prepare_result) {
-			$this->next_prepare_result = true;
-			$this->next_execute_result = true;
-			$this->next_rows = [];
+		$prepare_result = $this->next_prepare_result;
+		$execute_result = $this->next_execute_result;
+		$rows = $this->next_rows;
+		$fetch_all_exception = $this->next_fetch_all_exception;
 
+		$this->next_prepare_result = true;
+		$this->next_execute_result = true;
+		$this->next_rows = [];
+		$this->next_fetch_all_exception = null;
+
+		if ($prepare_result instanceof \PDOException) {
+			throw $prepare_result;
+		}
+
+		if (!$prepare_result) {
 			return false;
 		}
 
-		$statement = new SqlContractStatement($this->next_execute_result, $this->next_rows);
-
-		$this->next_execute_result = true;
-		$this->next_rows = [];
+		$statement = new SqlContractStatement($execute_result, $rows, $fetch_all_exception);
 
 		$this->statements[] = $statement;
 

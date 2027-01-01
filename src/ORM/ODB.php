@@ -239,7 +239,7 @@ class ODB {
 			$this->connection_index = $connection['index'];
 			$this->link = $connection['link'];
 		} catch (PDOException $e) {
-			throw new Exception('Connection failed: ' . $e->getMessage());
+			throw new Exception('Connection failed: ' . $e->getMessage(), 0, $e);
 		}
 
 		return true;
@@ -267,7 +267,7 @@ class ODB {
 			$this->result_index = 0;
 			return true;
 		} catch (PDOException $e) {
-			throw new Exception('Query error: ' . $e->getMessage());
+			throw new Exception('Query error: ' . $e->getMessage(), 0, $e);
 		}
 	}
 

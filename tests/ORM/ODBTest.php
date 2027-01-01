@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Osumi\OsumiFramework\Tests\ORM;
 
 use RuntimeException;
+use Exception;
+use PDO;
+use PDOException;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer;
@@ -396,5 +399,164 @@ final class ODBTest extends TestCase {
 				$pdo->rollBack();
 			}
 		}
+	}
+
+	/**
+	 * Verify that connection failures preserve the original
+	 * PDO exception without retrying the connection attempt.
+	 */
+	public function testConnectionFailurePreservesPdoException(): void {
+		$original = new PDOException('Synthetic connection failure.');
+
+		$original->errorInfo = ['HY000', 2002, 'Synthetic connection failure.'];
+
+		$this->container->next_connection_exception = $original;
+
+		try {
+			ODB::getInstance();
+
+			self::fail('Expected database connection failure.');
+		} catch (Exception $failure) {
+			self::assertSame(Exception::class, $failure::class);
+
+			self::assertSame('Connection failed: Synthetic connection failure.', $failure->getMessage());
+
+			self::assertSame(0, $failure->getCode());
+
+			self::assertSame($original, $failure->getPrevious());
+		}
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		self::assertSame(2, $this->container->connection_creations);
+
+		self::assertSame($pdo, ODB::getInstance());
+
+		self::assertSame(2, $this->container->connection_creations);
+	}
+
+	/**
+	 * Provide synthetic PDO failures at different query stages.
+	 *
+	 * @return array<string, array{string, string, int}>
+	 */
+	public static function queryPdoFailures(): array {
+		return [
+			'connection lost during prepare' => ['prepare', 'HY000', 2006],
+			'connection lost during execute' => ['execute', 'HY000', 2013],
+			'connection lost during fetch' => ['fetch', 'HY000', 2013],
+			'duplicate key during execute' => ['execute', '23000', 1062]
+		];
+	}
+
+	/**
+	 * Verify that PDO exceptions from all query stages retain
+	 * their original identity and diagnostic information.
+	 */
+	#[DataProvider('queryPdoFailures')]
+	public function testQueryFailurePreservesPdoException(
+		string $stage,
+		string $sql_state,
+		int $driver_code
+	): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$original = new PDOException('Synthetic query failure.');
+
+		$original->errorInfo = [$sql_state, $driver_code, 'Synthetic query failure.'];
+
+		switch ($stage) {
+			case 'prepare':
+				$pdo->next_prepare_result = $original;
+				break;
+
+			case 'execute':
+				$pdo->next_execute_result = $original;
+				break;
+
+			case 'fetch':
+				$pdo->next_fetch_all_exception = $original;
+				break;
+
+			default:
+				self::fail('Unknown query failure stage.');
+		}
+
+		try {
+			$odb->query('SELECT 42');
+
+			self::fail('Expected database query failure.');
+		} catch (Exception $failure) {
+			self::assertSame(Exception::class, $failure::class);
+
+			self::assertSame('Query error: Synthetic query failure.', $failure->getMessage());
+
+			self::assertSame(0, $failure->getCode());
+
+			$previous = $failure->getPrevious();
+
+			self::assertInstanceOf(PDOException::class, $previous);
+
+			self::assertSame($original, $previous);
+
+			self::assertSame(
+				[$sql_state, $driver_code, 'Synthetic query failure.'],
+				$previous->errorInfo
+			);
+		}
+
+		self::assertSame(['SELECT 42'], $pdo->queries);
+
+		self::assertSame($pdo, $odb->link);
+
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that a wrapped PDO query failure triggers
+	 * managed transaction rollback and preserves its cause.
+	 */
+	public function testManagedTransactionPreservesQueryFailure(): void {
+		$odb = new ODB();
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$original = new PDOException('Synthetic query failure.');
+
+		$original->errorInfo = ['HY000', 2013, 'Synthetic query failure.'];
+
+		$pdo->next_execute_result = $original;
+
+		try {
+			ODB::transaction(static function (PDO $connection) use ($odb, $pdo): void {
+				self::assertSame($pdo, $connection);
+
+				$odb->query('SELECT 42');
+			});
+
+			self::fail('Expected managed transaction failure.');
+		} catch (Exception $failure) {
+			self::assertSame('Query error: Synthetic query failure.', $failure->getMessage());
+
+			self::assertSame($original, $failure->getPrevious());
+		}
+
+		self::assertSame(1, $pdo->begin_transaction_calls);
+		self::assertSame(0, $pdo->commit_calls);
+		self::assertSame(1, $pdo->rollback_calls);
+
+		self::assertFalse($pdo->inTransaction());
+
+		self::assertSame(['SELECT 42'], $pdo->queries);
+
+		self::assertSame(1, $this->container->connection_creations);
 	}
 }
