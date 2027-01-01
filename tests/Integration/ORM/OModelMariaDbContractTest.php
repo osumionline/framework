@@ -7485,6 +7485,432 @@ final class OModelMariaDbContractTest extends TestCase {
 	}
 
 	/**
+	 * Generate the native contract models and load the constraint fixtures.
+	 *
+	 * The task writes PHP files only inside the temporary test project.
+	 *
+	 * @param PDO $pdo Active authorized rollback-only connection.
+	 *
+	 * @return array{
+	 *     customers: OModel,
+	 *     orders: OModel,
+	 *     regions: OModel
+	 * }
+	 */
+	private static function loadNativeConstraintModels(PDO $pdo): array {
+		self::assertTrue($pdo->inTransaction());
+
+		/*
+		 * Provide a physical row for supplementary Unicode
+		 * default recovery during full database introspection.
+		 *
+		 * The stored values intentionally differ from the
+		 * actual column defaults.
+		 */
+		$statement = $pdo->prepare(
+			'INSERT INTO `orm_contract_text_records` ' .
+				'(`code`, `fixed_value`, `varchar_value`, ' .
+				'`created_at`, `updated_at`) ' .
+				'VALUES (:code, :fixed_value, :varchar_value, ' .
+				':created_at, :updated_at)'
+		);
+
+		self::assertTrue(
+			$statement->execute([
+				'code' => 'C17S',
+				'fixed_value' => 'data',
+				'varchar_value' => 'diff',
+				'created_at' => '2026-01-01 00:00:00.000',
+				'updated_at' => '2026-01-01 00:00:00.000'
+			])
+		);
+		$config = $GLOBALS['core']->config;
+
+		self::assertInstanceOf(OConfig::class, $config);
+
+		$config->setDir('ofw_template', dirname(__DIR__, 3) . '/src/Assets/template/');
+
+		$translate = new OTranslate();
+
+		$translate->setTranslation('TASK_GENERATE_MODEL_FROM_OK', 'Generated %s in %s');
+
+		$GLOBALS['core']->translate = $translate;
+
+		$task = new GenerateModelFromDBTask();
+
+		$buffer_level = ob_get_level();
+
+		self::assertTrue(ob_start());
+
+		try {
+			$task->run();
+
+			$output = ob_get_contents();
+
+			self::assertIsString($output);
+		} finally {
+			while (ob_get_level() > $buffer_level) {
+				ob_end_clean();
+			}
+		}
+
+		$model_path = $config->getDir('app_model');
+
+		$files = glob($model_path . '*.php');
+
+		self::assertIsArray($files);
+
+		self::assertCount(self::EXPECTED_TABLE_COUNT, $files, $output);
+
+		$class_names = [
+			'customers' => 'OrmContractConstraintCustomers',
+			'orders' => 'OrmContractConstraintOrders',
+			'regions' => 'OrmContractConstraintRegions'
+		];
+
+		$models = [];
+
+		foreach ($class_names as $key => $short_class_name) {
+			$path = $model_path . $short_class_name . '.php';
+
+			self::assertFileExists($path);
+
+			self::assertStringContainsString("Generated {$short_class_name}", $output);
+
+			$class_name = 'Osumi\\OsumiFramework\\App\\Model\\' . $short_class_name;
+
+			if (!class_exists($class_name, false)) {
+				require_once $path;
+			}
+
+			$model = new $class_name();
+
+			self::assertInstanceOf(OModel::class, $model);
+
+			$models[$key] = $model;
+		}
+
+		return $models;
+	}
+
+	/**
+	 * Verify native constraint introspection and generated model metadata.
+	 *
+	 * No schema DDL is executed by this test.
+	 *
+	 * @return void
+	 */
+	public function testNativeConstraintMetadataRoundTrip(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$models = self::loadNativeConstraintModels($pdo);
+
+			$customers = $models['customers'];
+			$orders = $models['orders'];
+			$regions = $models['regions'];
+
+			$customers_schema = $customers->getModel();
+			$orders_schema = $orders->getModel();
+			$regions_schema = $regions->getModel();
+
+			// Physical table identity.
+
+			self::assertSame('orm_contract_constraint_customers', $customers_schema['table_name']);
+
+			self::assertSame('orm_contract_constraint_orders', $orders_schema['table_name']);
+
+			self::assertSame('orm_contract_constraint_regions', $regions_schema['table_name']);
+
+			// Primary key metadata.
+
+			self::assertSame(['tenant_id', 'code'], $customers_schema['primary_key']);
+
+			self::assertSame(['id'], $orders_schema['primary_key']);
+
+			self::assertSame(['id'], $regions_schema['primary_key']);
+
+			self::assertFalse($customers_schema['fields']['tenant_id']['auto_increment']);
+
+			self::assertFalse($customers_schema['fields']['code']['auto_increment']);
+
+			self::assertTrue($orders_schema['fields']['id']['auto_increment']);
+
+			self::assertTrue($regions_schema['fields']['id']['auto_increment']);
+
+			// Explicit index metadata.
+
+			self::assertSame([], $customers_schema['table_indexes']);
+
+			self::assertSame([], $regions_schema['table_indexes']);
+
+			self::assertSame(
+				[
+					[
+						'name' => 'idx_c17_customer',
+						'columns' => ['tenant_id', 'customer_code', 'created_at'],
+						'unique' => false
+					],
+					[
+						'name' => 'idx_c17_region',
+						'columns' => ['region_id'],
+						'unique' => false
+					],
+					[
+						'name' => 'uq_c17_order_code',
+						'columns' => ['tenant_id', 'order_code'],
+						'unique' => true
+					]
+				],
+				$orders_schema['table_indexes']
+			);
+
+			// Explicit foreign key metadata.
+
+			self::assertSame([], $customers_schema['table_foreign_keys']);
+
+			self::assertSame([], $regions_schema['table_foreign_keys']);
+
+			self::assertSame(
+				[
+					[
+						'name' => 'fk_c17_customer',
+						'columns' => ['tenant_id', 'customer_code'],
+						'referenced_table' => 'orm_contract_constraint_customers',
+						'referenced_columns' => ['tenant_id', 'code'],
+						'on_delete' => 'RESTRICT',
+						'on_update' => 'CASCADE'
+					],
+					[
+						'name' => 'fk_c17_region',
+						'columns' => ['region_id'],
+						'referenced_table' => 'orm_contract_constraint_regions',
+						'referenced_columns' => ['id'],
+						'on_delete' => 'SET NULL',
+						'on_update' => 'RESTRICT'
+					]
+				],
+				$orders_schema['table_foreign_keys']
+			);
+
+			// Verify that explicit foreign keys do not become legacy refs.
+
+			foreach ($models as $model) {
+				$schema = $model->getModel();
+
+				foreach ($schema['fields'] as $field) {
+					self::assertEmpty($field['ref']);
+				}
+
+				self::assertSame('utf8mb4_unicode_ci', $schema['table_collation']);
+
+				self::assertSame(3, $schema['fields']['created_at']['timestamp_precision']);
+
+				self::assertSame(3, $schema['fields']['updated_at']['timestamp_precision']);
+			}
+
+			// Verify local foreign key column metadata.
+
+			self::assertSame(OField::VARCHAR, $orders_schema['fields']['customer_code']['type']);
+
+			self::assertSame(30, $orders_schema['fields']['customer_code']['max']);
+
+			self::assertFalse($orders_schema['fields']['tenant_id']['nullable']);
+
+			self::assertTrue($orders_schema['fields']['customer_code']['nullable']);
+
+			self::assertTrue($orders_schema['fields']['region_id']['nullable']);
+
+			self::assertSame(
+				$customers_schema['fields']['code']['collation'],
+				$orders_schema['fields']['customer_code']['collation']
+			);
+
+			// Verify generated inverse relationship helpers.
+
+			self::assertFalse(method_exists($customers, 'getOrmContractConstraintOrderss'));
+
+			self::assertTrue(method_exists($regions, 'getOrmContractConstraintOrderss'));
+
+			self::assertTrue(method_exists($regions, 'setOrmContractConstraintOrderss'));
+
+			// Verify the generated SQL for all three models.
+
+			$expected_customers_sql =
+				"CREATE TABLE `orm_contract_constraint_customers` (\n" .
+				"  `tenant_id` INT NOT NULL,\n" .
+				"  `code` VARCHAR(30) COLLATE utf8mb4_unicode_ci NOT NULL,\n" .
+				"  `created_at` DATETIME(3),\n" .
+				"  `updated_at` DATETIME(3),\n" .
+				"  PRIMARY KEY (`tenant_id`, `code`)\n" .
+				') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
+				'COLLATE=utf8mb4_unicode_ci;';
+
+			$expected_regions_sql =
+				"CREATE TABLE `orm_contract_constraint_regions` (\n" .
+				"  `id` INT NOT NULL AUTO_INCREMENT,\n" .
+				"  `created_at` DATETIME(3),\n" .
+				"  `updated_at` DATETIME(3),\n" .
+				"  PRIMARY KEY (`id`)\n" .
+				') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
+				'COLLATE=utf8mb4_unicode_ci;';
+
+			$expected_orders_sql =
+				"CREATE TABLE `orm_contract_constraint_orders` (\n" .
+				"  `id` INT NOT NULL AUTO_INCREMENT,\n" .
+				"  `tenant_id` INT NOT NULL,\n" .
+				"  `customer_code` VARCHAR(30) COLLATE utf8mb4_unicode_ci,\n" .
+				"  `region_id` INT,\n" .
+				"  `order_code` VARCHAR(32) COLLATE utf8mb4_unicode_ci NOT NULL,\n" .
+				"  `created_at` DATETIME(3),\n" .
+				"  `updated_at` DATETIME(3),\n" .
+				"  PRIMARY KEY (`id`),\n" .
+				'  KEY `idx_c17_customer` USING BTREE ' .
+				"(`tenant_id`, `customer_code`, `created_at`),\n" .
+				"  KEY `idx_c17_region` USING BTREE (`region_id`),\n" .
+				'  UNIQUE KEY `uq_c17_order_code` USING BTREE ' .
+				"(`tenant_id`, `order_code`)\n" .
+				') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ' .
+				"COLLATE=utf8mb4_unicode_ci;\n\n" .
+				"ALTER TABLE `orm_contract_constraint_orders`\n" .
+				'  ADD CONSTRAINT `fk_c17_customer` ' .
+				'FOREIGN KEY (`tenant_id`, `customer_code`) ' .
+				'REFERENCES `orm_contract_constraint_customers` ' .
+				'(`tenant_id`, `code`) ' .
+				"ON DELETE RESTRICT ON UPDATE CASCADE,\n" .
+				'  ADD CONSTRAINT `fk_c17_region` ' .
+				'FOREIGN KEY (`region_id`) ' .
+				'REFERENCES `orm_contract_constraint_regions` (`id`) ' .
+				'ON DELETE SET NULL ON UPDATE RESTRICT;';
+
+			self::assertSame($expected_customers_sql, $customers->toSQL());
+
+			self::assertSame($expected_regions_sql, $regions->toSQL());
+
+			self::assertSame($expected_orders_sql, $orders->toSQL());
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
+	 * Verify persistence and inverse relationships using models
+	 * generated from the native MariaDB schema.
+	 *
+	 * All writes are rolled back by the authorized database wrapper.
+	 *
+	 * @return void
+	 */
+	public function testNativeGeneratedConstraintRelationships(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$models = self::loadNativeConstraintModels($pdo);
+
+			$customers_class = $models['customers']::class;
+			$orders_class = $models['orders']::class;
+			$regions_class = $models['regions']::class;
+
+			// Create both referenced records.
+
+			$customer = $customers_class::create([
+				'tenant_id' => 17,
+				'code' => 'C17'
+			]);
+
+			self::assertTrue($customer->save());
+
+			$region = $regions_class::create();
+
+			self::assertTrue($region->save());
+
+			self::assertIsInt($region->id);
+
+			self::assertGreaterThan(0, $region->id);
+
+			// Create an order referencing both records.
+
+			$order = $orders_class::create([
+				'tenant_id' => 17,
+				'customer_code' => 'C17',
+				'region_id' => $region->id,
+				'order_code' => 'ORDER-001'
+			]);
+
+			self::assertTrue($order->save());
+
+			self::assertIsInt($order->id);
+
+			// Create another order without a region.
+
+			$unassigned_order = $orders_class::create([
+				'tenant_id' => 17,
+				'customer_code' => 'C17',
+				'region_id' => null,
+				'order_code' => 'ORDER-002'
+			]);
+
+			self::assertTrue($unassigned_order->save());
+
+			self::assertIsInt($unassigned_order->id);
+
+			// Verify that the generated composite primary key is usable.
+
+			$fresh_customer = $customers_class::findOneFresh([
+				'tenant_id' => 17,
+				'code' => 'C17'
+			]);
+
+			self::assertInstanceOf($customers_class, $fresh_customer);
+
+			self::assertSame(17, $fresh_customer->tenant_id);
+
+			self::assertSame('C17', $fresh_customer->code);
+
+			// Verify the generated inverse relationship.
+
+			$related_orders = $region->getOrmContractConstraintOrderss();
+
+			self::assertCount(1, $related_orders);
+
+			self::assertInstanceOf($orders_class, $related_orders[0]);
+
+			self::assertSame($order->id, $related_orders[0]->id);
+
+			self::assertSame($region->id, $related_orders[0]->region_id);
+
+			self::assertSame('ORDER-001', $related_orders[0]->order_code);
+
+			// An unsaved region must not load orders with NULL region_id.
+
+			$unsaved_region = $regions_class::create();
+
+			self::assertNull($unsaved_region->id);
+
+			self::assertSame([], $unsaved_region->getOrmContractConstraintOrderss());
+
+			// Verify the original physical database contents.
+
+			self::assertSame(
+				1,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_constraint_customers`')->fetchColumn()
+			);
+
+			self::assertSame(
+				1,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_constraint_regions`')->fetchColumn()
+			);
+
+			self::assertSame(
+				2,
+				(int) $pdo->query('SELECT COUNT(*) FROM `orm_contract_constraint_orders`')->fetchColumn()
+			);
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
+	/**
 	 * Verify native schema comment introspection, model generation,
 	 * physical table identity, generated DDL and ORM persistence.
 	 *
