@@ -89,6 +89,96 @@ class ODBContainer {
 	}
 
 	/**
+	 * Find an existing connection using its configuration.
+	 *
+	 * This method never establishes a new database connection.
+	 *
+	 * @param string $driver Database driver.
+	 * @param string $host Database hostname.
+	 * @param string $user Database username.
+	 * @param string $pass Database password.
+	 * @param string $name Database name.
+	 * @param string $charset Database connection charset.
+	 *
+	 * @return array{index: string, link: PDO}|null Registered connection.
+	 */
+	public function findConnection(
+		string $driver,
+		string $host,
+		string $user,
+		string $pass,
+		string $name,
+		string $charset
+	): ?array {
+		$index = $this->getConnectionIndex($driver, $host, $user, $pass, $name, $charset);
+
+		return $this->getConnectionByIndex($index);
+	}
+
+	/**
+	 * Check whether an existing database connection is operational.
+	 *
+	 * This method never creates, replaces or removes a connection.
+	 * Database exceptions are propagated without modification.
+	 *
+	 * @param string $index Opaque connection index.
+	 *
+	 * @return bool True if operational, false if not registered.
+	 *
+	 * @throws \LogicException If a transaction is active.
+	 * @throws \RuntimeException If the health check cannot complete.
+	 * @throws \PDOException If a database operation fails.
+	 */
+	public function checkConnection(string $index): bool {
+		$connection = $this->getConnectionByIndex($index);
+
+		if ($connection === null) {
+			return false;
+		}
+
+		$pdo = $connection['link'];
+
+		if ($pdo->inTransaction()) {
+			throw new \LogicException('Cannot check connection health during an active transaction.');
+		}
+
+		$stmt = $pdo->prepare('SELECT 1 AS ofw_connection_health');
+
+		if ($stmt === false) {
+			throw new \RuntimeException('Connection health check preparation failed.');
+		}
+
+		try {
+			if (!$stmt->execute()) {
+				throw new \RuntimeException('Connection health check execution failed.');
+			}
+
+			$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+		} catch (\Throwable $failure) {
+			try {
+				$stmt->closeCursor();
+			} catch (\Throwable) {
+				// Preserve the original health check failure.
+			}
+
+			throw $failure;
+		}
+
+		if (!$stmt->closeCursor()) {
+			throw new \RuntimeException('Connection health check cursor release failed.');
+		}
+
+		if (
+			count($rows) !== 1 ||
+			!in_array($rows[0]['ofw_connection_health'] ?? null, [1, '1'], true)
+		) {
+			throw new \RuntimeException('Unexpected connection health check result.');
+		}
+
+		return true;
+	}
+
+	/**
 	 * Generate an opaque and deterministic index for a database connection.
 	 *
 	 * @param string $driver Driver used to connect to the database.
