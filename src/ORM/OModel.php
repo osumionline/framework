@@ -42,6 +42,14 @@ abstract class OModel {
 	 *         columns: list<string>,
 	 *         unique: bool
 	 *     }>,
+	 *     table_foreign_keys: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         referenced_table: string,
+	 *         referenced_columns: list<string>,
+	 *         on_delete: string,
+	 *         on_update: string
+	 *     }>,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -905,6 +913,7 @@ abstract class OModel {
 				'table_comment' => $table->comment,
 				'table_collation' => $table->collation,
 				'table_indexes' => $table->indexes,
+				'table_foreign_keys' => $table->foreign_keys,
 				'fields' => [],
 				'primary_key' => [],
 				'database_managed_fields' => [],
@@ -1074,6 +1083,13 @@ abstract class OModel {
 			}
 
 			OSqlIndex::assertModelColumns($schema['table_indexes'], $schema['fields']);
+
+			OSqlForeignKey::assertModelCompatibility(
+				$schema['table_foreign_keys'],
+				$schema['fields'],
+				$schema['primary_key'],
+				$schema['table_indexes']
+			);
 
 			self::$schema_cache[$class_name] = $schema;
 			unset(self::$select_projection_cache[$class_name]);
@@ -3254,6 +3270,14 @@ abstract class OModel {
 	 *         columns: list<string>,
 	 *         unique: bool
 	 *     }>,
+	 *     table_foreign_keys: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         referenced_table: string,
+	 *         referenced_columns: list<string>,
+	 *         on_delete: string,
+	 *         on_update: string
+	 *     }>,
 	 *     fields: array<string, array{
 	 *         name: string,
 	 *         type: string,
@@ -3406,6 +3430,10 @@ abstract class OModel {
 		$foreign_keys = [];
 		$keys = [];
 		$explicit_index_names = array_map('strtolower', array_column($schema['table_indexes'], 'name'));
+		$explicit_foreign_key_names = array_map(
+			'strtolower',
+			array_column($schema['table_foreign_keys'], 'name')
+		);
 
 		foreach ($fields as $field_name => $field) {
 			$sql_field = "`{$field_name}`";
@@ -3567,6 +3595,13 @@ abstract class OModel {
 				$ref_column = self::validateSqlIdentifier($ref_column, 'reference column');
 				$constraint_name = "fk_{$table_name}_{$field_name}_{$ref_table}";
 
+				if (in_array(strtolower($constraint_name), $explicit_foreign_key_names, true)) {
+					throw new \LogicException(
+						"Explicit foreign key '{$constraint_name}' conflicts " .
+							"with a legacy foreign key in table '{$table_name}'."
+					);
+				}
+
 				$legacy_index_name = "{$constraint_name}_idx";
 
 				if (in_array(strtolower($legacy_index_name), $explicit_index_names, true)) {
@@ -3614,6 +3649,21 @@ abstract class OModel {
 		}
 
 		$sql .= ';';
+
+		// Add explicit foreign key definitions
+		foreach ($schema['table_foreign_keys'] as $foreign_key) {
+			$columns = implode('`, `', $foreign_key['columns']);
+
+			$referenced_columns = implode('`, `', $foreign_key['referenced_columns']);
+
+			$foreign_keys[] =
+				"ADD CONSTRAINT `{$foreign_key['name']}` " .
+				"FOREIGN KEY (`{$columns}`) " .
+				"REFERENCES `{$foreign_key['referenced_table']}` " .
+				"(`{$referenced_columns}`) " .
+				"ON DELETE {$foreign_key['on_delete']} " .
+				"ON UPDATE {$foreign_key['on_update']}";
+		}
 
 		// Add foreign keys
 		if (!empty($foreign_keys) || !empty($keys)) {

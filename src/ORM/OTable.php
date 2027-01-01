@@ -22,6 +22,18 @@ final class OTable {
 	public array $indexes;
 
 	/**
+	 * @var list<array{
+	 *     name: string,
+	 *     columns: list<string>,
+	 *     referenced_table: string,
+	 *     referenced_columns: list<string>,
+	 *     on_delete: string,
+	 *     on_update: string
+	 * }>
+	 */
+	public array $foreign_keys;
+
+	/**
 	 * Create a table metadata definition.
 	 *
 	 * @param string|null $name Explicit physical table name.
@@ -30,12 +42,14 @@ final class OTable {
 	 * @param string|null $collation Table collation.
 	 *                               Null uses the framework default.
 	 * @param array<array-key, mixed> $indexes Explicit index definitions.
+	 * @param array<array-key, mixed> $foreign_keys Explicit foreign key definitions.
 	 */
 	public function __construct(
 		?string $name = null,
 		string $comment = '',
 		?string $collation = null,
-		array $indexes = []
+		array $indexes = [],
+		array $foreign_keys = []
 	) {
 		OSqlCollation::assertValid($collation);
 
@@ -43,5 +57,6 @@ final class OTable {
 		$this->comment = $comment;
 		$this->collation = $collation;
 		$this->indexes = OSqlIndex::normalize($indexes);
+		$this->foreign_keys = OSqlForeignKey::normalize($foreign_keys);
 	}
 }

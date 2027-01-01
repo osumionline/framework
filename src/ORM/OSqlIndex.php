@@ -49,7 +49,7 @@ final class OSqlIndex {
 
 			$name = $index['name'];
 
-			if (!self::isValidIdentifier($name)) {
+			if (!OSqlIdentifier::isValid($name)) {
 				throw new InvalidArgumentException("Invalid index name at position {$position}.");
 			}
 
@@ -79,7 +79,7 @@ final class OSqlIndex {
 			$column_names = [];
 
 			foreach ($index['columns'] as $column) {
-				if (!self::isValidIdentifier($column)) {
+				if (!OSqlIdentifier::isValid($column)) {
 					throw new InvalidArgumentException("Index '{$name}' contains an invalid column name.");
 				}
 
@@ -143,16 +143,5 @@ final class OSqlIndex {
 				}
 			}
 		}
-	}
-
-	/**
-	 * Check whether a value is a supported SQL identifier.
-	 *
-	 * @param mixed $value Candidate identifier.
-	 *
-	 * @return bool Whether the identifier is valid.
-	 */
-	private static function isValidIdentifier(mixed $value): bool {
-		return is_string($value) && preg_match('/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/', $value) === 1;
 	}
 }
