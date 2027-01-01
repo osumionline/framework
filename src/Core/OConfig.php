@@ -17,8 +17,8 @@ class OConfig {
 	private string $name = 'Osumi';
 	private string $environment = '';
 	private array $log = [
-		'name'          => null,
-		'level'         => 'DEBUG',
+		'name' => null,
+		'level' => 'DEBUG',
 		'max_file_size' => 50,
 		'max_num_files' => 3
 	];
@@ -30,52 +30,51 @@ class OConfig {
 	private int $orm_timestamp_precision = OTimestampPrecision::DEFAULT_PRECISION;
 	private bool $orm_results_cache_enabled = true;
 
-	private int $orm_results_cache_max_entries =
-	self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
+	private int $orm_results_cache_max_entries = self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRIES;
 
-	private int $orm_results_cache_max_entry_bytes =
-	self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
+	private int $orm_results_cache_max_entry_bytes = self::DEFAULT_ORM_RESULTS_CACHE_MAX_ENTRY_BYTES;
 
 	private array $dirs = [];
 	private array $db = [
-		'driver'  => 'mysql',
-		'user'    => '',
-		'pass'    => '',
-		'host'    => '',
-		'name'    => '',
+		'driver' => 'mysql',
+		'user' => '',
+		'pass' => '',
+		'host' => '',
+		'name' => '',
 		'charset' => 'utf8mb4',
 		'collate' => 'utf8mb4_unicode_ci'
 	];
+	private bool $db_auto_reconnect = true;
 	private array $urls = [
-		'base'   => ''
+		'base' => ''
 	];
 
 	private array $plugin_config = [];
 
-	private string $cookie_prefix    = '';
-	private string $cookie_url       = '';
-	private string $cookie_path      = '/';
-	private bool   $cookie_secure    = true;
-	private bool   $cookie_http_only = true;
+	private string $cookie_prefix = '';
+	private string $cookie_url = '';
+	private string $cookie_path = '/';
+	private bool $cookie_secure = true;
+	private bool $cookie_http_only = true;
 	private string $cookie_same_site = 'Lax';
 
-	private array | null $url_list = null;
+	private array|null $url_list = null;
 
-	private array $error_pages  = [
+	private array $error_pages = [
 		'403' => null,
 		'404' => null,
 		'500' => null
 	];
 
-	private array  $css_list      = [];
-	private array  $js_list       = [];
-	private array  $head_elements = [];
+	private array $css_list = [];
+	private array $js_list = [];
+	private array $head_elements = [];
 	private string $default_title = '';
-	private string $mailing_from  = '';
-	private string $lang          = 'es';
-	private string $timezone      = 'Europe/Madrid';
+	private string $mailing_from = '';
+	private string $lang = 'es';
+	private string $timezone = 'Europe/Madrid';
 
-	private array $libs   = [];
+	private array $libs = [];
 	private array $extras = [];
 
 	/**
@@ -95,22 +94,13 @@ class OConfig {
 			$config_content = file_get_contents($json_file);
 
 			if ($config_content === false) {
-				throw new \RuntimeException(
-					"Unable to read configuration file '{$json_file}'."
-				);
+				throw new \RuntimeException("Unable to read configuration file '{$json_file}'.");
 			}
 
-			$config_data = json_decode(
-				$config_content,
-				true,
-				512,
-				JSON_THROW_ON_ERROR
-			);
+			$config_data = json_decode($config_content, true, 512, JSON_THROW_ON_ERROR);
 
 			if (!is_array($config_data)) {
-				throw new \InvalidArgumentException(
-					'Application configuration root must be an object.'
-				);
+				throw new \InvalidArgumentException('Application configuration root must be an object.');
 			}
 
 			$config = $config_data;
@@ -121,10 +111,7 @@ class OConfig {
 
 			$this->setEnvironment($environment);
 
-			$json_env_file = $this->getDir('app_config')
-				. 'Config_'
-				. $environment
-				. '.json';
+			$json_env_file = $this->getDir('app_config') . 'Config_' . $environment . '.json';
 			if (file_exists($json_env_file)) {
 				$config_env_content = file_get_contents($json_env_file);
 
@@ -134,17 +121,10 @@ class OConfig {
 					);
 				}
 
-				$config_env_data = json_decode(
-					$config_env_content,
-					true,
-					512,
-					JSON_THROW_ON_ERROR
-				);
+				$config_env_data = json_decode($config_env_content, true, 512, JSON_THROW_ON_ERROR);
 
 				if (!is_array($config_env_data)) {
-					throw new \InvalidArgumentException(
-						'Environment configuration root must be an object.'
-					);
+					throw new \InvalidArgumentException('Environment configuration root must be an object.');
 				}
 
 				$this->loadConfig($config_env_data);
@@ -170,9 +150,7 @@ class OConfig {
 		$field ??= $key;
 
 		if (!is_string($value)) {
-			throw new \InvalidArgumentException(
-				"Configuration field '{$field}' must be a string."
-			);
+			throw new \InvalidArgumentException("Configuration field '{$field}' must be a string.");
 		}
 
 		return $value;
@@ -194,9 +172,7 @@ class OConfig {
 		$field ??= $key;
 
 		if (!is_bool($value)) {
-			throw new \InvalidArgumentException(
-				"Configuration field '{$field}' must be a boolean."
-			);
+			throw new \InvalidArgumentException("Configuration field '{$field}' must be a boolean.");
 		}
 
 		return $value;
@@ -218,9 +194,7 @@ class OConfig {
 		$field ??= $key;
 
 		if (!is_int($value)) {
-			throw new \InvalidArgumentException(
-				"Configuration field '{$field}' must be an integer."
-			);
+			throw new \InvalidArgumentException("Configuration field '{$field}' must be an integer.");
 		}
 
 		return $value;
@@ -237,11 +211,7 @@ class OConfig {
 	 *
 	 * @throws \InvalidArgumentException If the value is not an array.
 	 */
-	private function getConfigArray(
-		array $config,
-		string $key,
-		?string $field = null
-	): array {
+	private function getConfigArray(array $config, string $key, ?string $field = null): array {
 		$value = $config[$key];
 		$field ??= $key;
 
@@ -266,9 +236,7 @@ class OConfig {
 	 */
 	private function validateStringList(array $values, string $field): void {
 		if (!array_is_list($values)) {
-			throw new \InvalidArgumentException(
-				"Configuration field '{$field}' must be a list."
-			);
+			throw new \InvalidArgumentException("Configuration field '{$field}' must be a list.");
 		}
 
 		foreach ($values as $value) {
@@ -291,20 +259,13 @@ class OConfig {
 	 * @throws \InvalidArgumentException If the head element definition is invalid.
 	 */
 	private function validateHeadElement(array $item, string $field): void {
-		if (
-			!array_key_exists('item', $item) ||
-			!is_string($item['item']) ||
-			$item['item'] === ''
-		) {
+		if (!array_key_exists('item', $item) || !is_string($item['item']) || $item['item'] === '') {
 			throw new \InvalidArgumentException(
 				"Configuration field '{$field}.item' must be a non-empty string."
 			);
 		}
 
-		if (
-			!array_key_exists('attributes', $item) ||
-			!is_array($item['attributes'])
-		) {
+		if (!array_key_exists('attributes', $item) || !is_array($item['attributes'])) {
 			throw new \InvalidArgumentException(
 				"Configuration field '{$field}.attributes' must be an object."
 			);
@@ -346,65 +307,35 @@ class OConfig {
 		}
 
 		if (array_key_exists('profiler', $config)) {
-			$profiler = $this->getConfigArray(
-				$config,
-				'profiler'
-			);
+			$profiler = $this->getConfigArray($config, 'profiler');
 
 			if (array_key_exists('enabled', $profiler)) {
-				$this->setProfilerEnabled(
-					$this->getConfigBool(
-						$profiler,
-						'enabled',
-						'profiler.enabled'
-					)
-				);
+				$this->setProfilerEnabled($this->getConfigBool($profiler, 'enabled', 'profiler.enabled'));
 			}
 
 			if (array_key_exists('output', $profiler)) {
-				$this->setProfilerOutput(
-					$this->getConfigString(
-						$profiler,
-						'output',
-						'profiler.output'
-					)
-				);
+				$this->setProfilerOutput($this->getConfigString($profiler, 'output', 'profiler.output'));
 			}
 		}
 
 		if (array_key_exists('orm', $config)) {
-			$orm = $this->getConfigArray(
-				$config,
-				'orm'
-			);
+			$orm = $this->getConfigArray($config, 'orm');
 
 			if (array_key_exists('timestamp_precision', $orm)) {
 				$this->setOrmTimestampPrecision(
-					$this->getConfigInt(
-						$orm,
-						'timestamp_precision',
-						'orm.timestamp_precision'
-					)
+					$this->getConfigInt($orm, 'timestamp_precision', 'orm.timestamp_precision')
 				);
 			}
 
 			if (array_key_exists('results_cache_enabled', $orm)) {
 				$this->setOrmResultsCacheEnabled(
-					$this->getConfigBool(
-						$orm,
-						'results_cache_enabled',
-						'orm.results_cache_enabled'
-					)
+					$this->getConfigBool($orm, 'results_cache_enabled', 'orm.results_cache_enabled')
 				);
 			}
 
 			if (array_key_exists('results_cache_max_entries', $orm)) {
 				$this->setOrmResultsCacheMaxEntries(
-					$this->getConfigInt(
-						$orm,
-						'results_cache_max_entries',
-						'orm.results_cache_max_entries'
-					)
+					$this->getConfigInt($orm, 'results_cache_max_entries', 'orm.results_cache_max_entries')
 				);
 			}
 
@@ -430,20 +361,16 @@ class OConfig {
 		if (array_key_exists('db', $config)) {
 			$db = $this->getConfigArray($config, 'db');
 
-			$db_fields = [
-				'driver',
-				'host',
-				'user',
-				'pass',
-				'name',
-				'charset',
-				'collate'
-			];
+			$db_fields = ['driver', 'host', 'user', 'pass', 'name', 'charset', 'collate'];
 
 			foreach ($db_fields as $db_field) {
 				if (array_key_exists($db_field, $db)) {
 					$this->setDB($db_field, $this->getConfigString($db, $db_field, 'db.' . $db_field));
 				}
+			}
+
+			if (array_key_exists('auto_reconnect', $db)) {
+				$this->setDBAutoReconnect($this->getConfigBool($db, 'auto_reconnect', 'db.auto_reconnect'));
 			}
 		}
 
@@ -471,7 +398,9 @@ class OConfig {
 			}
 
 			if (array_key_exists('same_site', $cookies)) {
-				$this->setCookieSameSite($this->getConfigString($cookies, 'same_site', 'cookies.same_site'));
+				$this->setCookieSameSite(
+					$this->getConfigString($cookies, 'same_site', 'cookies.same_site')
+				);
 			}
 		}
 
@@ -487,11 +416,17 @@ class OConfig {
 			}
 
 			if (array_key_exists('max_file_size', $log)) {
-				$this->setLog('max_file_size', $this->getConfigInt($log, 'max_file_size', 'log.max_file_size'));
+				$this->setLog(
+					'max_file_size',
+					$this->getConfigInt($log, 'max_file_size', 'log.max_file_size')
+				);
 			}
 
 			if (array_key_exists('max_num_files', $log)) {
-				$this->setLog('max_num_files', $this->getConfigInt($log, 'max_num_files', 'log.max_num_files'));
+				$this->setLog(
+					'max_num_files',
+					$this->getConfigInt($log, 'max_num_files', 'log.max_num_files')
+				);
 			}
 		}
 
@@ -519,10 +454,7 @@ class OConfig {
 			$plugins = $this->getConfigArray($config, 'plugins');
 
 			foreach ($plugins as $key => $plugin_conf) {
-				if (
-					!is_string($key) ||
-					!is_array($plugin_conf)
-				) {
+				if (!is_string($key) || !is_array($plugin_conf)) {
 					throw new \InvalidArgumentException(
 						"Configuration field 'plugins' must contain plugin-name to object mappings."
 					);
@@ -538,19 +470,13 @@ class OConfig {
 			foreach ($error_pages as $status => $url) {
 				$status = (string) $status;
 
-				if (
-					!is_string($url) &&
-					$url !== null
-				) {
+				if (!is_string($url) && $url !== null) {
 					throw new \InvalidArgumentException(
 						"Configuration field 'error_pages.{$status}' must be a string or null."
 					);
 				}
 
-				$this->setErrorPage(
-					$status,
-					$url
-				);
+				$this->setErrorPage($status, $url);
 			}
 		}
 
@@ -572,20 +498,13 @@ class OConfig {
 
 		if (array_key_exists('extra', $config)) {
 			if (!is_array($config['extra'])) {
-				throw new \InvalidArgumentException(
-					"Configuration field 'extra' must be an object."
-				);
+				throw new \InvalidArgumentException("Configuration field 'extra' must be an object.");
 			}
 
 			foreach ($config['extra'] as $key => $value) {
 				if (
 					!is_string($key) ||
-					(
-						!is_string($value) &&
-						!is_int($value) &&
-						!is_float($value) &&
-						!is_bool($value)
-					)
+					(!is_string($value) && !is_int($value) && !is_float($value) && !is_bool($value))
 				) {
 					throw new \InvalidArgumentException(
 						"Configuration extra '{$key}' must be a string, integer, float or boolean."
@@ -609,10 +528,7 @@ class OConfig {
 			}
 
 			foreach ($dirs as $key => $value) {
-				if (
-					!is_string($key) ||
-					!is_string($value)
-				) {
+				if (!is_string($key) || !is_string($value)) {
 					throw new \InvalidArgumentException(
 						"Configuration field 'dir' must contain directory-name to string-path mappings."
 					);
@@ -635,10 +551,7 @@ class OConfig {
 	 * @throws \InvalidArgumentException If the cookie configuration is invalid.
 	 */
 	private function validateCookieConfig(): void {
-		if (
-			$this->cookie_same_site === 'None' &&
-			!$this->cookie_secure
-		) {
+		if ($this->cookie_same_site === 'None' && !$this->cookie_secure) {
 			throw new \InvalidArgumentException(
 				'Cookies configured with SameSite=None must also use the Secure attribute.'
 			);
@@ -699,44 +612,29 @@ class OConfig {
 	 *                                   requested logging configuration key.
 	 * @throws \OutOfBoundsException If the logging configuration key is invalid.
 	 */
-	public function setLog(
-		string $key,
-		string|int $value
-	): void {
+	public function setLog(string $key, string|int $value): void {
 		if (!array_key_exists($key, $this->log)) {
-			throw new \OutOfBoundsException(
-				"Logging configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("Logging configuration key '{$key}' does not exist.");
 		}
 
 		$valid = match ($key) {
-			'name' => (
-				is_string($value) &&
+			'name' => is_string($value) &&
 				$value !== '' &&
 				$value !== '.' &&
-				$value !== '..' && !str_contains($value, '/') &&
+				$value !== '..' &&
+				!str_contains($value, '/') &&
 				!str_contains($value, '\\') &&
-				!str_contains($value, "\0")
-			),
+				!str_contains($value, "\0"),
 
+			'level' => is_string($value) && in_array($value, ['ALL', 'DEBUG', 'INFO', 'ERROR'], true),
 
-			'level' => (
-				is_string($value) &&
-				in_array(
-					$value,
-					['ALL', 'DEBUG', 'INFO', 'ERROR'],
-					true
-				)),
-
-			'max_file_size', 'max_num_files' => (is_int($value) && $value > 0),
+			'max_file_size', 'max_num_files' => is_int($value) && $value > 0,
 
 			default => false
 		};
 
 		if (!$valid) {
-			throw new \InvalidArgumentException(
-				"Invalid value for logging configuration key '{$key}'."
-			);
+			throw new \InvalidArgumentException("Invalid value for logging configuration key '{$key}'.");
 		}
 
 		$this->log[$key] = $value;
@@ -751,11 +649,9 @@ class OConfig {
 	 *
 	 * @throws \OutOfBoundsException If the logging configuration key is invalid.
 	 */
-	public function getLog(string $key): string | int | null {
+	public function getLog(string $key): string|int|null {
 		if (!array_key_exists($key, $this->log)) {
-			throw new \OutOfBoundsException(
-				"Logging configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("Logging configuration key '{$key}' does not exist.");
 		}
 
 		return $this->log[$key];
@@ -812,9 +708,7 @@ class OConfig {
 	 */
 	public function setProfilerOutput(string $output): void {
 		if (!in_array($output, ['none', 'file'], true)) {
-			throw new \InvalidArgumentException(
-				"Profiler output must be 'none' or 'file'."
-			);
+			throw new \InvalidArgumentException("Profiler output must be 'none' or 'file'.");
 		}
 
 		$this->profiler_output = $output;
@@ -896,9 +790,7 @@ class OConfig {
 	 *
 	 * @throws \InvalidArgumentException If the limit is not positive.
 	 */
-	public function setOrmResultsCacheMaxEntries(
-		int $max_entries
-	): void {
+	public function setOrmResultsCacheMaxEntries(int $max_entries): void {
 		if ($max_entries < 1) {
 			throw new \InvalidArgumentException(
 				'ORM result cache maximum entries must be greater than zero.'
@@ -934,9 +826,7 @@ class OConfig {
 	 *
 	 * @throws \InvalidArgumentException If the limit is not positive.
 	 */
-	public function setOrmResultsCacheMaxEntryBytes(
-		int $max_bytes
-	): void {
+	public function setOrmResultsCacheMaxEntryBytes(int $max_bytes): void {
 		if ($max_bytes < 1) {
 			throw new \InvalidArgumentException(
 				'ORM result cache maximum entry bytes must be greater than zero.'
@@ -1001,7 +891,7 @@ class OConfig {
 	 *
 	 * @return array | null Array of configuration fields for the plugin or null if not found
 	 */
-	public function getPluginConfig(string $plugin): array | null {
+	public function getPluginConfig(string $plugin): array|null {
 		return array_key_exists($plugin, $this->plugin_config) ? $this->plugin_config[$plugin] : null;
 	}
 
@@ -1027,17 +917,13 @@ class OConfig {
 	 *
 	 * @throws \OutOfBoundsException If the requested directory does not exist.
 	 */
-	public function getDir(
-		?string $dir = null
-	): string | array {
+	public function getDir(?string $dir = null): string|array {
 		if ($dir === null) {
 			return $this->dirs;
 		}
 
 		if (!array_key_exists($dir, $this->dirs)) {
-			throw new \OutOfBoundsException(
-				"Directory '{$dir}' is not configured."
-			);
+			throw new \OutOfBoundsException("Directory '{$dir}' is not configured.");
 		}
 
 		return $this->dirs[$dir];
@@ -1051,31 +937,31 @@ class OConfig {
 	 * @return void
 	 */
 	private function setBaseDir(string $bd): void {
-		$this->setDir('base',           $bd);
-		$this->setDir('app',            $bd . 'src/');
-		$this->setDir('app_component',  $bd . 'src/Component/');
-		$this->setDir('app_config',     $bd . 'src/Config/');
-		$this->setDir('app_dto',        $bd . 'src/DTO/');
-		$this->setDir('app_layout',     $bd . 'src/Layout/');
+		$this->setDir('base', $bd);
+		$this->setDir('app', $bd . 'src/');
+		$this->setDir('app_component', $bd . 'src/Component/');
+		$this->setDir('app_config', $bd . 'src/Config/');
+		$this->setDir('app_dto', $bd . 'src/DTO/');
+		$this->setDir('app_layout', $bd . 'src/Layout/');
 		$this->setDir('app_middleware', $bd . 'src/Middleware/');
-		$this->setDir('app_model',      $bd . 'src/Model/');
-		$this->setDir('app_routes',     $bd . 'src/Routes/');
-		$this->setDir('app_service',    $bd . 'src/Service/');
-		$this->setDir('app_task',       $bd . 'src/Task/');
-		$this->setDir('app_utils',      $bd . 'src/Utils/');
-		$this->setDir('ofw',            $bd . 'ofw/');
-		$this->setDir('ofw_cache',      $bd . 'ofw/cache/');
-		$this->setDir('ofw_export',     $bd . 'ofw/export/');
-		$this->setDir('ofw_tmp',        $bd . 'ofw/tmp/');
-		$this->setDir('ofw_logs',       $bd . 'ofw/logs/');
-		$this->setDir('ofw_base',       $bd . 'vendor/osumionline/framework/');
-		$this->setDir('ofw_vendor',     $bd . 'vendor/osumionline/framework/src/');
-		$this->setDir('ofw_assets',     $bd . 'vendor/osumionline/framework/src/Assets/');
-		$this->setDir('ofw_locale',     $bd . 'vendor/osumionline/framework/src/Assets/locale/');
-		$this->setDir('ofw_template',   $bd . 'vendor/osumionline/framework/src/Assets/template/');
-		$this->setDir('ofw_task',       $bd . 'vendor/osumionline/framework/src/Task/');
-		$this->setDir('ofw_tools',      $bd . 'vendor/osumionline/framework/src/Tools/');
-		$this->setDir('public',         $bd . 'public/');
+		$this->setDir('app_model', $bd . 'src/Model/');
+		$this->setDir('app_routes', $bd . 'src/Routes/');
+		$this->setDir('app_service', $bd . 'src/Service/');
+		$this->setDir('app_task', $bd . 'src/Task/');
+		$this->setDir('app_utils', $bd . 'src/Utils/');
+		$this->setDir('ofw', $bd . 'ofw/');
+		$this->setDir('ofw_cache', $bd . 'ofw/cache/');
+		$this->setDir('ofw_export', $bd . 'ofw/export/');
+		$this->setDir('ofw_tmp', $bd . 'ofw/tmp/');
+		$this->setDir('ofw_logs', $bd . 'ofw/logs/');
+		$this->setDir('ofw_base', $bd . 'vendor/osumionline/framework/');
+		$this->setDir('ofw_vendor', $bd . 'vendor/osumionline/framework/src/');
+		$this->setDir('ofw_assets', $bd . 'vendor/osumionline/framework/src/Assets/');
+		$this->setDir('ofw_locale', $bd . 'vendor/osumionline/framework/src/Assets/locale/');
+		$this->setDir('ofw_template', $bd . 'vendor/osumionline/framework/src/Assets/template/');
+		$this->setDir('ofw_task', $bd . 'vendor/osumionline/framework/src/Task/');
+		$this->setDir('ofw_tools', $bd . 'vendor/osumionline/framework/src/Tools/');
+		$this->setDir('public', $bd . 'public/');
 	}
 
 	/**
@@ -1090,9 +976,7 @@ class OConfig {
 	 */
 	public function setDB(string $key, string $value): void {
 		if (!array_key_exists($key, $this->db)) {
-			throw new \OutOfBoundsException(
-				"Database configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("Database configuration key '{$key}' does not exist.");
 		}
 
 		$this->db[$key] = $value;
@@ -1109,12 +993,33 @@ class OConfig {
 	 */
 	public function getDB(string $key): string {
 		if (!array_key_exists($key, $this->db)) {
-			throw new \OutOfBoundsException(
-				"Database configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("Database configuration key '{$key}' does not exist.");
 		}
 
 		return $this->db[$key];
+	}
+
+	/**
+	 * Enable or disable automatic database reconnection.
+	 *
+	 * This setting controls connection recovery policy. It does
+	 * not authorize automatic SQL retries or transaction recovery.
+	 *
+	 * @param bool $enabled Whether automatic reconnection is enabled.
+	 *
+	 * @return void
+	 */
+	public function setDBAutoReconnect(bool $enabled): void {
+		$this->db_auto_reconnect = $enabled;
+	}
+
+	/**
+	 * Get whether automatic database reconnection is enabled.
+	 *
+	 * @return bool Whether automatic reconnection is enabled.
+	 */
+	public function getDBAutoReconnect(): bool {
+		return $this->db_auto_reconnect;
 	}
 
 	/**
@@ -1129,9 +1034,7 @@ class OConfig {
 	 */
 	public function setUrl(string $key, string $url): void {
 		if (!array_key_exists($key, $this->urls)) {
-			throw new \OutOfBoundsException(
-				"URL configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("URL configuration key '{$key}' does not exist.");
 		}
 
 		$this->urls[$key] = $url;
@@ -1148,9 +1051,7 @@ class OConfig {
 	 */
 	public function getUrl(string $key): string {
 		if (!array_key_exists($key, $this->urls)) {
-			throw new \OutOfBoundsException(
-				"URL configuration key '{$key}' does not exist."
-			);
+			throw new \OutOfBoundsException("URL configuration key '{$key}' does not exist.");
 		}
 
 		return $this->urls[$key];
@@ -1302,7 +1203,7 @@ class OConfig {
 	 *
 	 * @return array Array of the application URLs and their configuration
 	 */
-	public function getUrlList(): array | null {
+	public function getUrlList(): array|null {
 		return $this->url_list;
 	}
 
@@ -1320,9 +1221,7 @@ class OConfig {
 	 */
 	public function setErrorPage(string $status, ?string $url): void {
 		if (!array_key_exists($status, $this->error_pages)) {
-			throw new \OutOfBoundsException(
-				"Error page status '{$status}' is not supported."
-			);
+			throw new \OutOfBoundsException("Error page status '{$status}' is not supported.");
 		}
 
 		$this->error_pages[$status] = $url;
@@ -1335,7 +1234,7 @@ class OConfig {
 	 *
 	 * @return string URL where the user has to be redirected or null if it hasn't been customized
 	 */
-	public function getErrorPage(string $status): string | null {
+	public function getErrorPage(string $status): string|null {
 		if (array_key_exists($status, $this->error_pages)) {
 			return $this->error_pages[$status];
 		}
@@ -1388,9 +1287,7 @@ class OConfig {
 	 */
 	public function setHeadElements(array $he): void {
 		if (!array_is_list($he)) {
-			throw new \InvalidArgumentException(
-				"Configuration field 'head_elements' must be a list."
-			);
+			throw new \InvalidArgumentException("Configuration field 'head_elements' must be a list.");
 		}
 
 		foreach ($he as $index => $item) {
@@ -1518,11 +1415,7 @@ class OConfig {
 		try {
 			new \DateTimeZone($timezone);
 		} catch (\Exception $e) {
-			throw new \InvalidArgumentException(
-				"Invalid timezone '{$timezone}'.",
-				0,
-				$e
-			);
+			throw new \InvalidArgumentException("Invalid timezone '{$timezone}'.", 0, $e);
 		}
 
 		$this->timezone = $timezone;
@@ -1600,7 +1493,7 @@ class OConfig {
 	 *
 	 * @return void
 	 */
-	public function setExtra(string $key, string | int | float | bool $value): void {
+	public function setExtra(string $key, string|int|float|bool $value): void {
 		$this->extras[$key] = $value;
 	}
 
@@ -1611,13 +1504,8 @@ class OConfig {
 	 *
 	 * @return string | int | float | bool | null Stored value or null if the key does not exist.
 	 */
-	public function getExtra(string $key): string | int | float | bool | null {
-		return array_key_exists(
-			$key,
-			$this->extras
-		)
-			? $this->extras[$key]
-			: null;
+	public function getExtra(string $key): string|int|float|bool|null {
+		return array_key_exists($key, $this->extras) ? $this->extras[$key] : null;
 	}
 
 	/**
@@ -1631,32 +1519,16 @@ class OConfig {
 	public function __debugInfo(): array {
 		$info = get_object_vars($this);
 
-		if (
-			isset($info['db']) &&
-			is_array($info['db']) &&
-			array_key_exists('pass', $info['db'])
-		) {
+		if (isset($info['db']) && is_array($info['db']) && array_key_exists('pass', $info['db'])) {
 			$info['db']['pass'] = '[HIDDEN]';
 		}
 
-		if (
-			isset($info['plugin_config']) &&
-			is_array($info['plugin_config'])
-		) {
-			$info['plugin_config'] = array_fill_keys(
-				array_keys($info['plugin_config']),
-				'[HIDDEN]'
-			);
+		if (isset($info['plugin_config']) && is_array($info['plugin_config'])) {
+			$info['plugin_config'] = array_fill_keys(array_keys($info['plugin_config']), '[HIDDEN]');
 		}
 
-		if (
-			isset($info['extras']) &&
-			is_array($info['extras'])
-		) {
-			$info['extras'] = array_fill_keys(
-				array_keys($info['extras']),
-				'[HIDDEN]'
-			);
+		if (isset($info['extras']) && is_array($info['extras'])) {
+			$info['extras'] = array_fill_keys(array_keys($info['extras']), '[HIDDEN]');
 		}
 
 		return $info;
