@@ -255,6 +255,56 @@ class ODBContainer {
 	}
 
 	/**
+	 * Retire a specific registered database connection.
+	 *
+	 * The expected PDO identity must match the current
+	 * registration. Active transactions and connections
+	 * owned by a managed transaction cannot be retired.
+	 *
+	 * This method does not establish a replacement connection,
+	 * retry SQL operations or finalize transactions.
+	 *
+	 * @param string $index Opaque connection index.
+	 * @param PDO $expected Expected registered connection.
+	 *
+	 * @return bool Whether the connection was retired.
+	 *
+	 * @throws \LogicException If the connection belongs to an
+	 *                         active or managed transaction.
+	 * @throws \PDOException If the transaction state cannot
+	 *                       be determined.
+	 */
+	public function retireConnection(string $index, PDO $expected): bool {
+		$connection = $this->getConnectionByIndex($index);
+
+		if ($connection === null || $connection['link'] !== $expected) {
+			return false;
+		}
+
+		if (OTransaction::ownsConnection($expected)) {
+			throw new \LogicException('Cannot retire a managed transaction connection.');
+		}
+
+		if ($expected->inTransaction()) {
+			throw new \LogicException('Cannot retire a connection with an active transaction.');
+		}
+
+		$connection = $this->getConnectionByIndex($index);
+
+		if ($connection === null || $connection['link'] !== $expected) {
+			return false;
+		}
+
+		if (!$this->closeConnection($index)) {
+			return false;
+		}
+
+		OModel::invalidateResultsCacheForConnection($expected);
+
+		return true;
+	}
+
+	/**
 	 * Close a connection to the database
 	 *
 	 * @param string $index Hashed index of the connection

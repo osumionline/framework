@@ -25,6 +25,7 @@ final class SqlContractPDO extends PDO {
 	private bool $transaction_active = false;
 
 	public int $begin_transaction_calls = 0;
+	public ?\PDOException $in_transaction_exception = null;
 	public int $commit_calls = 0;
 	public int $rollback_calls = 0;
 
@@ -265,8 +266,15 @@ final class SqlContractPDO extends PDO {
 	 * Report the simulated transaction state.
 	 *
 	 * @return bool Whether a transaction is active.
+	 *
+	 * @throws \PDOException If transaction state verification
+	 *                       is configured to fail.
 	 */
 	public function inTransaction(): bool {
+		if ($this->in_transaction_exception !== null) {
+			throw $this->in_transaction_exception;
+		}
+
 		return $this->transaction_active;
 	}
 }

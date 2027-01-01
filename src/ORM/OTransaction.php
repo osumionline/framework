@@ -323,6 +323,24 @@ final class OTransaction {
 	}
 
 	/**
+	 * Determine whether a PDO connection is owned by the
+	 * current managed transaction scope.
+	 *
+	 * Ownership is independent of the physical transaction
+	 * state reported by PDO.
+	 *
+	 * This method does not perform database operations or
+	 * validate the transaction context.
+	 *
+	 * @param PDO $pdo Database connection.
+	 *
+	 * @return bool Whether the connection is currently owned.
+	 */
+	public static function ownsConnection(PDO $pdo): bool {
+		return self::$owner_connection === $pdo;
+	}
+
+	/**
 	 * Verify that an existing ODB instance can participate in
 	 * the current managed transaction.
 	 *

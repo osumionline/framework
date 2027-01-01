@@ -1801,6 +1801,25 @@ abstract class OModel {
 	}
 
 	/**
+	 * Invalidate cached ORM result rows associated with
+	 * the supplied database connection.
+	 *
+	 * Cached results belonging to another connection and
+	 * model schema metadata remain unchanged.
+	 *
+	 * @internal
+	 *
+	 * @param PDO $db Database connection.
+	 *
+	 * @return void
+	 */
+	public static function invalidateResultsCacheForConnection(PDO $db): void {
+		if (self::$results_cache_connection?->get() === $db) {
+			self::clearResultsCache();
+		}
+	}
+
+	/**
 	 * Validate a SQL identifier before interpolating it in a query.
 	 *
 	 * @param string $identifier Identifier to validate
