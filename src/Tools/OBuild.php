@@ -16,6 +16,8 @@ use Osumi\OsumiFramework\ORM\OFloatType;
 use Osumi\OsumiFramework\ORM\OTextType;
 use Osumi\OsumiFramework\ORM\OJsonType;
 use Osumi\OsumiFramework\ORM\OSqlCollation;
+use Osumi\OsumiFramework\ORM\OSqlIndex;
+use Osumi\OsumiFramework\ORM\OSqlForeignKey;
 
 /**
  * OBuild - Utility class with tools to build framework components
@@ -1054,19 +1056,25 @@ class OBuild {
 	 * SQL comment serialization restrictions are deliberately not
 	 * applied when generating PHP model classes.
 	 *
+	 * When field definitions are provided, explicit indexes and
+	 * foreign keys are also validated against the model fields.
+	 *
 	 * @param mixed $table Table metadata definition.
+	 * @param list<array<string, mixed>>|null $fields Model field definitions.
 	 *
 	 * @return void
 	 *
 	 * @throws \InvalidArgumentException If the metadata is invalid.
 	 */
-	public static function validateTableMetadata(mixed $table): void {
+	public static function validateTableMetadata(mixed $table, ?array $fields = null): void {
 		if (!is_array($table)) {
 			throw new \InvalidArgumentException('Model table metadata must be an array.');
 		}
 
+		$allowed_keys = ['name', 'comment', 'collation', 'indexes', 'foreign_keys'];
+
 		foreach (array_keys($table) as $key) {
-			if (!is_string($key) || !in_array($key, ['name', 'comment', 'collation'], true)) {
+			if (!is_string($key) || !in_array($key, $allowed_keys, true)) {
 				throw new \InvalidArgumentException(
 					"Model table metadata contains unsupported property '{$key}'."
 				);
@@ -1099,6 +1107,123 @@ class OBuild {
 
 			OSqlCollation::assertValid($collation);
 		}
+
+		foreach (['indexes', 'foreign_keys'] as $key) {
+			if (array_key_exists($key, $table) && !is_array($table[$key])) {
+				throw new \InvalidArgumentException("Model table property '{$key}' must be an array.");
+			}
+		}
+
+		$indexes = OSqlIndex::normalize($table['indexes'] ?? []);
+
+		$foreign_keys = OSqlForeignKey::normalize($table['foreign_keys'] ?? []);
+
+		if ($fields !== null && ($indexes !== [] || $foreign_keys !== [])) {
+			self::validateTableConstraintFields($indexes, $foreign_keys, $fields);
+		}
+	}
+
+	/**
+	 * Adapt model generator field definitions to the schema metadata
+	 * required by the shared ORM constraint validators.
+	 *
+	 * @param list<array{
+	 *     name: string,
+	 *     columns: list<string>,
+	 *     unique: bool
+	 * }> $indexes Validated index definitions.
+	 * @param list<array{
+	 *     name: string,
+	 *     columns: list<string>,
+	 *     referenced_table: string,
+	 *     referenced_columns: list<string>,
+	 *     on_delete: string,
+	 *     on_update: string
+	 * }> $foreign_keys Validated foreign key definitions.
+	 * @param list<array<string, mixed>> $fields Model field definitions.
+	 *
+	 * @return void
+	 */
+	private static function validateTableConstraintFields(
+		array $indexes,
+		array $foreign_keys,
+		array $fields
+	): void {
+		$schema_fields = [];
+		$primary_key = [];
+		$field_names = [];
+
+		foreach ($fields as $field) {
+			if (
+				!is_array($field) ||
+				!is_string($field['name'] ?? null) ||
+				preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $field['name']) !== 1
+			) {
+				throw new \InvalidArgumentException('Every model field must contain a valid name.');
+			}
+
+			$name = $field['name'];
+			$normalized_name = strtolower($name);
+
+			if (isset($field_names[$normalized_name])) {
+				throw new \InvalidArgumentException("Duplicate model field name '{$name}'.");
+			}
+
+			$field_names[$normalized_name] = true;
+
+			$decorator = $field['decorator'] ?? null;
+
+			$type = match ($decorator) {
+				'OPK' => $field['type'] ?? 'OField::INT',
+
+				'OField' => $field['type'] ??
+					match ($field['attribute_type'] ?? null) {
+						'int' => 'OField::INT',
+						'string' => 'OField::VARCHAR',
+						'float' => 'OField::FLOAT',
+						'bool' => 'OField::BOOL',
+
+						default => throw new \InvalidArgumentException(
+							"Cannot infer ORM type for field '{$name}'."
+						)
+					},
+
+				'OCreatedAt', 'OUpdatedAt', 'ODeletedAt' => 'OField::DATETIME',
+
+				default => throw new \InvalidArgumentException(
+					"Field '{$name}' contains an invalid decorator."
+				)
+			};
+
+			if (!is_string($type) || !str_starts_with($type, 'OField::')) {
+				throw new \InvalidArgumentException("Field '{$name}' contains an invalid ORM type.");
+			}
+
+			$nullable = array_key_exists('nullable', $field) ? $field['nullable'] : $decorator !== 'OPK';
+
+			$ref = array_key_exists('ref', $field) ? $field['ref'] : '';
+
+			if (!is_bool($nullable) || !is_string($ref)) {
+				throw new \InvalidArgumentException(
+					"Field '{$name}' contains invalid constraint metadata."
+				);
+			}
+
+			$schema_fields[$name] = [
+				'type' => substr($type, strlen('OField::')),
+				'nullable' => $nullable,
+				'ref' => $ref,
+				'generated' => $field['generated'] ?? null
+			];
+
+			if ($decorator === 'OPK') {
+				$primary_key[] = $name;
+			}
+		}
+
+		OSqlIndex::assertModelColumns($indexes, $schema_fields);
+
+		OSqlForeignKey::assertModelCompatibility($foreign_keys, $schema_fields, $primary_key, $indexes);
 	}
 
 	/**
@@ -1137,6 +1262,46 @@ class OBuild {
 	}
 
 	/**
+	 * Render validated constraint definitions as PHP array literals.
+	 *
+	 * @param list<array<string, string|bool|list<string>>> $definitions
+	 *     Validated index or foreign key definitions.
+	 *
+	 * @return string PHP array literal.
+	 */
+	private static function renderTableConstraintList(array $definitions): string {
+		if ($definitions === []) {
+			return '[]';
+		}
+
+		$entries = [];
+
+		foreach ($definitions as $definition) {
+			$properties = [];
+
+			foreach ($definition as $key => $value) {
+				if (is_array($value)) {
+					$literal =
+						'[' .
+						implode(
+							', ',
+							array_map(static fn(string $column): string => var_export($column, true), $value)
+						) .
+						']';
+				} else {
+					$literal = var_export($value, true);
+				}
+
+				$properties[] = "\t\t\t" . var_export($key, true) . ' => ' . $literal;
+			}
+
+			$entries[] = "\t\t[\n" . implode(",\n", $properties) . "\n\t\t]";
+		}
+
+		return "[\n" . implode(",\n", $entries) . "\n\t]";
+	}
+
+	/**
 	 * Create a model class.
 	 *
 	 * @param array{
@@ -1144,7 +1309,20 @@ class OBuild {
 	 *     table?: array{
 	 *         name?: string|null,
 	 *         comment?: string,
-	 *         collation?: string|null
+	 *         collation?: string|null,
+	 *         indexes?: list<array{
+	 *             name: string,
+	 *             columns: list<string>,
+	 *             unique: bool
+	 *         }>,
+	 *         foreign_keys?: list<array{
+	 *             name: string,
+	 *             columns: list<string>,
+	 *             referenced_table: string,
+	 *             referenced_columns: list<string>,
+	 *             on_delete?: string,
+	 *             on_update?: string
+	 *         }>
 	 *     },
 	 *     class_file: string,
 	 *     fields: list<array{
@@ -1187,7 +1365,7 @@ class OBuild {
 		}
 
 		if (array_key_exists('table', $values)) {
-			self::validateTableMetadata($values['table']);
+			self::validateTableMetadata($values['table'], $values['fields']);
 		}
 
 		$table = $values['table'] ?? [];
@@ -1366,6 +1544,18 @@ class OBuild {
 
 		if (isset($table['collation'])) {
 			$table_properties[] = 'collation: ' . var_export($table['collation'], true);
+		}
+
+		$indexes = OSqlIndex::normalize($table['indexes'] ?? []);
+
+		if ($indexes !== []) {
+			$table_properties[] = 'indexes: ' . self::renderTableConstraintList($indexes);
+		}
+
+		$foreign_keys = OSqlForeignKey::normalize($table['foreign_keys'] ?? []);
+
+		if ($foreign_keys !== []) {
+			$table_properties[] = 'foreign_keys: ' . self::renderTableConstraintList($foreign_keys);
 		}
 
 		$table_import = '';

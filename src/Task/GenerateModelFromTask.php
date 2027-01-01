@@ -592,10 +592,6 @@ class GenerateModelFromTask extends OTask {
 			throw new \InvalidArgumentException('Every model must contain a valid "name".');
 		}
 
-		if (array_key_exists('table', $table)) {
-			OBuild::validateTableMetadata($table['table']);
-		}
-
 		if (
 			!array_key_exists('fields', $table) ||
 			!is_array($table['fields']) ||
@@ -617,6 +613,10 @@ class GenerateModelFromTask extends OTask {
 			$this->validateField($field);
 		}
 
+		if (array_key_exists('table', $table)) {
+			OBuild::validateTableMetadata($table['table'], $table['fields']);
+		}
+
 		if (array_key_exists('refs', $table)) {
 			if (!is_array($table['refs']) || !array_is_list($table['refs'])) {
 				throw new \InvalidArgumentException(
@@ -632,6 +632,62 @@ class GenerateModelFromTask extends OTask {
 				}
 
 				$this->validateRef($ref);
+			}
+		}
+	}
+
+	/**
+	 * Ensure that new constraint list properties are represented
+	 * as actual JSON arrays, including empty lists.
+	 *
+	 * Associative JSON decoding alone cannot distinguish every
+	 * JSON object from an array.
+	 *
+	 * @param string $content Original JSON document.
+	 *
+	 * @return void
+	 */
+	private function validateConstraintJsonLists(string $content): void {
+		$document = json_decode($content, false, 512, JSON_THROW_ON_ERROR);
+
+		foreach ((array) $document->model as $model) {
+			if (!is_object($model) || !isset($model->table) || !is_object($model->table)) {
+				continue;
+			}
+
+			foreach (['indexes', 'foreign_keys'] as $key) {
+				if (!property_exists($model->table, $key)) {
+					continue;
+				}
+
+				$definitions = $model->table->{$key};
+
+				if (!is_array($definitions)) {
+					throw new \InvalidArgumentException(
+						"Model table property '{$key}' must be a JSON array."
+					);
+				}
+
+				$column_keys = $key === 'foreign_keys' ? ['columns', 'referenced_columns'] : ['columns'];
+
+				foreach ($definitions as $definition) {
+					if (!is_object($definition)) {
+						throw new \InvalidArgumentException(
+							"Every definition in '{$key}' must be a JSON object."
+						);
+					}
+
+					foreach ($column_keys as $column_key) {
+						if (
+							property_exists($definition, $column_key) &&
+							!is_array($definition->{$column_key})
+						) {
+							throw new \InvalidArgumentException(
+								"Constraint property '{$column_key}' " . 'must be a JSON array.'
+							);
+						}
+					}
+				}
 			}
 		}
 	}
@@ -657,6 +713,8 @@ class GenerateModelFromTask extends OTask {
 		) {
 			throw new \InvalidArgumentException('The model definition must contain a "model" list.');
 		}
+
+		$this->validateConstraintJsonLists($content);
 
 		foreach ($data['model'] as $table) {
 			if (!is_array($table)) {
@@ -685,7 +743,20 @@ class GenerateModelFromTask extends OTask {
 	 *     table?: array{
 	 *         name?: string|null,
 	 *         comment?: string,
-	 *         collation?: string|null
+	 *         collation?: string|null,
+	 *         indexes?: list<array{
+	 *             name: string,
+	 *             columns: list<string>,
+	 *             unique: bool
+	 *         }>,
+	 *         foreign_keys?: list<array{
+	 *             name: string,
+	 *             columns: list<string>,
+	 *             referenced_table: string,
+	 *             referenced_columns: list<string>,
+	 *             on_delete?: string,
+	 *             on_update?: string
+	 *         }>
 	 *     },
 	 *     fields: list<array{
 	 *         name: string,
