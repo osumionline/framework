@@ -14,6 +14,8 @@ use Osumi\OsumiFramework\ORM\OTimestampPrecision;
 use Osumi\OsumiFramework\ORM\OFloatType;
 use Osumi\OsumiFramework\ORM\OTextType;
 use Osumi\OsumiFramework\ORM\OSqlCollation;
+use Osumi\OsumiFramework\ORM\OSqlIdentifier;
+use Osumi\OsumiFramework\ORM\OSqlIndex;
 
 /**
  * Generates all model files from a database connection
@@ -1454,6 +1456,189 @@ class GenerateModelFromDBTask extends OTask {
 	}
 
 	/**
+	 * Recover physical index metadata for a model.
+	 *
+	 * Secondary indexes are represented explicitly through OTable.
+	 * The primary index is validated but remains represented
+	 * by the existing OPK field decorators.
+	 *
+	 * @param array{
+	 *     name: string,
+	 *     fields: list<array<string, mixed>>
+	 * } $model Model definition with primary key metadata.
+	 *
+	 * @return array Updated model definition.
+	 *
+	 * @throws \RuntimeException If index metadata cannot be represented.
+	 */
+	private function getIndexes(array $model): array {
+		$table_name = $model['name'];
+
+		$sql = "SELECT
+		CAST(CONVERT(s.`INDEX_NAME` USING utf8mb4) AS BINARY) AS `INDEX_NAME`,
+		CAST(CONVERT(s.`COLUMN_NAME` USING utf8mb4) AS BINARY) AS `COLUMN_NAME`,
+		s.`NON_UNIQUE`,
+		s.`SEQ_IN_INDEX`,
+		s.`INDEX_TYPE`,
+		s.`COLLATION`,
+		s.`SUB_PART`,
+		s.`PACKED`,
+		s.`IGNORED`,
+		CAST(CONVERT(s.`COMMENT` USING utf8mb4) AS BINARY) AS `COMMENT`,
+		CAST(CONVERT(s.`INDEX_COMMENT` USING utf8mb4) AS BINARY) AS `INDEX_COMMENT`
+		FROM INFORMATION_SCHEMA.`STATISTICS` s
+		WHERE s.`TABLE_SCHEMA` = :db_name
+			AND s.`TABLE_NAME` = :table_name
+			AND (
+				@@lower_case_table_names <> 0
+				OR CAST(s.`TABLE_SCHEMA` AS BINARY) = CAST(:db_name_exact AS BINARY)
+			)
+			AND CAST(s.`TABLE_NAME` AS BINARY) = CAST(:table_name_exact AS BINARY)
+		ORDER BY CAST(s.`INDEX_NAME` AS BINARY), s.`SEQ_IN_INDEX`";
+
+		$db = new ODB();
+
+		$db->query($sql, [
+			'db_name' => $this->db_name,
+			'db_name_exact' => $this->db_name,
+			'table_name' => $table_name,
+			'table_name_exact' => $table_name
+		]);
+
+		$indexes = [];
+
+		while ($row = $db->next()) {
+			$name = $row['INDEX_NAME'] ?? null;
+
+			if (!OSqlIdentifier::isValid($name)) {
+				throw new \RuntimeException("Invalid index name metadata in table '{$table_name}'.");
+			}
+
+			$column = $row['COLUMN_NAME'] ?? null;
+
+			if (!OSqlIdentifier::isValid($column)) {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains an invalid column name."
+				);
+			}
+
+			$index_type = $row['INDEX_TYPE'] ?? null;
+
+			if ($index_type !== 'BTREE') {
+				throw new \RuntimeException("Index '{$table_name}.{$name}' requires BTREE metadata.");
+			}
+
+			if (($row['COLLATION'] ?? null) !== 'A') {
+				throw new \RuntimeException("Index '{$table_name}.{$name}' requires ascending columns.");
+			}
+
+			if (!array_key_exists('SUB_PART', $row) || $row['SUB_PART'] !== null) {
+				throw new \RuntimeException("Index '{$table_name}.{$name}' requires full-column indexing.");
+			}
+
+			if (!array_key_exists('PACKED', $row) || $row['PACKED'] !== null) {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains unsupported packing metadata."
+				);
+			}
+
+			if (($row['IGNORED'] ?? null) !== 'NO') {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains unsupported ignored-index metadata."
+				);
+			}
+
+			if (($row['COMMENT'] ?? null) !== '' || ($row['INDEX_COMMENT'] ?? null) !== '') {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains unsupported comment metadata."
+				);
+			}
+
+			$unique = match ($row['NON_UNIQUE'] ?? null) {
+				0, '0' => true,
+				1, '1' => false,
+
+				default => throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains invalid uniqueness metadata."
+				)
+			};
+
+			$key = strtolower($name);
+
+			if (!isset($indexes[$key])) {
+				$indexes[$key] = [
+					'name' => $name,
+					'columns' => [],
+					'unique' => $unique
+				];
+			} elseif ($indexes[$key]['name'] !== $name || $indexes[$key]['unique'] !== $unique) {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains inconsistent metadata."
+				);
+			}
+
+			$expected_position = count($indexes[$key]['columns']) + 1;
+
+			$position = $row['SEQ_IN_INDEX'] ?? null;
+
+			if ($position !== $expected_position && $position !== (string) $expected_position) {
+				throw new \RuntimeException(
+					"Index '{$table_name}.{$name}' contains invalid column sequence metadata."
+				);
+			}
+
+			$indexes[$key]['columns'][] = $column;
+		}
+
+		/*
+		 * OPK fields determine the primary key order in OModel.
+		 * Reject physical primary keys that cannot be replayed
+		 * faithfully using the current model representation.
+		 */
+		$primary_columns = [];
+
+		foreach ($model['fields'] as $field) {
+			if ($field['decorator'] === 'OPK') {
+				$primary_columns[] = $field['name'];
+			}
+		}
+
+		$primary_index = $indexes['primary'] ?? null;
+
+		if (
+			$primary_index !== null &&
+			($primary_index['name'] !== 'PRIMARY' || !$primary_index['unique'])
+		) {
+			throw new \RuntimeException("Invalid primary index metadata in table '{$table_name}'.");
+		}
+
+		if (($primary_index['columns'] ?? []) !== $primary_columns) {
+			throw new \RuntimeException(
+				"Primary index columns or their order in table '{$table_name}' " .
+					'cannot be represented by the model.'
+			);
+		}
+
+		unset($indexes['primary']);
+
+		try {
+			$model['indexes'] = OSqlIndex::normalize(array_values($indexes));
+
+			OBuild::validateTableMetadata(['indexes' => $model['indexes']], $model['fields']);
+		} catch (\InvalidArgumentException $exception) {
+			throw new \RuntimeException(
+				"Indexes in table '{$table_name}' cannot be represented " .
+					'by the ORM: ' .
+					$exception->getMessage(),
+				0,
+				$exception
+			);
+		}
+
+		return $model;
+	}
+
+	/**
 	 * Apply foreign key relationship information to model definitions.
 	 *
 	 * @param list<array{
@@ -1597,6 +1782,11 @@ class GenerateModelFromDBTask extends OTask {
 	 *     name: string,
 	 *     comment: string,
 	 *     collation: string,
+	 *     indexes?: list<array{
+	 *         name: string,
+	 *         columns: list<string>,
+	 *         unique: bool
+	 *     }>,
 	 *     fields: list<array{
 	 *         name: string,
 	 *         decorator: string,
@@ -1632,7 +1822,8 @@ class GenerateModelFromDBTask extends OTask {
 			'table' => [
 				'name' => $table['name'],
 				'comment' => $table['comment'],
-				'collation' => $table['collation']
+				'collation' => $table['collation'],
+				'indexes' => $table['indexes'] ?? []
 			],
 			'class_file' => $this->getConfig()->getDir('app_model') . $table_name . '.php',
 			'fields' => $table['fields'],

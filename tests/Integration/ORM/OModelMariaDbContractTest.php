@@ -7259,6 +7259,62 @@ final class OModelMariaDbContractTest extends TestCase {
 		}, rollback_only: false);
 	}
 
+	public function testNativePrimaryIndexIntrospection(): void {
+		$this->withAuthorizedDatabase(static function (PDO $pdo): void {
+			self::assertTrue($pdo->inTransaction());
+
+			$task = new GenerateModelFromDBTask();
+
+			$db_name = new ReflectionProperty($task, 'db_name');
+
+			$db_name->setValue($task, self::DATABASE);
+
+			$get_columns = new ReflectionMethod($task, 'getColumns');
+
+			$get_pk = new ReflectionMethod($task, 'getPK');
+
+			$get_indexes = new ReflectionMethod($task, 'getIndexes');
+
+			$tables = [
+				'orm_contract_records' => ['id'],
+				'orm_contract_memberships' => ['tenant_id', 'code']
+			];
+
+			foreach ($tables as $table_name => $expected_primary) {
+				$fields = $get_columns->invoke($task, $table_name);
+
+				self::assertIsArray($fields);
+
+				$definition = $get_pk->invoke($task, [
+					'name' => $table_name,
+					'fields' => $fields
+				]);
+
+				self::assertIsArray($definition);
+
+				$primary = [];
+
+				foreach ($definition['fields'] as $field) {
+					if ($field['decorator'] === 'OPK') {
+						$primary[] = $field['name'];
+					}
+				}
+
+				self::assertSame($expected_primary, $primary);
+
+				$with_indexes = $get_indexes->invoke($task, $definition);
+
+				self::assertIsArray($with_indexes);
+
+				self::assertSame([], $with_indexes['indexes']);
+
+				self::assertSame($definition['fields'], $with_indexes['fields']);
+			}
+
+			self::assertTrue($pdo->inTransaction());
+		});
+	}
+
 	/**
 	 * Verify native schema comment introspection, model generation,
 	 * physical table identity, generated DDL and ORM persistence.
