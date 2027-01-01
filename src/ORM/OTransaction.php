@@ -341,6 +341,21 @@ final class OTransaction {
 	}
 
 	/**
+	 * Determine whether a managed transaction scope exists.
+	 *
+	 * The scope remains active during transaction startup,
+	 * callback execution, commit and rollback cleanup.
+	 *
+	 * This method does not inspect the physical transaction
+	 * state or perform database operations.
+	 *
+	 * @return bool Whether a managed transaction scope exists.
+	 */
+	public static function hasManagedScope(): bool {
+		return self::$owner_context !== null;
+	}
+
+	/**
 	 * Verify that an existing ODB instance can participate in
 	 * the current managed transaction.
 	 *

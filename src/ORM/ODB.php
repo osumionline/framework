@@ -8,6 +8,7 @@ use PDO;
 use PDOException;
 use Exception;
 use Osumi\OsumiFramework\Exceptions\OTransactionException;
+use Osumi\OsumiFramework\Core\OConfig;
 
 class ODB {
 	private string $driver = 'mysql';
@@ -87,6 +88,78 @@ class ODB {
 	}
 
 	/**
+	 * Check the health of the current default database connection.
+	 *
+	 * This method never establishes, removes or replaces a
+	 * database connection.
+	 *
+	 * @return bool True if operational, false if not registered.
+	 *
+	 * @throws \LogicException If a transaction prevents the check.
+	 * @throws \RuntimeException If the framework context or
+	 *                           health check is unavailable.
+	 * @throws PDOException If a database operation fails.
+	 */
+	public static function checkConnection(): bool {
+		self::assertConnectionMaintenanceAllowed();
+
+		$container = self::getActiveContainer();
+
+		$connection = $container->findConnection(...self::getDefaultConnectionSettings());
+
+		if ($connection === null) {
+			return false;
+		}
+
+		return $container->checkConnection($connection['index']);
+	}
+
+	/**
+	 * Explicitly establish a new default database connection.
+	 *
+	 * An existing connection is safely retired before the
+	 * replacement is established.
+	 *
+	 * This operation is independent of the automatic
+	 * reconnection policy.
+	 *
+	 * No previous SQL operations are retried and existing
+	 * ODB instances are not rebound to the new connection.
+	 *
+	 * @return PDO Newly established database connection.
+	 *
+	 * @throws \LogicException If a transaction prevents reconnection.
+	 * @throws \RuntimeException If the context is invalid or
+	 *                           the existing connection cannot
+	 *                           be retired.
+	 * @throws Exception If the replacement cannot be established.
+	 */
+	public static function reconnect(): PDO {
+		self::assertConnectionMaintenanceAllowed();
+
+		$container = self::getActiveContainer();
+
+		$settings = self::getDefaultConnectionSettings();
+
+		$connection = $container->findConnection(...$settings);
+
+		if (
+			$connection !== null &&
+			!$container->retireConnection($connection['index'], $connection['link'])
+		) {
+			throw new \RuntimeException('The existing database connection could not be retired.');
+		}
+
+		try {
+			$replacement = $container->getConnection(...$settings);
+
+			return $replacement['link'];
+		} catch (PDOException $failure) {
+			throw new Exception('Connection failed: ' . $failure->getMessage(), 0, $failure);
+		}
+	}
+
+	/**
 	 * Determine whether the default database connection has
 	 * an active transaction.
 	 *
@@ -128,6 +201,54 @@ class ODB {
 		}
 
 		return OTransaction::run($odb->link, $odb->connection_index, $callback);
+	}
+
+	/**
+	 * Prevent connection maintenance during a managed
+	 * transaction scope.
+	 *
+	 * @return void
+	 *
+	 * @throws \LogicException If a managed transaction
+	 *                         scope exists.
+	 */
+	private static function assertConnectionMaintenanceAllowed(): void {
+		if (!OTransaction::hasManagedScope()) {
+			return;
+		}
+
+		OTransaction::assertContext();
+
+		throw new \LogicException(
+			'Database connection maintenance is not permitted during a managed transaction.'
+		);
+	}
+
+	/**
+	 * Retrieve the configuration identifying the default
+	 * database connection.
+	 *
+	 * @return array{string, string, string, string, string, string}
+	 *         Driver, host, user, password, database and charset.
+	 *
+	 * @throws \RuntimeException If the framework configuration
+	 *                           is unavailable.
+	 */
+	private static function getDefaultConnectionSettings(): array {
+		$config = $GLOBALS['core']->config ?? null;
+
+		if (!($config instanceof OConfig)) {
+			throw new \RuntimeException('Framework database configuration is unavailable.');
+		}
+
+		return [
+			$config->getDB('driver'),
+			$config->getDB('host'),
+			$config->getDB('user'),
+			$config->getDB('pass'),
+			$config->getDB('name'),
+			$config->getDB('charset')
+		];
 	}
 
 	/**

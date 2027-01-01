@@ -9,6 +9,9 @@ use Exception;
 use PDO;
 use PDOException;
 use WeakReference;
+use LogicException;
+use Throwable;
+use Osumi\OsumiFramework\Exceptions\OTransactionException;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer;
@@ -758,5 +761,332 @@ final class ODBTest extends TestCase {
 		self::assertSame(['SELECT 42'], $pdo->queries);
 
 		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Execute a connection maintenance operation expected
+	 * to fail.
+	 *
+	 * @param string $operation ODB maintenance method name.
+	 *
+	 * @return Throwable Captured failure.
+	 */
+	private static function captureMaintenanceFailure(string $operation): Throwable {
+		try {
+			ODB::$operation();
+		} catch (Throwable $failure) {
+			return $failure;
+		}
+
+		self::fail('The maintenance operation was expected to fail.');
+	}
+
+	/**
+	 * Verify that default connection health checks never
+	 * create, replace or retire connections.
+	 */
+	public function testDefaultConnectionHealthCheck(): void {
+		self::assertFalse(ODB::checkConnection());
+
+		self::assertSame(0, $this->container->connection_creations);
+
+		$connection = $this->getConfiguredConnection($this->container);
+
+		$pdo = $connection['link'];
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$pdo->next_rows = [['ofw_connection_health' => 1]];
+
+		self::assertTrue(ODB::checkConnection());
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2006, 'Simulated connection loss.'];
+
+		$pdo->next_prepare_result = $failure;
+
+		self::assertSame($failure, self::captureMaintenanceFailure('checkConnection'));
+
+		self::assertSame($connection, $this->container->getConnectionByIndex($connection['index']));
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertSame(
+			['SELECT 1 AS ofw_connection_health', 'SELECT 1 AS ofw_connection_health'],
+			$pdo->queries
+		);
+	}
+
+	/**
+	 * Provide automatic reconnection policies.
+	 *
+	 * @return array<string, array{bool}>
+	 */
+	public static function reconnectionPolicies(): array {
+		return [
+			'automatic enabled' => [true],
+			'automatic disabled' => [false]
+		];
+	}
+
+	/**
+	 * Verify that explicit reconnection is independent
+	 * of the automatic reconnection policy.
+	 */
+	#[DataProvider('reconnectionPolicies')]
+	public function testExplicitReconnection(bool $auto_reconnect): void {
+		$this->config->setDBAutoReconnect($auto_reconnect);
+
+		self::assertSame(0, $this->container->connection_creations);
+
+		$first = ODB::reconnect();
+
+		self::assertInstanceOf(SqlContractPDO::class, $first);
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		$old = new ODB();
+
+		self::assertSame($first, $old->link);
+
+		$independent = $this->container->getConnection(
+			$this->config->getDB('driver'),
+			$this->config->getDB('host'),
+			$this->config->getDB('user'),
+			$this->config->getDB('pass'),
+			'another-database',
+			$this->config->getDB('charset')
+		);
+
+		$second = ODB::reconnect();
+
+		self::assertInstanceOf(SqlContractPDO::class, $second);
+
+		self::assertNotSame($first, $second);
+		self::assertSame($first, $old->link);
+		self::assertSame($second, ODB::getInstance());
+
+		self::assertSame($independent, $this->container->getConnectionByIndex($independent['index']));
+
+		self::assertSame(3, $this->container->connection_creations);
+
+		self::assertSame([], $first->queries);
+		self::assertSame([], $second->queries);
+
+		self::assertSame(0, $first->commit_calls);
+		self::assertSame(0, $first->rollback_calls);
+
+		try {
+			$old->connect();
+
+			self::fail('The old ODB should reject the replacement.');
+		} catch (RuntimeException $failure) {
+			self::assertStringContainsString('has been replaced', $failure->getMessage());
+		}
+
+		self::assertSame($auto_reconnect, $this->config->getDBAutoReconnect());
+	}
+
+	/**
+	 * Provide connection maintenance operations and their
+	 * external transaction errors.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function maintenanceOperations(): array {
+		return [
+			'health check' => [
+				'checkConnection',
+				'Cannot check connection health during an active transaction.'
+			],
+			'reconnection' => ['reconnect', 'Cannot retire a connection with an active transaction.']
+		];
+	}
+
+	#[DataProvider('maintenanceOperations')]
+	public function testMaintenanceRejectsExternalTransaction(
+		string $operation,
+		string $expected_message
+	): void {
+		$connection = $this->getConfiguredConnection($this->container);
+
+		$pdo = $connection['link'];
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		self::assertTrue($pdo->beginTransaction());
+
+		try {
+			$failure = self::captureMaintenanceFailure($operation);
+
+			self::assertInstanceOf(LogicException::class, $failure);
+
+			self::assertSame($expected_message, $failure->getMessage());
+
+			self::assertTrue($pdo->inTransaction());
+
+			self::assertSame($connection, $this->container->getConnectionByIndex($connection['index']));
+
+			self::assertSame(1, $this->container->connection_creations);
+
+			self::assertSame([], $pdo->queries);
+			self::assertSame(0, $pdo->commit_calls);
+			self::assertSame(0, $pdo->rollback_calls);
+		} finally {
+			$pdo->rollBack();
+		}
+	}
+
+	/**
+	 * Provide maintenance operations inside managed scopes
+	 * with active or unexpectedly ended physical transactions.
+	 *
+	 * @return array<string, array{string, bool}>
+	 */
+	public static function managedMaintenanceScenarios(): array {
+		return [
+			'health check active' => ['checkConnection', false],
+			'reconnection active' => ['reconnect', false],
+			'health check ended' => ['checkConnection', true],
+			'reconnection ended' => ['reconnect', true]
+		];
+	}
+
+	#[DataProvider('managedMaintenanceScenarios')]
+	public function testMaintenanceRejectsManagedScope(
+		string $operation,
+		bool $physical_ended
+	): void {
+		$connection = $this->getConfiguredConnection($this->container);
+
+		$pdo = $connection['link'];
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$callback = function (PDO $owner) use ($connection, $operation, $physical_ended): int {
+			self::assertSame($connection['link'], $owner);
+
+			if ($physical_ended) {
+				self::assertTrue($owner->rollBack());
+			}
+
+			$failure = self::captureMaintenanceFailure($operation);
+
+			self::assertInstanceOf(LogicException::class, $failure);
+
+			self::assertSame(
+				'Database connection maintenance is not permitted during a managed transaction.',
+				$failure->getMessage()
+			);
+
+			self::assertSame($connection, $this->container->getConnectionByIndex($connection['index']));
+
+			self::assertSame(!$physical_ended, $owner->inTransaction());
+
+			return 42;
+		};
+
+		if ($physical_ended) {
+			try {
+				ODB::transaction($callback);
+
+				self::fail('An unexpectedly ended transaction must not commit.');
+			} catch (OTransactionException $failure) {
+				self::assertSame(
+					'Managed database transaction ended before commit.',
+					$failure->getMessage()
+				);
+			}
+		} else {
+			self::assertSame(42, ODB::transaction($callback));
+		}
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertSame($connection, $this->container->getConnectionByIndex($connection['index']));
+
+		self::assertSame([], $pdo->queries);
+
+		self::assertSame($physical_ended ? 0 : 1, $pdo->commit_calls);
+
+		self::assertSame($physical_ended ? 1 : 0, $pdo->rollback_calls);
+
+		self::assertFalse($pdo->inTransaction());
+	}
+
+	/**
+	 * Provide initial connection registry states.
+	 *
+	 * @return array<string, array{bool}>
+	 */
+	public static function reconnectStartingStates(): array {
+		return [
+			'without connection' => [false],
+			'with existing connection' => [true]
+		];
+	}
+
+	#[DataProvider('reconnectStartingStates')]
+	public function testFailedReconnectionDoesNotRetry(bool $registered): void {
+		$original = $registered ? ODB::getInstance() : null;
+
+		$failure = new PDOException('Simulated connection failure.');
+
+		$this->container->next_connection_exception = $failure;
+
+		$actual = self::captureMaintenanceFailure('reconnect');
+
+		self::assertSame(Exception::class, $actual::class);
+
+		self::assertSame('Connection failed: Simulated connection failure.', $actual->getMessage());
+
+		self::assertSame($failure, $actual->getPrevious());
+
+		$expected_attempts = $registered ? 2 : 1;
+
+		self::assertSame($expected_attempts, $this->container->connection_creations);
+
+		self::assertFalse(ODB::checkConnection());
+
+		self::assertSame($expected_attempts, $this->container->connection_creations);
+
+		$replacement = ODB::reconnect();
+
+		self::assertInstanceOf(SqlContractPDO::class, $replacement);
+
+		self::assertNotSame($original, $replacement);
+
+		self::assertSame($expected_attempts + 1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that reconnection is refused when the state
+	 * of the existing transaction cannot be determined.
+	 */
+	public function testReconnectionRejectsUnknownTransactionState(): void {
+		$connection = $this->getConfiguredConnection($this->container);
+
+		$pdo = $connection['link'];
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$failure = new PDOException('Simulated transaction state failure.');
+
+		$pdo->in_transaction_exception = $failure;
+
+		try {
+			self::assertSame($failure, self::captureMaintenanceFailure('reconnect'));
+
+			self::assertSame($connection, $this->container->getConnectionByIndex($connection['index']));
+
+			self::assertSame(1, $this->container->connection_creations);
+
+			self::assertSame([], $pdo->queries);
+			self::assertSame(0, $pdo->commit_calls);
+			self::assertSame(0, $pdo->rollback_calls);
+		} finally {
+			$pdo->in_transaction_exception = null;
+		}
 	}
 }
