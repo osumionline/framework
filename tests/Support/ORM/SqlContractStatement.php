@@ -19,6 +19,7 @@ final class SqlContractStatement extends PDOStatement {
 
 	public int $execute_calls = 0;
 	public int $fetch_all_calls = 0;
+	public int $fetch_calls = 0;
 	public int $close_cursor_calls = 0;
 
 	/**
@@ -28,12 +29,14 @@ final class SqlContractStatement extends PDOStatement {
 	 * @param list<array<string, mixed>> $rows Simulated database rows.
 	 * @param \PDOException|null $fetch_all_exception Simulated fetch failure.
 	 * @param bool|\PDOException $close_cursor_result Simulated cursor release result.
+	 * @param \PDOException|null $fetch_exception Simulated single-row fetch failure.
 	 */
 	public function __construct(
 		private bool|\PDOException $execute_result = true,
 		private array $rows = [],
 		private ?\PDOException $fetch_all_exception = null,
-		private bool|\PDOException $close_cursor_result = true
+		private bool|\PDOException $close_cursor_result = true,
+		private ?\PDOException $fetch_exception = null
 	) {}
 
 	/**
@@ -98,12 +101,19 @@ final class SqlContractStatement extends PDOStatement {
 	 * @param int $offset Fetch offset.
 	 *
 	 * @return array<string, int> Count result.
+	 * @throws \PDOException If a fetch failure is configured.
 	 */
 	public function fetch(
 		int $mode = PDO::FETCH_DEFAULT,
 		int $orientation = PDO::FETCH_ORI_NEXT,
 		int $offset = 0
 	): mixed {
+		$this->fetch_calls++;
+
+		if ($this->fetch_exception !== null) {
+			throw $this->fetch_exception;
+		}
+
 		return ['num' => 0];
 	}
 

@@ -6,6 +6,7 @@ namespace Osumi\OsumiFramework\ORM;
 
 use PDO;
 use PDOStatement;
+use PDOException;
 use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
@@ -1669,6 +1670,29 @@ abstract class OModel {
 	}
 
 	/**
+	 * Report a database failure using the connection
+	 * context captured before the operation.
+	 *
+	 * @param array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } $connection Connection context.
+	 * @param PDOException $failure Original database failure.
+	 *
+	 * @return void
+	 */
+	private static function reportConnectionFailure(array $connection, PDOException $failure): void {
+		$connection['container']->reportConnectionFailure(
+			$connection['driver'],
+			$connection['index'],
+			$connection['link'],
+			$failure
+		);
+	}
+
+	/**
 	 * Execute an ORM result-producing query, optionally using
 	 * the active result cache.
 	 *
@@ -1713,38 +1737,60 @@ abstract class OModel {
 			self::clearResultsCache();
 		}
 
-		$db = ODB::getInstance();
+		$connection = ODB::getInstanceContext();
+		$db = $connection['link'];
 
-		if ($for_update) {
-			if (!$db->inTransaction()) {
-				throw new \LogicException('ORM locking reads require an active database transaction.');
+		try {
+			if ($for_update) {
+				if (!$db->inTransaction()) {
+					throw new \LogicException('ORM locking reads require an active database transaction.');
+				}
+
+				$sql .= ' FOR UPDATE';
 			}
 
-			$sql .= ' FOR UPDATE';
+			$cache_enabled = $allow_cache && self::prepareResultsCacheContext($db);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
 		}
 
-		$cache_key =
-			$allow_cache && self::prepareResultsCacheContext($db)
-				? self::generateCacheKey($table, $method, $conditions, $options)
-				: null;
+		$cache_key = $cache_enabled
+			? self::generateCacheKey($table, $method, $conditions, $options)
+			: null;
 
 		if ($cache_key !== null && array_key_exists($cache_key, self::$results_cache)) {
 			return static::hydrateRows(self::$results_cache[$cache_key]);
 		}
 
-		$stmt = $db->prepare($sql);
+		try {
+			$stmt = $db->prepare($sql);
 
-		if ($stmt === false || !self::executeStatement($stmt, $params)) {
-			throw new \RuntimeException('ORM SELECT could not be executed.');
+			if ($stmt === false || !self::executeStatement($stmt, $params)) {
+				throw new \RuntimeException('ORM SELECT could not be executed.');
+			}
+
+			/** @var list<array<string, mixed>> $rows */
+			$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
 		}
-
-		/** @var list<array<string, mixed>> $rows */
-		$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 		$models = static::hydrateRows($rows);
 
 		if ($cache_key !== null && self::matchesResultsCacheContext($db)) {
-			if ($db->inTransaction()) {
+			try {
+				$transaction_active = $db->inTransaction();
+			} catch (PDOException $failure) {
+				self::reportConnectionFailure($connection, $failure);
+
+				throw $failure;
+			}
+
+			if ($transaction_active) {
 				self::clearResultsCache();
 			} else {
 				self::storeResultRows($cache_key, $rows);
@@ -2430,26 +2476,43 @@ abstract class OModel {
 		static::ensureSchemaInitialized();
 
 		$table_name = self::$schema_cache[static::class]['table_name'];
-		$db = ODB::getInstance();
-		self::prepareResultsCacheContext($db);
+
+		$connection = ODB::getInstanceContext();
+		$db = $connection['link'];
+
+		try {
+			self::prepareResultsCacheContext($db);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
+		}
 
 		// Build the base COUNT query
 		$sql = "SELECT COUNT(*) as `num` FROM `{$table_name}`";
 
 		// Add WHERE conditions if defined
 		$params = [];
+
 		if (!empty($conditions)) {
 			$where = self::buildWhereClause($conditions);
 			$sql .= ' WHERE ' . $where['clause'];
 			$params = $where['params'];
 		}
 
-		// Prepare and execute the query
-		$stmt = $db->prepare($sql);
-		self::executeStatement($stmt, $params);
+		try {
+			// Prepare and execute the query
+			$stmt = $db->prepare($sql);
+			self::executeStatement($stmt, $params);
 
-		// Gets the result and returns the value of "num"
-		$result = $stmt->fetch(PDO::FETCH_ASSOC);
+			// Get the result
+			$result = $stmt->fetch(PDO::FETCH_ASSOC);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
+		}
+
 		return (int) ($result['num'] ?? 0);
 	}
 

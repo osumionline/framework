@@ -20,6 +20,7 @@ use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
 use Osumi\OsumiFramework\Tests\Support\TemporaryProject;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 final class ODBConnectionRetirementTest extends TestCase {
 	private const array SETTINGS = [
@@ -605,5 +606,160 @@ final class ODBConnectionRetirementTest extends TestCase {
 		self::assertCount(1, $replacement->queries);
 
 		self::assertSame(3, $this->container->connection_creations);
+	}
+
+	/**
+	 * Provide ORM read operations and possible database
+	 * failure stages.
+	 *
+	 * @return iterable<string, array{string, string, bool}>
+	 */
+	public static function ormReadFailureProvider(): iterable {
+		yield 'select preparation loss' => ['select', 'prepare', true];
+		yield 'select execution loss' => ['select', 'execute', true];
+		yield 'select fetching loss' => ['select', 'fetch', true];
+		yield 'select transaction state loss' => ['select', 'transaction', true];
+
+		yield 'count preparation loss' => ['count', 'prepare', true];
+		yield 'count execution loss' => ['count', 'execute', true];
+		yield 'count fetching loss' => ['count', 'fetch', true];
+		yield 'count transaction state loss' => ['count', 'transaction', true];
+
+		yield 'locking read transaction state loss' => ['locking', 'transaction', true];
+
+		yield 'ordinary select failure' => ['select', 'execute', false];
+		yield 'ordinary count failure' => ['count', 'execute', false];
+	}
+
+	/**
+	 * Verify that ORM reads report connection losses without
+	 * retrying operations or invalidating unrelated metadata.
+	 */
+	#[DataProvider('ormReadFailureProvider')]
+	public function testOrmReadConnectionFailure(
+		string $operation,
+		string $stage,
+		bool $connection_lost
+	): void {
+		$this->pdo->next_rows = [self::databaseRow('Cached value')];
+
+		self::assertSame('Cached value', Record::findOne(['id' => 7])?->label);
+
+		$cache = new ReflectionProperty(OModel::class, 'results_cache');
+		$schema_cache = new ReflectionProperty(OModel::class, 'schema_cache');
+
+		$cached_rows = $cache->getValue();
+		$cached_schemas = $schema_cache->getValue();
+
+		self::assertCount(1, $cached_rows);
+		self::assertCount(1, $this->pdo->queries);
+
+		$failure = new PDOException('Simulated database failure.');
+
+		$failure->errorInfo = $connection_lost
+			? ['HY000', 2013, 'Connection lost.']
+			: ['42000', 1064, 'Invalid SQL syntax.'];
+
+		match ($stage) {
+			'prepare' => ($this->pdo->next_prepare_result = $failure),
+			'execute' => ($this->pdo->next_execute_result = $failure),
+			'fetch' => $operation === 'count'
+				? ($this->pdo->next_fetch_exception = $failure)
+				: ($this->pdo->next_fetch_all_exception = $failure),
+			'transaction' => ($this->pdo->in_transaction_exception = $failure),
+			default => throw new LogicException('Unknown failure stage.')
+		};
+
+		try {
+			$actual = self::captureFailure(
+				static fn(): mixed => match ($operation) {
+					'select' => Record::findOne(['id' => 8]),
+					'count' => Record::count(),
+					'locking' => Record::findOneForUpdate(['id' => 8]),
+					default => throw new LogicException('Unknown ORM operation.')
+				}
+			);
+		} finally {
+			$this->pdo->in_transaction_exception = null;
+		}
+
+		self::assertSame($failure, $actual);
+
+		self::assertSame($connection_lost, $this->container->isConnectionMarkedLost($this->pdo));
+
+		self::assertSame($this->pdo, $this->container->getConnectionByIndex($this->index)['link']);
+
+		self::assertSame($cached_schemas, $schema_cache->getValue());
+
+		self::assertSame(1, $this->container->connection_creations);
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(0, $this->pdo->rollback_calls);
+
+		$expected_queries = $stage === 'transaction' ? 1 : 2;
+
+		self::assertCount($expected_queries, $this->pdo->queries);
+
+		if ($connection_lost) {
+			self::assertSame([], $cache->getValue());
+
+			$blocked = self::captureFailure(static fn(): ?Record => Record::findOne(['id' => 7]));
+
+			self::assertInstanceOf(RuntimeException::class, $blocked);
+
+			self::assertSame('The database connection is marked as lost.', $blocked->getMessage());
+		} else {
+			self::assertSame($cached_rows, $cache->getValue());
+
+			self::assertSame('Cached value', Record::findOne(['id' => 7])?->label);
+		}
+
+		self::assertCount($expected_queries, $this->pdo->queries);
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that a caught ORM read connection loss still
+	 * prevents a managed transaction from committing.
+	 */
+	public function testCaughtOrmReadConnectionLossPreventsCommit(): void {
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		$actual = self::captureFailure(
+			fn(): int => ODB::transaction(function (PDO $owner) use ($failure): int {
+				self::assertSame($this->pdo, $owner);
+
+				$this->pdo->next_execute_result = $failure;
+
+				$caught = self::captureFailure(static fn(): ?Record => Record::findOne(['id' => 7]));
+
+				self::assertSame($failure, $caught);
+
+				self::assertTrue($this->container->isConnectionMarkedLost($owner));
+
+				// The application deliberately handles the
+				// database error and returns normally.
+				return 42;
+			})
+		);
+
+		self::assertInstanceOf(OTransactionException::class, $actual);
+
+		self::assertSame(
+			'Managed database transaction is marked rollback-only.',
+			$actual->getMessage()
+		);
+
+		self::assertSame($failure, $actual->getPrevious());
+
+		self::assertSame(1, $this->pdo->begin_transaction_calls);
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(1, $this->pdo->rollback_calls);
+
+		self::assertFalse($this->pdo->inTransaction());
+
+		self::assertCount(1, $this->pdo->queries);
+		self::assertSame(1, $this->container->connection_creations);
 	}
 }

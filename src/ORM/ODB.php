@@ -72,16 +72,49 @@ class ODB {
 	 * @return PDO Database link.
 	 */
 	public static function getInstance(): PDO {
+		return self::getInstanceContext()['link'];
+	}
+
+	/**
+	 * Retrieve the default database connection and its
+	 * registration context.
+	 *
+	 * The returned context identifies the exact connection
+	 * used by an ORM operation, allowing failures to be
+	 * reported without resolving the connection again.
+	 *
+	 * @internal
+	 *
+	 * @return array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } Active connection context.
+	 */
+	public static function getInstanceContext(): array {
 		$managed = OTransaction::getManagedConnection();
 
+		$container = self::getActiveContainer();
+
 		if ($managed !== null) {
-			return $managed['link'];
+			return [
+				'container' => $container,
+				'driver' => $GLOBALS['core']->config->getDB('driver'),
+				'index' => $managed['index'],
+				'link' => $managed['link']
+			];
 		}
 
 		$odb = new ODB();
 
-		if ($odb->link !== null) {
-			return $odb->link;
+		if ($odb->link !== null && $odb->connection_index !== null) {
+			return [
+				'container' => $container,
+				'driver' => $odb->driver,
+				'index' => $odb->connection_index,
+				'link' => $odb->link
+			];
 		}
 
 		throw new Exception('Database connection could not be established.');

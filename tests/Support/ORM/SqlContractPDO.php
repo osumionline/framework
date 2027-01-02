@@ -37,6 +37,8 @@ final class SqlContractPDO extends PDO {
 
 	public ?\PDOException $next_fetch_all_exception = null;
 
+	public ?\PDOException $next_fetch_exception = null;
+
 	public bool|\PDOException $next_close_cursor_result = true;
 
 	public string|false $last_insert_id_result = '7';
@@ -124,12 +126,14 @@ final class SqlContractPDO extends PDO {
 		$execute_result = $this->next_execute_result;
 		$rows = $this->next_rows;
 		$fetch_all_exception = $this->next_fetch_all_exception;
+		$fetch_exception = $this->next_fetch_exception;
 		$close_cursor_result = $this->next_close_cursor_result;
 
 		$this->next_prepare_result = true;
 		$this->next_execute_result = true;
 		$this->next_rows = [];
 		$this->next_fetch_all_exception = null;
+		$this->next_fetch_exception = null;
 		$this->next_close_cursor_result = true;
 
 		if ($prepare_result instanceof \PDOException) {
@@ -144,7 +148,8 @@ final class SqlContractPDO extends PDO {
 			$execute_result,
 			$rows,
 			$fetch_all_exception,
-			$close_cursor_result
+			$close_cursor_result,
+			$fetch_exception
 		);
 
 		$this->statements[] = $statement;
