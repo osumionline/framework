@@ -50,8 +50,8 @@ final class SqlContractPDO extends PDO {
 	/**
 	 * @var array<int, array{
 	 *     rows: list<array<string, mixed>>,
-	 *     prepare_result: bool,
-	 *     execute_result: bool
+	 *     prepare_result: bool|\PDOException,
+	 *     execute_result: bool|\PDOException
 	 * }>
 	 */
 	private array $query_responses = [];
@@ -71,8 +71,8 @@ final class SqlContractPDO extends PDO {
 	 *
 	 * @param int $query_index Future query index.
 	 * @param list<array<string, mixed>> $rows Simulated result rows.
-	 * @param bool $prepare_result Whether preparing the statement succeeds.
-	 * @param bool $execute_result Whether executing the statement succeeds.
+	 * @param bool|\PDOException $prepare_result Simulated preparation result.
+	 * @param bool|\PDOException $execute_result Simulated execution result.
 	 *
 	 * @return void
 	 *
@@ -81,8 +81,8 @@ final class SqlContractPDO extends PDO {
 	public function setResponseForQuery(
 		int $query_index,
 		array $rows = [],
-		bool $prepare_result = true,
-		bool $execute_result = true
+		bool|\PDOException $prepare_result = true,
+		bool|\PDOException $execute_result = true
 	): void {
 		if (
 			$query_index < count($this->queries) ||

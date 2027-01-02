@@ -1693,6 +1693,39 @@ abstract class OModel {
 	}
 
 	/**
+	 * Execute a write statement and report recognized
+	 * database connection failures.
+	 *
+	 * The operation is never retried automatically.
+	 *
+	 * @param array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } $connection Connection context.
+	 * @param string $sql Prepared SQL query.
+	 * @param array<string, mixed> $params Bound parameters.
+	 *
+	 * @return bool Whether the statement executed successfully.
+	 */
+	private static function executeWriteStatement(
+		array $connection,
+		string $sql,
+		array $params
+	): bool {
+		try {
+			$stmt = $connection['link']->prepare($sql);
+
+			return self::executeStatement($stmt, $params);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
+		}
+	}
+
+	/**
 	 * Execute an ORM result-producing query, optionally using
 	 * the active result cache.
 	 *
@@ -2520,7 +2553,12 @@ abstract class OModel {
 	 * Recover and normalize an auto-increment primary key after a successful
 	 * INSERT.
 	 *
-	 * @param PDO $db Active database connection.
+	 * @param array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } $connection Connection used for the successful write.
 	 * @param string $field_name Primary key field name.
 	 * @param string $field_type ORM primary key type.
 	 * @param bool $unsigned Whether the primary key is unsigned.
@@ -2531,13 +2569,19 @@ abstract class OModel {
 	 *                                  be recovered or represented safely.
 	 */
 	private static function recoverGeneratedPrimaryKey(
-		PDO $db,
+		array $connection,
 		string $field_name,
 		string $field_type,
 		bool $unsigned
 	): int|string {
 		try {
-			$raw_id = $db->lastInsertId();
+			try {
+				$raw_id = $connection['link']->lastInsertId();
+			} catch (PDOException $failure) {
+				self::reportConnectionFailure($connection, $failure);
+
+				throw $failure;
+			}
 
 			if ($raw_id === false) {
 				throw new \UnexpectedValueException('PDO did not return a generated primary key.');
@@ -2653,14 +2697,19 @@ abstract class OModel {
 	 *
 	 * The caller must invalidate cached results before invoking this method.
 	 *
-	 * @param PDO $db Connection used for the successful write.
+	 * @param array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } $connection Connection used for the successful write.
 	 *
 	 * @return void
 	 *
 	 * @throws ODatabaseManagedRefreshException If the write succeeded but
 	 *                                          managed values could not be refreshed.
 	 */
-	private function synchronizeAfterSuccessfulWrite(PDO $db): void {
+	private function synchronizeAfterSuccessfulWrite(array $connection): void {
 		$schema = self::$schema_cache[static::class];
 
 		if ($schema['database_managed_fields'] === []) {
@@ -2673,7 +2722,7 @@ abstract class OModel {
 		$this->syncOriginalValues();
 
 		try {
-			$this->refreshDatabaseManagedFieldsUsingConnection($db);
+			$this->refreshDatabaseManagedFieldsUsingConnection($connection);
 		} catch (\Throwable $exception) {
 			throw new ODatabaseManagedRefreshException(
 				'Database write executed successfully, but database-managed field refresh failed.',
@@ -2691,14 +2740,19 @@ abstract class OModel {
 	 *
 	 * The caller must ensure that the model has a complete persisted identity.
 	 *
-	 * @param PDO $db Active database connection.
+	 * @param array{
+	 *     container: ODBContainer,
+	 *     driver: string,
+	 *     index: string,
+	 *     link: PDO
+	 * } $connection Active connection context.
 	 *
 	 * @return void
 	 *
 	 * @throws \RuntimeException If the database query fails.
 	 * @throws \UnexpectedValueException If the returned row or values are invalid.
 	 */
-	private function refreshDatabaseManagedFieldsUsingConnection(PDO $db): void {
+	private function refreshDatabaseManagedFieldsUsingConnection(array $connection): void {
 		$schema = self::$schema_cache[static::class];
 		$managed_fields = $schema['database_managed_fields'];
 
@@ -2729,13 +2783,19 @@ abstract class OModel {
 			implode(' AND ', $where_clause) .
 			' LIMIT 2';
 
-		$stmt = $db->prepare($sql);
+		try {
+			$stmt = $connection['link']->prepare($sql);
 
-		if ($stmt === false || !self::executeStatement($stmt, $params)) {
-			throw new \RuntimeException('Database-managed field refresh query could not be executed.');
+			if ($stmt === false || !self::executeStatement($stmt, $params)) {
+				throw new \RuntimeException('Database-managed field refresh query could not be executed.');
+			}
+
+			$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
 		}
-
-		$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 		if (count($rows) !== 1) {
 			throw new \UnexpectedValueException(
@@ -2823,9 +2883,9 @@ abstract class OModel {
 		self::clearResultsCache();
 
 		try {
-			$db = ODB::getInstance();
+			$connection = ODB::getInstanceContext();
 
-			$this->refreshDatabaseManagedFieldsUsingConnection($db);
+			$this->refreshDatabaseManagedFieldsUsingConnection($connection);
 		} catch (\Throwable $exception) {
 			throw new ODatabaseManagedRefreshException(
 				'Database-managed field refresh failed.',
@@ -2864,9 +2924,16 @@ abstract class OModel {
 		$table_name = $schema['table_name'];
 		$fields = $schema['fields'];
 
-		$db = ODB::getInstance();
-		if (self::$results_cache !== []) {
-			self::prepareResultsCacheContext($db);
+		$connection = ODB::getInstanceContext();
+
+		try {
+			if (self::$results_cache !== []) {
+				self::prepareResultsCacheContext($connection['link']);
+			}
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
 		}
 
 		if ($this->is_new_record) {
@@ -2921,9 +2988,7 @@ abstract class OModel {
 				implode(',', $placeholders) .
 				')';
 
-			$stmt = $db->prepare($sql);
-
-			$result = self::executeStatement($stmt, $params);
+			$result = self::executeWriteStatement($connection, $sql, $params);
 
 			if (!$result) {
 				return false;
@@ -2952,7 +3017,7 @@ abstract class OModel {
 					$this->$primary_key_field = null;
 
 					$this->$primary_key_field = self::recoverGeneratedPrimaryKey(
-						$db,
+						$connection,
 						$primary_key_field,
 						$field['type'],
 						$field['unsigned']
@@ -2972,7 +3037,7 @@ abstract class OModel {
 				$this->{$schema['updated_at']} = $updated_at_value;
 			}
 
-			$this->synchronizeAfterSuccessfulWrite($db);
+			$this->synchronizeAfterSuccessfulWrite($connection);
 
 			return true;
 		}
@@ -3031,9 +3096,7 @@ abstract class OModel {
 			' WHERE ' .
 			implode(' AND ', $where_clause);
 
-		$stmt = $db->prepare($sql);
-
-		$result = self::executeStatement($stmt, $params);
+		$result = self::executeWriteStatement($connection, $sql, $params);
 		if (!$result) {
 			return false;
 		}
@@ -3043,7 +3106,7 @@ abstract class OModel {
 		}
 
 		self::clearResultsCache();
-		$this->synchronizeAfterSuccessfulWrite($db);
+		$this->synchronizeAfterSuccessfulWrite($connection);
 
 		return true;
 	}
@@ -3067,9 +3130,16 @@ abstract class OModel {
 		$schema = self::$schema_cache[static::class];
 		$table_name = $schema['table_name'];
 		$primary_keys = $schema['primary_key'];
-		$db = ODB::getInstance();
-		if (self::$results_cache !== []) {
-			self::prepareResultsCacheContext($db);
+		$connection = ODB::getInstanceContext();
+
+		try {
+			if (self::$results_cache !== []) {
+				self::prepareResultsCacheContext($connection['link']);
+			}
+		} catch (PDOException $failure) {
+			self::reportConnectionFailure($connection, $failure);
+
+			throw $failure;
 		}
 
 		$where_clause = [];
@@ -3098,9 +3168,7 @@ abstract class OModel {
 
 			$params[":{$deleted_at_field}"] = $deleted_at_value;
 
-			$stmt = $db->prepare($sql);
-
-			$result = self::executeStatement($stmt, $params);
+			$result = self::executeWriteStatement($connection, $sql, $params);
 			if (!$result) {
 				return false;
 			}
@@ -3108,16 +3176,14 @@ abstract class OModel {
 			$this->$deleted_at_field = $deleted_at_value;
 
 			self::clearResultsCache();
-			$this->synchronizeAfterSuccessfulWrite($db);
+			$this->synchronizeAfterSuccessfulWrite($connection);
 
 			return true;
 		}
 
 		$sql = "DELETE FROM `{$table_name}` WHERE " . implode(' AND ', $where_clause);
 
-		$stmt = $db->prepare($sql);
-
-		$result = self::executeStatement($stmt, $params);
+		$result = self::executeWriteStatement($connection, $sql, $params);
 		if (!$result) {
 			return false;
 		}

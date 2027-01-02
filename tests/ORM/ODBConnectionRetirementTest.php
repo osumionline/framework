@@ -15,6 +15,9 @@ use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\Exceptions\OTransactionException;
 use Osumi\OsumiFramework\ORM\ODB;
 use Osumi\OsumiFramework\ORM\OModel;
+use Osumi\OsumiFramework\Exceptions\ODatabaseManagedRefreshException;
+use Osumi\OsumiFramework\Exceptions\OInsertIdentityException;
+use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Generated\Record as GeneratedRecord;
 use Osumi\OsumiFramework\Tests\Fixtures\ORM\Contracts\Alpha\Record;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractFactoryConnectionContainer;
 use Osumi\OsumiFramework\Tests\Support\ORM\SqlContractPDO;
@@ -760,6 +763,384 @@ final class ODBConnectionRetirementTest extends TestCase {
 		self::assertFalse($this->pdo->inTransaction());
 
 		self::assertCount(1, $this->pdo->queries);
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Create a persisted record containing database-managed values.
+	 *
+	 * @return array<string, mixed> Database row.
+	 */
+	private static function managedDatabaseRow(): array {
+		return [
+			'id' => 7,
+			'quantity' => 2,
+			'unit_price' => '2.5000',
+			'label' => 'Original value',
+			'managed_revision' => 1,
+			'managed_at' => '2026-12-23 10:34:12.123456',
+			'created_at' => '2026-12-23 10:34:12.123',
+			'updated_at' => '2026-12-23 10:34:12.123',
+			'deleted_at' => null,
+			'virtual_quantity' => 2,
+			'stored_amount' => '5.0000',
+			'virtual_label' => 'Original value',
+			'stored_deleted' => false
+		];
+	}
+
+	/**
+	 * Provide write operations and database failure stages.
+	 *
+	 * @return iterable<string, array{string, string, bool}>
+	 */
+	public static function ormWriteFailureProvider(): iterable {
+		foreach (['insert', 'update', 'delete', 'soft-delete'] as $operation) {
+			foreach (['prepare', 'execute', 'transaction'] as $stage) {
+				yield "{$operation}: {$stage}" => [$operation, $stage, true];
+			}
+		}
+
+		yield 'ordinary insert failure' => ['insert', 'execute', false];
+		yield 'ordinary update failure' => ['update', 'execute', false];
+	}
+
+	/**
+	 * Verify detection of database connection loss during
+	 * ORM persistence operations.
+	 */
+	#[DataProvider('ormWriteFailureProvider')]
+	public function testOrmWriteConnectionFailure(
+		string $operation,
+		string $stage,
+		bool $connection_lost
+	): void {
+		$this->pdo->next_rows = [self::databaseRow('Cached value')];
+
+		self::assertSame('Cached value', Record::findOne(['id' => 7])?->label);
+
+		$model = match ($operation) {
+			'insert' => Record::create(['label' => 'New value']),
+			'soft-delete' => GeneratedRecord::from(self::managedDatabaseRow()),
+			default => Record::from(self::databaseRow('Original value'))
+		};
+
+		if ($operation === 'update') {
+			$model->label = 'Updated value';
+		}
+
+		$before = $model->toArray();
+
+		$cache = new ReflectionProperty(OModel::class, 'results_cache');
+		$cached_rows = $cache->getValue();
+
+		$is_new = new ReflectionProperty(OModel::class, 'is_new_record');
+
+		self::assertCount(1, $cached_rows);
+
+		$failure = new PDOException('Simulated database failure.');
+
+		$failure->errorInfo = $connection_lost
+			? ['HY000', 2013, 'Connection lost.']
+			: ['23000', 1062, 'Duplicate key.'];
+
+		match ($stage) {
+			'prepare' => ($this->pdo->next_prepare_result = $failure),
+			'execute' => ($this->pdo->next_execute_result = $failure),
+			'transaction' => ($this->pdo->in_transaction_exception = $failure),
+			default => throw new LogicException('Unknown failure stage.')
+		};
+
+		try {
+			$actual = self::captureFailure(
+				static fn(): bool => match ($operation) {
+					'delete', 'soft-delete' => $model->delete(),
+					default => $model->save()
+				}
+			);
+		} finally {
+			$this->pdo->in_transaction_exception = null;
+		}
+
+		self::assertSame($failure, $actual);
+
+		self::assertSame($connection_lost, $this->container->isConnectionMarkedLost($this->pdo));
+
+		self::assertSame($this->pdo, $this->container->getConnectionByIndex($this->index)['link']);
+
+		self::assertSame($operation === 'insert', $is_new->getValue($model));
+
+		if ($operation === 'insert') {
+			self::assertNull($model->id);
+		} else {
+			self::assertSame($before, $model->toArray());
+		}
+
+		self::assertSame(0, $this->pdo->last_insert_id_calls);
+
+		$expected_queries = $stage === 'transaction' ? 1 : 2;
+
+		self::assertCount($expected_queries, $this->pdo->queries);
+		self::assertSame(1, $this->container->connection_creations);
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(0, $this->pdo->rollback_calls);
+
+		if ($connection_lost) {
+			self::assertSame([], $cache->getValue());
+
+			$blocked = self::captureFailure(static fn(): PDO => ODB::getInstance());
+
+			self::assertInstanceOf(RuntimeException::class, $blocked);
+		} else {
+			self::assertSame($cached_rows, $cache->getValue());
+		}
+
+		self::assertCount($expected_queries, $this->pdo->queries);
+		self::assertSame(1, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that a connection loss after a successful INSERT
+	 * preserves the generated identity failure contract.
+	 */
+	public function testLostConnectionDuringIdentityRecovery(): void {
+		$this->pdo->next_rows = [self::databaseRow('Cached value')];
+
+		self::assertNotNull(Record::findOne(['id' => 7]));
+
+		$model = Record::create(['label' => 'New value']);
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		$this->pdo->last_insert_id_exception = $failure;
+
+		$actual = self::captureFailure(static fn(): bool => $model->save());
+
+		self::assertInstanceOf(OInsertIdentityException::class, $actual);
+		self::assertSame($failure, $actual->getPrevious());
+
+		self::assertTrue($this->container->isConnectionMarkedLost($this->pdo));
+
+		self::assertNull($model->id);
+
+		$is_new = new ReflectionProperty(OModel::class, 'is_new_record');
+
+		self::assertFalse($is_new->getValue($model));
+
+		$cache = new ReflectionProperty(OModel::class, 'results_cache');
+
+		self::assertSame([], $cache->getValue());
+
+		self::assertCount(2, $this->pdo->queries);
+		self::assertSame(1, $this->pdo->last_insert_id_calls);
+		self::assertSame(1, $this->container->connection_creations);
+
+		$replacement = ODB::reconnect();
+
+		self::assertInstanceOf(SqlContractPDO::class, $replacement);
+		self::assertNotSame($this->pdo, $replacement);
+
+		$blocked_save = self::captureFailure(static fn(): bool => $model->save());
+
+		$blocked_delete = self::captureFailure(static fn(): bool => $model->delete());
+
+		self::assertInstanceOf(LogicException::class, $blocked_save);
+		self::assertInstanceOf(LogicException::class, $blocked_delete);
+
+		self::assertSame([], $replacement->queries);
+		self::assertSame(2, $this->container->connection_creations);
+	}
+
+	/**
+	 * Provide managed-field refresh failure scenarios.
+	 *
+	 * @return iterable<string, array{string, string}>
+	 */
+	public static function managedRefreshConnectionLossProvider(): iterable {
+		foreach (['insert', 'update', 'soft-delete', 'explicit'] as $operation) {
+			foreach (['prepare', 'execute'] as $stage) {
+				yield "{$operation}: {$stage}" => [$operation, $stage];
+			}
+		}
+
+		yield 'explicit: fetch' => ['explicit', 'fetch'];
+	}
+
+	/**
+	 * Verify that managed-field refresh reports connection
+	 * losses without changing its existing write contract.
+	 */
+	#[DataProvider('managedRefreshConnectionLossProvider')]
+	public function testManagedRefreshConnectionLoss(string $operation, string $stage): void {
+		$model =
+			$operation === 'insert'
+				? GeneratedRecord::create([
+					'quantity' => 2,
+					'unit_price' => '2.5000',
+					'label' => 'New value'
+				])
+				: GeneratedRecord::from(self::managedDatabaseRow());
+
+		if ($operation === 'update') {
+			$model->label = 'Updated value';
+		}
+
+		$before = $model->toArray();
+
+		$this->pdo->next_rows = [self::databaseRow('Cached value')];
+
+		self::assertNotNull(Record::findOne(['id' => 7]));
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		$refresh_index = $operation === 'explicit' ? 1 : 2;
+
+		match ($stage) {
+			'prepare' => $this->pdo->setResponseForQuery($refresh_index, [], $failure),
+			'execute' => $this->pdo->setResponseForQuery($refresh_index, [], true, $failure),
+			'fetch' => ($this->pdo->next_fetch_all_exception = $failure),
+			default => throw new LogicException('Unknown failure stage.')
+		};
+
+		$actual = self::captureFailure(static function () use ($model, $operation): void {
+			match ($operation) {
+				'explicit' => $model->refreshDatabaseManagedFields(),
+				'soft-delete' => $model->delete(),
+				default => $model->save()
+			};
+		});
+
+		self::assertInstanceOf(ODatabaseManagedRefreshException::class, $actual);
+
+		self::assertSame($failure, $actual->getPrevious());
+
+		self::assertSame($operation !== 'explicit', $actual->wasWriteExecuted());
+
+		self::assertTrue($this->container->isConnectionMarkedLost($this->pdo));
+
+		$cache = new ReflectionProperty(OModel::class, 'results_cache');
+
+		self::assertSame([], $cache->getValue());
+
+		if ($operation === 'explicit') {
+			self::assertSame($before, $model->toArray());
+		} else {
+			$is_new = new ReflectionProperty(OModel::class, 'is_new_record');
+
+			self::assertFalse($is_new->getValue($model));
+			self::assertSame(7, $model->id);
+
+			self::assertNull($model->managed_revision);
+			self::assertNull($model->managed_at);
+			self::assertNull($model->virtual_quantity);
+			self::assertNull($model->stored_amount);
+
+			if ($operation === 'soft-delete') {
+				self::assertNotNull($model->deleted_at);
+			}
+		}
+
+		self::assertSame($operation === 'insert' ? 1 : 0, $this->pdo->last_insert_id_calls);
+
+		self::assertCount($refresh_index + 1, $this->pdo->queries);
+
+		self::assertStringStartsWith('SELECT ', $this->pdo->queries[$refresh_index]);
+
+		self::assertSame(1, $this->container->connection_creations);
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(0, $this->pdo->rollback_calls);
+	}
+
+	/**
+	 * Provide persistence failure points inside a managed transaction.
+	 *
+	 * @return iterable<string, array{string}>
+	 */
+	public static function transactionalWriteLossProvider(): iterable {
+		yield 'write execution' => ['execute'];
+		yield 'generated identity' => ['identity'];
+		yield 'managed field refresh' => ['refresh'];
+	}
+
+	/**
+	 * Verify that caught persistence failures caused by
+	 * connection loss still prevent transaction commit.
+	 */
+	#[DataProvider('transactionalWriteLossProvider')]
+	public function testCaughtOrmWriteConnectionLossPreventsCommit(string $stage): void {
+		$model =
+			$stage === 'refresh'
+				? GeneratedRecord::create([
+					'quantity' => 2,
+					'unit_price' => '2.5000',
+					'label' => 'New value'
+				])
+				: Record::create(['label' => 'New value']);
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		$actual = self::captureFailure(
+			fn(): int => ODB::transaction(function (PDO $owner) use ($model, $stage, $failure): int {
+				self::assertSame($this->pdo, $owner);
+
+				match ($stage) {
+					'execute' => ($this->pdo->next_execute_result = $failure),
+					'identity' => ($this->pdo->last_insert_id_exception = $failure),
+					'refresh' => $this->pdo->setResponseForQuery(1, [], true, $failure),
+					default => throw new LogicException('Unknown failure stage.')
+				};
+
+				$caught = self::captureFailure(static fn(): bool => $model->save());
+
+				switch ($stage) {
+					case 'execute':
+						self::assertSame($failure, $caught);
+						break;
+
+					case 'identity':
+						self::assertInstanceOf(OInsertIdentityException::class, $caught);
+
+						self::assertSame($failure, $caught->getPrevious());
+						break;
+
+					case 'refresh':
+						self::assertInstanceOf(ODatabaseManagedRefreshException::class, $caught);
+
+						self::assertTrue($caught->wasWriteExecuted());
+
+						self::assertSame($failure, $caught->getPrevious());
+						break;
+				}
+
+				self::assertTrue($this->container->isConnectionMarkedLost($owner));
+
+				return 42;
+			})
+		);
+
+		self::assertInstanceOf(OTransactionException::class, $actual);
+
+		self::assertSame(
+			'Managed database transaction is marked rollback-only.',
+			$actual->getMessage()
+		);
+
+		self::assertSame($failure, $actual->getPrevious());
+
+		self::assertSame(1, $this->pdo->begin_transaction_calls);
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(1, $this->pdo->rollback_calls);
+
+		self::assertFalse($this->pdo->inTransaction());
+
+		self::assertCount($stage === 'refresh' ? 2 : 1, $this->pdo->queries);
+
 		self::assertSame(1, $this->container->connection_creations);
 	}
 }
