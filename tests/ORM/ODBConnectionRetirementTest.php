@@ -10,6 +10,7 @@ use PDOException;
 use ReflectionProperty;
 use RuntimeException;
 use Throwable;
+use WeakReference;
 use Osumi\OsumiFramework\Core\OConfig;
 use Osumi\OsumiFramework\Exceptions\OTransactionException;
 use Osumi\OsumiFramework\ORM\ODB;
@@ -404,6 +405,198 @@ final class ODBConnectionRetirementTest extends TestCase {
 		self::assertInstanceOf(SqlContractPDO::class, $replacement);
 
 		self::assertNotSame($this->pdo, $replacement);
+
+		$replacement->next_rows = [self::databaseRow('Fresh value')];
+
+		self::assertSame('Fresh value', Record::findOne(['id' => 7])?->label);
+
+		self::assertCount(1, $replacement->queries);
+
+		self::assertSame(3, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that connection loss reporting requires
+	 * recognized diagnostics and the current PDO identity.
+	 */
+	public function testConnectionLossRegistration(): void {
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2006, 'Connection lost.'];
+
+		$ordinary_failure = new PDOException('Duplicate key.');
+
+		$ordinary_failure->errorInfo = ['23000', 1062, 'Duplicate key.'];
+
+		self::assertFalse(
+			$this->container->reportConnectionFailure(
+				'mysql',
+				$this->index,
+				$this->pdo,
+				$ordinary_failure
+			)
+		);
+
+		self::assertFalse(
+			$this->container->reportConnectionFailure('mysql', 'unknown-index', $this->pdo, $failure)
+		);
+
+		self::assertFalse(
+			$this->container->reportConnectionFailure(
+				'mysql',
+				$this->index,
+				new SqlContractPDO(),
+				$failure
+			)
+		);
+
+		self::assertFalse($this->container->isConnectionMarkedLost($this->pdo));
+
+		self::assertTrue(
+			$this->container->reportConnectionFailure('mysql', $this->index, $this->pdo, $failure)
+		);
+
+		self::assertTrue(
+			$this->container->reportConnectionFailure('mysql', $this->index, $this->pdo, $failure)
+		);
+
+		self::assertTrue($this->container->isConnectionMarkedLost($this->pdo));
+
+		self::assertSame($this->pdo, $this->container->getConnectionByIndex($this->index)['link']);
+
+		$blocked = self::captureFailure(
+			fn(): array => $this->container->getConnection(...array_values(self::SETTINGS))
+		);
+
+		self::assertInstanceOf(RuntimeException::class, $blocked);
+
+		self::assertSame('The database connection is marked as lost.', $blocked->getMessage());
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertSame([], $this->pdo->queries);
+
+		self::assertSame(0, $this->pdo->commit_calls);
+		self::assertSame(0, $this->pdo->rollback_calls);
+
+		$replacement = ODB::reconnect();
+
+		self::assertNotSame($this->pdo, $replacement);
+
+		self::assertFalse($this->container->isConnectionMarkedLost($replacement));
+
+		self::assertFalse(
+			$this->container->reportConnectionFailure('mysql', $this->index, $this->pdo, $failure)
+		);
+
+		self::assertSame($replacement, ODB::getInstance());
+
+		self::assertSame(2, $this->container->connection_creations);
+	}
+
+	/**
+	 * Verify that failure markers do not keep retired
+	 * PDO connections alive.
+	 */
+	public function testConnectionLossMarkerUsesWeakReferences(): void {
+		$settings = self::SETTINGS;
+		$settings['name'] = 'temporary-database';
+
+		$connection = $this->container->getConnection(...array_values($settings));
+
+		$pdo = $connection['link'];
+
+		$reference = WeakReference::create($pdo);
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2006, 'Connection lost.'];
+
+		self::assertTrue(
+			$this->container->reportConnectionFailure('mysql', $connection['index'], $pdo, $failure)
+		);
+
+		self::assertTrue($this->container->retireConnection($connection['index'], $pdo));
+
+		unset($connection, $pdo);
+
+		self::assertNull($reference->get());
+	}
+
+	/**
+	 * Verify that connection loss invalidates cached ORM
+	 * results before another connection is acquired.
+	 */
+	public function testConnectionLossInvalidatesCachedResults(): void {
+		$this->pdo->next_rows = [self::databaseRow('Cached value')];
+
+		self::assertSame('Cached value', Record::findOne(['id' => 7])?->label);
+
+		$cache = new ReflectionProperty(OModel::class, 'results_cache');
+
+		$schema_cache = new ReflectionProperty(OModel::class, 'schema_cache');
+
+		$cached_rows = $cache->getValue();
+		$cached_schemas = $schema_cache->getValue();
+
+		self::assertCount(1, $cached_rows);
+
+		$settings = self::SETTINGS;
+		$settings['name'] = 'independent-database';
+
+		$independent = $this->container->getConnection(...array_values($settings));
+
+		$failure = new PDOException('Simulated connection loss.');
+
+		$failure->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		self::assertTrue(
+			$this->container->reportConnectionFailure(
+				'mysql',
+				$independent['index'],
+				$independent['link'],
+				$failure
+			)
+		);
+
+		self::assertSame($cached_rows, $cache->getValue());
+
+		$odb = new ODB();
+
+		$this->pdo->next_prepare_result = $failure;
+
+		$actual = self::captureFailure(fn(): bool => $odb->query('SELECT 42'));
+
+		self::assertSame($failure, $actual->getPrevious());
+
+		self::assertSame([], $cache->getValue());
+
+		self::assertSame($cached_schemas, $schema_cache->getValue());
+
+		self::assertSame($this->pdo, $this->container->getConnectionByIndex($this->index)['link']);
+
+		$operations = [
+			fn(): bool => $odb->connect(),
+			fn(): bool => $odb->query('SELECT 43'),
+			static fn(): PDO => ODB::getInstance(),
+			static fn(): ?Record => Record::findOne(['id' => 7])
+		];
+
+		foreach ($operations as $operation) {
+			$blocked = self::captureFailure($operation);
+
+			self::assertInstanceOf(RuntimeException::class, $blocked);
+
+			self::assertSame('The database connection is marked as lost.', $blocked->getMessage());
+		}
+
+		self::assertCount(2, $this->pdo->queries);
+
+		self::assertSame(2, $this->container->connection_creations);
+
+		$replacement = ODB::reconnect();
+
+		self::assertInstanceOf(SqlContractPDO::class, $replacement);
 
 		$replacement->next_rows = [self::databaseRow('Fresh value')];
 

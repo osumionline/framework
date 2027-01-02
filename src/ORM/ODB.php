@@ -90,14 +90,14 @@ class ODB {
 	/**
 	 * Check the health of the current default database connection.
 	 *
-	 * This method never establishes, removes or replaces a
-	 * database connection.
+	 * Recognized connection failures are registered without
+	 * removing or replacing the existing connection.
 	 *
 	 * @return bool True if operational, false if not registered.
 	 *
 	 * @throws \LogicException If a transaction prevents the check.
 	 * @throws \RuntimeException If the framework context or
-	 *                           health check is unavailable.
+	 *                           connection is unavailable.
 	 * @throws PDOException If a database operation fails.
 	 */
 	public static function checkConnection(): bool {
@@ -105,13 +105,26 @@ class ODB {
 
 		$container = self::getActiveContainer();
 
-		$connection = $container->findConnection(...self::getDefaultConnectionSettings());
+		$settings = self::getDefaultConnectionSettings();
+
+		$connection = $container->findConnection(...$settings);
 
 		if ($connection === null) {
 			return false;
 		}
 
-		return $container->checkConnection($connection['index']);
+		try {
+			return $container->checkConnection($connection['index']);
+		} catch (PDOException $failure) {
+			$container->reportConnectionFailure(
+				$settings[0],
+				$connection['index'],
+				$connection['link'],
+				$failure
+			);
+
+			throw $failure;
+		}
 	}
 
 	/**
@@ -152,6 +165,8 @@ class ODB {
 
 		try {
 			$replacement = $container->getConnection(...$settings);
+
+			$container->assertConnectionUsable($replacement['link']);
 
 			return $replacement['link'];
 		} catch (PDOException $failure) {
@@ -271,19 +286,19 @@ class ODB {
 	}
 
 	/**
-	 * Verify that the originally acquired PDO remains registered
-	 * in the supplied database connection container.
+	 * Verify that the originally acquired PDO remains
+	 * registered and is available for ordinary operations.
 	 *
 	 * This method never creates or replaces a connection.
 	 *
 	 * @param ODBContainer $container Active connection container.
 	 *
-	 * @return void
+	 * @return array{index: string, link: PDO} Verified connection.
 	 *
 	 * @throws \RuntimeException If the connection is unavailable,
-	 *                           unregistered or replaced.
+	 *                           unregistered, replaced or lost.
 	 */
-	private function assertRegisteredConnection(ODBContainer $container): void {
+	private function assertRegisteredConnection(ODBContainer $container): array {
 		if ($this->connection_index === null) {
 			throw new \RuntimeException('No database connection has been acquired.');
 		}
@@ -299,6 +314,10 @@ class ODB {
 		if ($connection['link'] !== $this->link) {
 			throw new \RuntimeException('The existing database connection has been replaced.');
 		}
+
+		$container->assertConnectionUsable($connection['link']);
+
+		return $connection;
 	}
 
 	/**
@@ -355,6 +374,8 @@ class ODB {
 				$this->charset
 			);
 
+			$container->assertConnectionUsable($connection['link']);
+
 			$this->connection_index = $connection['index'];
 			$this->link = $connection['link'];
 		} catch (PDOException $e) {
@@ -384,6 +405,9 @@ class ODB {
 	 * New results are published only after successful execution,
 	 * retrieval and cursor release.
 	 *
+	 * Recognized connection failures are registered without
+	 * retrying the failed operation.
+	 *
 	 * @param string $sql SQL command to execute.
 	 * @param array<array-key, mixed> $params Parameters bound to the SQL command.
 	 *
@@ -396,10 +420,15 @@ class ODB {
 
 		OTransaction::assertConnection($this->link, $this->connection_index);
 
-		$this->assertRegisteredConnection(self::getActiveContainer());
+		$container = self::getActiveContainer();
+
+		$connection = $this->assertRegisteredConnection($container);
+
+		$pdo = $connection['link'];
+		$index = $connection['index'];
 
 		try {
-			$stmt = $this->link->prepare($sql);
+			$stmt = $pdo->prepare($sql);
 
 			if ($stmt === false) {
 				throw new Exception('Query error: Statement preparation failed.');
@@ -412,9 +441,13 @@ class ODB {
 
 				$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 			} catch (\Throwable $failure) {
+				$container->reportConnectionFailure($this->driver, $index, $pdo, $failure);
+
 				try {
 					$stmt->closeCursor();
-				} catch (\Throwable) {
+				} catch (\Throwable $cleanup_failure) {
+					$container->reportConnectionFailure($this->driver, $index, $pdo, $cleanup_failure);
+
 					// Preserve the original query failure.
 				}
 
@@ -428,8 +461,10 @@ class ODB {
 			$this->result = $rows;
 
 			return true;
-		} catch (PDOException $e) {
-			throw new Exception('Query error: ' . $e->getMessage(), 0, $e);
+		} catch (PDOException $failure) {
+			$container->reportConnectionFailure($this->driver, $index, $pdo, $failure);
+
+			throw new Exception('Query error: ' . $failure->getMessage(), 0, $failure);
 		}
 	}
 

@@ -6,6 +6,7 @@ namespace Osumi\OsumiFramework\ORM;
 
 use LogicException;
 use PDO;
+use PDOException;
 use RuntimeException;
 use Throwable;
 use Osumi\OsumiFramework\Exceptions\OTransactionException;
@@ -305,6 +306,8 @@ final class OTransaction {
 				);
 			}
 
+			$context['container']->assertConnectionUsable(self::$owner_connection);
+
 			if (!self::$owner_connection->inTransaction()) {
 				throw new OTransactionException(
 					'Managed database transaction ended before database access.'
@@ -338,6 +341,24 @@ final class OTransaction {
 	 */
 	public static function ownsConnection(PDO $pdo): bool {
 		return self::$owner_connection === $pdo;
+	}
+
+	/**
+	 * Mark a managed transaction as rollback-only when
+	 * its owner connection is reported as lost.
+	 *
+	 * The original PDO remains available for transaction
+	 * cleanup.
+	 *
+	 * @param PDO $pdo Failed database connection.
+	 * @param PDOException $failure Original connection failure.
+	 *
+	 * @return void
+	 */
+	public static function markConnectionLost(PDO $pdo, PDOException $failure): void {
+		if (self::$owner_connection === $pdo) {
+			self::$rollback_reason ??= $failure;
+		}
 	}
 
 	/**

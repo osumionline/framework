@@ -553,6 +553,11 @@ final class ODBTest extends TestCase {
 		self::assertSame($pdo, $odb->link);
 
 		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertSame(
+			in_array($driver_code, [2006, 2013], true),
+			$this->container->isConnectionMarkedLost($pdo)
+		);
 	}
 
 	/**
@@ -737,6 +742,12 @@ final class ODBTest extends TestCase {
 
 		$cleanup_failure = new PDOException('Cursor release failure.');
 
+		$cleanup_failure->errorInfo = [
+			'HY000',
+			2013,
+			'Simulated connection loss during cursor release.'
+		];
+
 		$pdo->next_execute_result = $original;
 		$pdo->next_close_cursor_result = $cleanup_failure;
 
@@ -761,6 +772,8 @@ final class ODBTest extends TestCase {
 		self::assertSame(['SELECT 42'], $pdo->queries);
 
 		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertTrue($this->container->isConnectionMarkedLost($pdo));
 	}
 
 	/**
@@ -816,6 +829,18 @@ final class ODBTest extends TestCase {
 			['SELECT 1 AS ofw_connection_health', 'SELECT 1 AS ofw_connection_health'],
 			$pdo->queries
 		);
+
+		self::assertTrue($this->container->isConnectionMarkedLost($pdo));
+
+		$blocked = self::captureMaintenanceFailure('checkConnection');
+
+		self::assertInstanceOf(RuntimeException::class, $blocked);
+
+		self::assertSame('The database connection is marked as lost.', $blocked->getMessage());
+
+		self::assertCount(2, $pdo->queries);
+
+		self::assertSame(1, $this->container->connection_creations);
 	}
 
 	/**
@@ -1088,5 +1113,70 @@ final class ODBTest extends TestCase {
 		} finally {
 			$pdo->in_transaction_exception = null;
 		}
+	}
+
+	/**
+	 * Verify that a caught connection loss still prevents
+	 * further database access and managed transaction commit.
+	 */
+	public function testCaughtConnectionLossPreventsCommit(): void {
+		$odb = new ODB();
+
+		$pdo = ODB::getInstance();
+
+		self::assertInstanceOf(SqlContractPDO::class, $pdo);
+
+		$original = new PDOException('Simulated connection loss.');
+
+		$original->errorInfo = ['HY000', 2013, 'Connection lost.'];
+
+		$pdo->next_execute_result = $original;
+
+		try {
+			ODB::transaction(function (PDO $owner) use ($odb, $pdo, $original): int {
+				self::assertSame($pdo, $owner);
+
+				try {
+					$odb->query('SELECT 42');
+
+					self::fail('The query should fail.');
+				} catch (Exception $failure) {
+					self::assertSame($original, $failure->getPrevious());
+				}
+
+				self::assertTrue($this->container->isConnectionMarkedLost($pdo));
+
+				$blocked = self::captureMaintenanceFailure('getInstance');
+
+				self::assertInstanceOf(RuntimeException::class, $blocked);
+
+				return 42;
+			});
+
+			self::fail('A transaction with a lost connection must not commit.');
+		} catch (OTransactionException $failure) {
+			self::assertSame(
+				'Managed database transaction is marked rollback-only.',
+				$failure->getMessage()
+			);
+
+			self::assertSame($original, $failure->getPrevious());
+		}
+
+		self::assertSame(1, $pdo->begin_transaction_calls);
+		self::assertSame(0, $pdo->commit_calls);
+		self::assertSame(1, $pdo->rollback_calls);
+
+		self::assertSame(['SELECT 42'], $pdo->queries);
+
+		self::assertSame(1, $this->container->connection_creations);
+
+		self::assertFalse($pdo->inTransaction());
+
+		$replacement = ODB::reconnect();
+
+		self::assertNotSame($pdo, $replacement);
+
+		self::assertSame(2, $this->container->connection_creations);
 	}
 }

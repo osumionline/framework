@@ -6,12 +6,24 @@ namespace Osumi\OsumiFramework\ORM;
 
 use PDO;
 use PDOException;
+use Throwable;
+use WeakMap;
 
 /**
  * ODBContainer - Class to store all the opened connections to the databases and methods to create new connections or close existing ones
  */
 class ODBContainer {
 	private array $connections = [];
+
+	/**
+	 * Database connections with a confirmed connection loss.
+	 *
+	 * Weak keys prevent retired connections from being
+	 * retained solely by their failure markers.
+	 *
+	 * @var WeakMap<PDO, true>|null
+	 */
+	private ?WeakMap $lost_connections = null;
 
 	/**
 	 * Get a previously established connection or create a new one and store it.
@@ -45,9 +57,13 @@ class ODBContainer {
 			$this->connections[$index] = $conn;
 		}
 
+		$link = $this->connections[$index];
+
+		$this->assertConnectionUsable($link);
+
 		return [
 			'index' => $index,
-			'link' => $this->connections[$index]
+			'link' => $link
 		];
 	}
 
@@ -139,6 +155,8 @@ class ODBContainer {
 
 		$pdo = $connection['link'];
 
+		$this->assertConnectionUsable($pdo);
+
 		if ($pdo->inTransaction()) {
 			throw new \LogicException('Cannot check connection health during an active transaction.');
 		}
@@ -221,6 +239,81 @@ class ODBContainer {
 			'70100' => (string) $native_code === '1927',
 			default => false
 		};
+	}
+
+	/**
+	 * Register a recognized loss of a currently registered
+	 * database connection.
+	 *
+	 * Reporting a failure does not remove the connection,
+	 * establish a replacement or finalize a transaction.
+	 *
+	 * @internal
+	 *
+	 * @param string $driver PDO driver name.
+	 * @param string $index Opaque connection index.
+	 * @param PDO $expected Connection that experienced the failure.
+	 * @param Throwable $failure Original operation failure.
+	 *
+	 * @return bool Whether a connection loss was registered.
+	 */
+	public function reportConnectionFailure(
+		string $driver,
+		string $index,
+		PDO $expected,
+		Throwable $failure
+	): bool {
+		if (!($failure instanceof PDOException) || !self::isConnectionLost($driver, $failure)) {
+			return false;
+		}
+
+		$connection = $this->getConnectionByIndex($index);
+
+		if ($connection === null || $connection['link'] !== $expected) {
+			return false;
+		}
+
+		$this->lost_connections ??= new WeakMap();
+
+		$this->lost_connections[$expected] = true;
+
+		OModel::invalidateResultsCacheForConnection($expected);
+
+		OTransaction::markConnectionLost($expected, $failure);
+
+		return true;
+	}
+
+	/**
+	 * Determine whether a PDO has been marked as lost.
+	 *
+	 * This method does not perform database operations.
+	 *
+	 * @internal
+	 *
+	 * @param PDO $pdo Database connection.
+	 *
+	 * @return bool Whether a connection loss was registered.
+	 */
+	public function isConnectionMarkedLost(PDO $pdo): bool {
+		return $this->lost_connections !== null && isset($this->lost_connections[$pdo]);
+	}
+
+	/**
+	 * Reject ordinary operations on a known lost connection.
+	 *
+	 * @internal
+	 *
+	 * @param PDO $pdo Database connection.
+	 *
+	 * @return void
+	 *
+	 * @throws \RuntimeException If the connection is marked as lost.
+	 */
+	public function assertConnectionUsable(PDO $pdo): void {
+		if ($this->isConnectionMarkedLost($pdo)) {
+			throw new \RuntimeException('The database connection is marked as lost.');
+		}
 	}
 
 	/**
